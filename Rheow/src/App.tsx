@@ -1229,6 +1229,8 @@ export function App() {
 
   // Notes are saved before the installer runs. They belong to the version that
   // is running now, so they are shown once and cleared when the user closes them.
+  const [manualNotes, setManualNotes] = useState<{ version: string; notes: string } | null>(null);
+
   const pendingNotesVersion =
     updateState?.settings.pendingNotesVersion === updateState?.currentVersion
       ? updateState?.settings.pendingNotesVersion
@@ -1240,9 +1242,33 @@ export function App() {
 
   const handleCloseUpdateNotes = () => {
     setAreNotesAcknowledged(true);
+    setManualNotes(null);
     invoke('acknowledge_update_notes').catch((err) =>
       console.error('Failed to clear update notes:', err)
     );
+  };
+
+  const handleViewCurrentNotes = async () => {
+    const version = updateState?.currentVersion ?? '';
+    if (updateState?.settings.pendingNotes?.trim()) {
+      setManualNotes({ version, notes: updateState.settings.pendingNotes });
+      return;
+    }
+    try {
+      const res = await fetch(
+        'https://github.com/PIKAZZO18/Rheow-Download-Manager/releases/latest/download/latest.json'
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data.notes) {
+          setManualNotes({ version: data.version || version, notes: data.notes });
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch release notes from endpoint:', err);
+    }
+    setManualNotes({ version, notes: '' });
   };
 
   const handleSaveUpdaterSettings = async (next: UpdaterSettings) => {
@@ -1532,6 +1558,7 @@ export function App() {
         onDownloadUpdate={handleDownloadUpdate}
         onInstallUpdate={handleInstallUpdate}
         onSaveUpdaterSettings={handleSaveUpdaterSettings}
+        onViewCurrentNotes={handleViewCurrentNotes}
         onSave={async (newSettings) => {
           try {
             await invoke('save_settings', { settings: newSettings });
@@ -1574,11 +1601,11 @@ export function App() {
           />
         )}
 
-      {/* One-time changelog after Rheow restarts on the new version. */}
+      {/* One-time changelog after Rheow restarts, or manually opened from Settings -> Updates */}
       <UpdateNotesDialog
-        isOpen={Boolean(pendingNotes)}
-        version={updateState?.currentVersion ?? ''}
-        notes={pendingNotes}
+        isOpen={Boolean(pendingNotes) || manualNotes !== null}
+        version={manualNotes?.version ?? updateState?.currentVersion ?? ''}
+        notes={manualNotes?.notes ?? pendingNotes}
         onClose={handleCloseUpdateNotes}
       />
 

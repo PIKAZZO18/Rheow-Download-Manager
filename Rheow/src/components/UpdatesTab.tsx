@@ -16,6 +16,7 @@ interface UpdatesTabProps {
   onDownload: () => void;
   onInstall: () => void;
   onSaveSettings: (settings: UpdaterSettings) => Promise<void>;
+  onViewCurrentNotes?: () => void;
 }
 
 function formatCheckedAt(value?: string | null): string {
@@ -60,6 +61,7 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({
   onDownload,
   onInstall,
   onSaveSettings,
+  onViewCurrentNotes,
 }) => {
   const [savingToggle, setSavingToggle] = useState(false);
 
@@ -153,9 +155,20 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({
       </div>
 
       {state.phase === 'upToDate' && (
-        <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/60 text-emerald-700 text-[11px]">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          <span>Rheow {state.currentVersion} is the latest version.</span>
+        <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/60 text-emerald-700 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Rheow {state.currentVersion} is the latest version.</span>
+          </div>
+          {onViewCurrentNotes && (
+            <button
+              type="button"
+              onClick={onViewCurrentNotes}
+              className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 underline shrink-0 cursor-pointer"
+            >
+              What&apos;s new
+            </button>
+          )}
         </div>
       )}
 

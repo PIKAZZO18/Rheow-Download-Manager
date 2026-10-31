@@ -45,6 +45,7 @@ interface SettingsModalProps {
   onDownloadUpdate: () => void;
   onInstallUpdate: () => void;
   onSaveUpdaterSettings: (settings: UpdaterSettings) => Promise<void>;
+  onViewCurrentNotes?: () => void;
 }
 
 type SettingsTab =
@@ -137,6 +138,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDownloadUpdate,
   onInstallUpdate,
   onSaveUpdaterSettings,
+  onViewCurrentNotes,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'connection');
   const [localSettings, setLocalSettings] = useState<RheowSettings>(settings);
@@ -1155,6 +1157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onDownload={onDownloadUpdate}
               onInstall={onInstallUpdate}
               onSaveSettings={onSaveUpdaterSettings}
+              onViewCurrentNotes={onViewCurrentNotes}
             />
           </div>
         </div>

@@ -419,22 +419,25 @@ impl UpdaterState {
                 .await;
         }
 
-        // Save the notes before the installer exits the process. The next launch
-        // sees its running version in `pending_notes_version` and shows them once.
-        if !notes.trim().is_empty() {
-            let mut pending = self.db.get_updater_settings();
-            pending.pending_notes_version = Some(update.version.clone());
-            pending.pending_notes = Some(notes);
-            if let Err(error) = self.db.save_updater_settings(&pending) {
-                return self
-                    .fail_and_resume(
-                        app,
-                        format!("Update cancelled: {error}"),
-                        &paused_ids,
-                        queue_was_running,
-                    )
-                    .await;
-            }
+        // Save the version (and notes if present) before the installer exits the
+        // process. The next launch sees its running version in `pending_notes_version`
+        // and displays the post-update changelog dialog once.
+        let mut pending = self.db.get_updater_settings();
+        pending.pending_notes_version = Some(update.version.clone());
+        pending.pending_notes = if !notes.trim().is_empty() {
+            Some(notes)
+        } else {
+            None
+        };
+        if let Err(error) = self.db.save_updater_settings(&pending) {
+            return self
+                .fail_and_resume(
+                    app,
+                    format!("Update cancelled: {error}"),
+                    &paused_ids,
+                    queue_was_running,
+                )
+                .await;
         }
 
         if let Err(error) = update.install(&bytes) {
