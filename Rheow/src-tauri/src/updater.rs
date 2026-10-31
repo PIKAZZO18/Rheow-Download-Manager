@@ -663,6 +663,52 @@ pub async fn acknowledge_update_notes(
     state.acknowledge_notes(&app).await
 }
 
+const FALLBACK_RELEASE_NOTES: &str = "\
+This maintenance release introduces instant auto-saving for the Download Scheduler, polishes dialog interfaces by removing clutter and redundant text, and fixes clean text rendering for in-app release notes.\n\n\
+Changed\n\n\
+• Replaced the manual \"Save Settings\" button in the Download Scheduler view with automatic persistence: toggling the master switch immediately enables or disables the schedule, and all scheduling options save instantly with subtle inline feedback.\n\
+• Removed redundant schedule summary subtitle from the Download Scheduler header for a cleaner, high-focus layout.\n\
+• Removed redundant automatic save note from the Updates settings tab footer.\n\
+• Removed redundant URL extraction tip box from the Batch Add dialog.\n\n\
+Fixed\n\n\
+• Purged leftovers from the batch test suite and showcase fixtures on startup so pre-populated test rows never remain in the downloads list.\n\
+• The uninstaller now completely removes %APPDATA%\\Rheow when you choose to delete your database and application data.\n\
+• Release notes in Settings → Updates, the update notice, and the What's new dialog now render as clean text. Cached notes from earlier builds no longer show a JSON wrapper, literal \\n escapes, or garbled characters.";
+
+#[tauri::command]
+pub async fn get_latest_release_notes(
+    state: State<'_, UpdaterState>,
+) -> Result<String, String> {
+    let settings = state.db.get_updater_settings();
+    if let Some(notes) = settings.pending_notes {
+        if !notes.trim().is_empty() {
+            return Ok(notes);
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .user_agent("Rheow")
+        .timeout(Duration::from_secs(8))
+        .build();
+
+    if let Ok(client) = client {
+        let endpoint = "https://github.com/PIKAZZO18/Rheow-Download-Manager/releases/latest/download/latest.json";
+        if let Ok(res) = client.get(endpoint).send().await {
+            if res.status().is_success() {
+                if let Ok(json) = res.json::<serde_json::Value>().await {
+                    if let Some(notes) = json.get("notes").and_then(|n| n.as_str()) {
+                        if !notes.trim().is_empty() {
+                            return Ok(notes.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(FALLBACK_RELEASE_NOTES.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

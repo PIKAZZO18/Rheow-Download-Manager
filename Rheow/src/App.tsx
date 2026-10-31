@@ -24,6 +24,7 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { UpdateInstallDialog } from './components/UpdateInstallDialog';
 import { UpdateNotice } from './components/UpdateNotice';
 import { UpdateNotesDialog } from './components/UpdateNotesDialog';
+import { FALLBACK_RELEASE_NOTES } from './utils/releaseNotes';
 import {
   type RheowSettings,
   type SchedulerSettings,
@@ -1255,20 +1256,15 @@ export function App() {
       return;
     }
     try {
-      const res = await fetch(
-        'https://github.com/PIKAZZO18/Rheow-Download-Manager/releases/latest/download/latest.json'
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.notes) {
-          setManualNotes({ version: data.version || version, notes: data.notes });
-          return;
-        }
+      const notes = await invoke<string>('get_latest_release_notes');
+      if (notes && notes.trim()) {
+        setManualNotes({ version, notes });
+        return;
       }
     } catch (err) {
-      console.warn('Failed to fetch release notes from endpoint:', err);
+      console.warn('Failed to invoke get_latest_release_notes:', err);
     }
-    setManualNotes({ version, notes: '' });
+    setManualNotes({ version, notes: FALLBACK_RELEASE_NOTES });
   };
 
   const handleSaveUpdaterSettings = async (next: UpdaterSettings) => {

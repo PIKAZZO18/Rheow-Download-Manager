@@ -1845,7 +1845,8 @@ fn main() {
             updater::get_updater_settings,
             updater::save_updater_settings,
             updater::dismiss_update,
-            updater::acknowledge_update_notes
+            updater::acknowledge_update_notes,
+            updater::get_latest_release_notes
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rheow application");
