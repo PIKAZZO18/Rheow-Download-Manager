@@ -383,6 +383,27 @@ fn test_get_partitions() {
 }
 
 #[test]
+fn test_get_free_disk_space() {
+    #[cfg(windows)]
+    let p = std::path::Path::new("C:\\");
+    #[cfg(not(windows))]
+    let p = std::path::Path::new("/tmp");
+
+    let free = rheow_lib::get_free_disk_space_for_path(p);
+    assert!(free.is_some());
+    assert!(free.unwrap() > 0);
+
+    #[cfg(windows)]
+    let sub = std::path::Path::new("C:\\nonexistent_dir_for_test\\test_download.bin");
+    #[cfg(not(windows))]
+    let sub = std::path::Path::new("/tmp/nonexistent_dir_for_test/test_download.bin");
+
+    let free_sub = rheow_lib::get_free_disk_space_for_path(sub);
+    assert!(free_sub.is_some());
+    assert!(free_sub.unwrap() > 0);
+}
+
+#[test]
 fn test_sqlite_queue_and_lifecycle() {
     use rheow_lib::db::{Database, DownloadRecord};
 

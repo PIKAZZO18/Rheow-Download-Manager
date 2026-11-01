@@ -69,6 +69,8 @@ export function App() {
     filename?: string;
     cookie?: string;
     referer?: string;
+    totalSize?: number;
+    destinationPath?: string;
   } | null>(null);
 
   // Add URL Modal
@@ -482,15 +484,23 @@ export function App() {
       }
     };
 
-    (window as any).triggerDiskFullModal = (demoData?: Partial<DiskFullItem>) => {
-      setDiskFullItem({
-        id: demoData?.id || 'demo-disk-full-1',
-        filename: demoData?.filename || 'Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
-        destinationPath: demoData?.destinationPath || 'D:\\Downloads\\Video\\Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
-        freeBytes: demoData?.freeBytes ?? 2_147_483_648,
-        requiredBytes: demoData?.requiredBytes ?? 12_884_901_888,
-      });
-    };
+    if (import.meta.env.DEV) {
+      (window as any).triggerDiskFullModal = (demoData?: Partial<DiskFullItem>) => {
+        setDiskFullItem({
+          id: demoData?.id || 'demo-disk-full-1',
+          filename: demoData?.filename || 'Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
+          destinationPath: demoData?.destinationPath || 'D:\\Downloads\\Video\\Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
+          freeBytes: demoData?.freeBytes ?? 2_147_483_648,
+          requiredBytes: demoData?.requiredBytes ?? 12_884_901_888,
+        });
+      };
+
+      (window as any).closeAllModals = () => {
+        setIsDownloadFileInfoOpen(false);
+        setIsBatchAddOpen(false);
+        setDiskFullItem(null);
+      };
+    }
 
     return () => {
       unlistenProgressPromise.then((fn) => fn());

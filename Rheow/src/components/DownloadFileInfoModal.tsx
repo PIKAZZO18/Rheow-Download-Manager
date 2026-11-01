@@ -46,6 +46,8 @@ export interface DownloadFileInfoModalProps {
     filename?: string;
     cookie?: string;
     referer?: string;
+    totalSize?: number;
+    destinationPath?: string;
   } | null;
   onStartDownload: (params: {
     url: string;
@@ -288,8 +290,12 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
       if (initialData?.url) {
         setUrl(initialData.url);
         if (initialData.filename) setFilename(initialData.filename);
+        if (initialData.totalSize) setTotalSize(initialData.totalSize);
+        if (initialData.destinationPath) setDestinationPath(initialData.destinationPath);
         setOpenFolderOnFinish(openFolderOnFinishDefault);
-        runProbe(initialData.url, initialData.cookie, initialData.referer);
+        if (!initialData.url.startsWith('demo://')) {
+          runProbe(initialData.url, initialData.cookie, initialData.referer);
+        }
       } else {
         setUrl('');
         setFilename('');
