@@ -24,9 +24,27 @@ pub struct SegmentProgressUpdate {
     pub current_offset: u64,
 }
 
+#[derive(Debug, Clone)]
+pub enum WorkerError {
+    DiskFull(String),
+    Other(String),
+}
+
+impl std::fmt::Display for WorkerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WorkerError::DiskFull(msg) => write!(f, "{}", msg),
+            WorkerError::Other(msg) => write!(f, "{}", msg),
+        }
+    }
+}
+
+impl std::error::Error for WorkerError {}
+
 struct WorkerFailure {
     message: String,
     retryable: bool,
+    is_disk_full: bool,
 }
 
 impl WorkerFailure {
@@ -34,6 +52,7 @@ impl WorkerFailure {
         Self {
             message: message.into(),
             retryable: true,
+            is_disk_full: false,
         }
     }
 
@@ -41,6 +60,15 @@ impl WorkerFailure {
         Self {
             message: message.into(),
             retryable: false,
+            is_disk_full: false,
+        }
+    }
+
+    fn disk_full(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retryable: false,
+            is_disk_full: true,
         }
     }
 }
@@ -63,7 +91,7 @@ pub async fn run_segment_worker(
     limiter: Option<Arc<TokenBucketLimiter>>,
     global_limiter: Option<Arc<TokenBucketLimiter>>,
     progress_tx: mpsc::Sender<SegmentProgressUpdate>,
-) -> Result<(), String> {
+) -> Result<(), WorkerError> {
     let attempts = max_retries.min(50) + 1;
     let mut last_error = String::new();
 
@@ -90,8 +118,13 @@ pub async fn run_segment_worker(
         {
             Ok(()) => return Ok(()),
             Err(failure) => {
+                if failure.is_disk_full {
+                    cancel_flag.store(true, Ordering::Relaxed);
+                    return Err(WorkerError::DiskFull(failure.message));
+                }
+
                 if !failure.retryable {
-                    return Err(failure.message);
+                    return Err(WorkerError::Other(failure.message));
                 }
 
                 last_error = failure.message;
@@ -106,10 +139,10 @@ pub async fn run_segment_worker(
         }
     }
 
-    Err(format!(
+    Err(WorkerError::Other(format!(
         "{} (gave up after {} attempts)",
         last_error, attempts
-    ))
+    )))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -210,10 +243,17 @@ async fn run_segment_once(
         .create(true)
         .open(file_path)
         .map_err(|e| {
-            WorkerFailure::retryable(format!(
-                "Failed to open destination file for segment {}: {}",
-                config.index, e
-            ))
+            if crate::disk::is_disk_full_error(&e) {
+                WorkerFailure::disk_full(format!(
+                    "Disk is full opening file for segment {}: {}",
+                    config.index, e
+                ))
+            } else {
+                WorkerFailure::retryable(format!(
+                    "Failed to open destination file for segment {}: {}",
+                    config.index, e
+                ))
+            }
         })?;
 
     file.seek(SeekFrom::Start(current)).map_err(|e| {
@@ -249,10 +289,17 @@ async fn run_segment_once(
         }
 
         file.write_all(&chunk[..to_write_len]).map_err(|e| {
-            WorkerFailure::retryable(format!(
-                "Disk write error in segment {}: {}",
-                config.index, e
-            ))
+            if crate::disk::is_disk_full_error(&e) {
+                WorkerFailure::disk_full(format!(
+                    "Disk is full writing segment {}: {}",
+                    config.index, e
+                ))
+            } else {
+                WorkerFailure::retryable(format!(
+                    "Disk write error in segment {}: {}",
+                    config.index, e
+                ))
+            }
         })?;
 
         let len_u64 = to_write_len as u64;
@@ -277,7 +324,14 @@ async fn run_segment_once(
     }
 
     file.flush().map_err(|e| {
-        WorkerFailure::retryable(format!("Failed to flush segment {}: {}", config.index, e))
+        if crate::disk::is_disk_full_error(&e) {
+            WorkerFailure::disk_full(format!(
+                "Disk is full flushing segment {}: {}",
+                config.index, e
+            ))
+        } else {
+            WorkerFailure::retryable(format!("Failed to flush segment {}: {}", config.index, e))
+        }
     })?;
 
     Ok(())

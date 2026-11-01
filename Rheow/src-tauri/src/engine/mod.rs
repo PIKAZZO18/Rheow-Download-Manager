@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, Mutex, Notify};
 
 use crate::db::Database;
 use limiter::TokenBucketLimiter;
-use segment_worker::{run_segment_worker, SegmentConfig, SegmentProgressUpdate};
+use segment_worker::{run_segment_worker, SegmentConfig, SegmentProgressUpdate, WorkerError};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SegmentState {
@@ -66,6 +66,10 @@ pub struct EngineManager {
 enum FinishKind {
     Completed,
     Paused,
+    DiskFull {
+        free_bytes: u64,
+        required_bytes: u64,
+    },
     Failed(String),
 }
 
@@ -786,16 +790,69 @@ async fn execute_download(
     let _ = db.update_metadata(id, total_size, etag.clone(), last_modified.clone());
 
     if existing_segments.is_empty() {
-        prealloc::create_destination(&path, total_size, preallocate).map_err(|e| {
-            format!(
+        if let Err(e) = prealloc::create_destination(&path, total_size, preallocate) {
+            if crate::disk::is_disk_full_error(&e) {
+                let free = crate::disk::get_free_disk_space_for_path(&path).unwrap_or(0);
+                finish_download(
+                    app,
+                    &db,
+                    id,
+                    FinishKind::DiskFull {
+                        free_bytes: free,
+                        required_bytes: total_size.max(0) as u64,
+                    },
+                    total_size,
+                    0,
+                    Vec::new(),
+                );
+                return Ok(());
+            }
+            return Err(format!(
                 "Failed to prepare destination file {}: {}",
                 path.display(),
                 e
-            )
-        })?;
+            ));
+        }
     } else {
-        prealloc::ensure_destination(&path, total_size, preallocate)
-            .map_err(|e| format!("Failed to open destination file {}: {}", path.display(), e))?;
+        if let Err(e) = prealloc::ensure_destination(&path, total_size, preallocate) {
+            if crate::disk::is_disk_full_error(&e) {
+                let free = crate::disk::get_free_disk_space_for_path(&path).unwrap_or(0);
+                let highest = existing_segments
+                    .iter()
+                    .map(|s| s.current_offset.max(0) as i64)
+                    .sum();
+                let segs = existing_segments
+                    .iter()
+                    .map(|s| SegmentState {
+                        id: s.segment_index as usize,
+                        segment_index: s.segment_index as usize,
+                        start_offset: s.start_offset as u64,
+                        end_offset: s.end_offset as u64,
+                        current_offset: s.current_offset as u64,
+                        is_completed: s.current_offset > s.end_offset,
+                        progress_percentage: 0.0,
+                    })
+                    .collect();
+                finish_download(
+                    app,
+                    &db,
+                    id,
+                    FinishKind::DiskFull {
+                        free_bytes: free,
+                        required_bytes: (total_size.max(0) as u64).saturating_sub(highest as u64),
+                    },
+                    total_size,
+                    highest,
+                    segs,
+                );
+                return Ok(());
+            }
+            return Err(format!(
+                "Failed to open destination file {}: {}",
+                path.display(),
+                e
+            ));
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1007,10 +1064,15 @@ async fn execute_download(
     // 4. Verify every worker actually delivered its full byte range.
     // ------------------------------------------------------------------
     let mut errors = Vec::new();
+    let mut has_disk_full = false;
     for handle in worker_handles {
         match handle.await {
             Ok(Ok(())) => {}
-            Ok(Err(err)) => errors.push(err),
+            Ok(Err(WorkerError::DiskFull(err))) => {
+                has_disk_full = true;
+                errors.push(err);
+            }
+            Ok(Err(WorkerError::Other(err))) => errors.push(err),
             Err(err) => errors.push(format!("Segment worker crashed: {}", err)),
         }
     }
@@ -1044,6 +1106,13 @@ async fn execute_download(
 
     let kind = if errors.is_empty() {
         FinishKind::Completed
+    } else if has_disk_full {
+        let free = crate::disk::get_free_disk_space_for_path(&path).unwrap_or(0);
+        let remaining_needed = (total_size.max(0) as u64).saturating_sub(actual_downloaded.max(0) as u64);
+        FinishKind::DiskFull {
+            free_bytes: free,
+            required_bytes: remaining_needed,
+        }
     } else if cancelled {
         FinishKind::Paused
     } else {
@@ -1060,6 +1129,7 @@ async fn execute_download(
 enum StreamFailure {
     Retryable(String),
     Fatal(String),
+    DiskFull(String),
 }
 
 /// Sequential download for responses without a usable `Content-Length`.
@@ -1108,6 +1178,23 @@ async fn run_single_stream(
         .await
         {
             Ok(()) => return Ok(()),
+            Err(StreamFailure::DiskFull(_message)) => {
+                let free = crate::disk::get_free_disk_space_for_path(path).unwrap_or(0);
+                let current_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+                finish_download(
+                    app,
+                    &db,
+                    id,
+                    FinishKind::DiskFull {
+                        free_bytes: free,
+                        required_bytes: 0,
+                    },
+                    0,
+                    current_len as i64,
+                    Vec::new(),
+                );
+                return Ok(());
+            }
             Err(StreamFailure::Fatal(message)) => return Err(message),
             Err(StreamFailure::Retryable(message)) => {
                 last_error = message;
@@ -1189,11 +1276,15 @@ async fn run_single_stream_once(
     let declared_total = resp.content_length().unwrap_or(0) as i64;
 
     let mut file = File::create(path).map_err(|e| {
-        StreamFailure::Fatal(format!(
-            "Failed to create destination file {}: {}",
-            path.display(),
-            e
-        ))
+        if crate::disk::is_disk_full_error(&e) {
+            StreamFailure::DiskFull(format!("Disk full creating destination file: {}", e))
+        } else {
+            StreamFailure::Fatal(format!(
+                "Failed to create destination file {}: {}",
+                path.display(),
+                e
+            ))
+        }
     })?;
 
     let mut stream = resp.bytes_stream();
@@ -1217,8 +1308,13 @@ async fn run_single_stream_once(
             l.consume_with_cancel(chunk.len(), Some(cancel_flag)).await;
         }
 
-        file.write_all(&chunk)
-            .map_err(|e| StreamFailure::Retryable(format!("Disk write error: {}", e)))?;
+        file.write_all(&chunk).map_err(|e| {
+            if crate::disk::is_disk_full_error(&e) {
+                StreamFailure::DiskFull(format!("Disk full: {}", e))
+            } else {
+                StreamFailure::Retryable(format!("Disk write error: {}", e))
+            }
+        })?;
         downloaded += chunk.len() as i64;
 
         let elapsed = last_calc_time.elapsed().as_secs_f64();
@@ -1263,8 +1359,13 @@ async fn run_single_stream_once(
         }
     }
 
-    file.flush()
-        .map_err(|e| StreamFailure::Retryable(format!("Failed to flush file: {}", e)))?;
+    file.flush().map_err(|e| {
+        if crate::disk::is_disk_full_error(&e) {
+            StreamFailure::DiskFull(format!("Disk full: {}", e))
+        } else {
+            StreamFailure::Retryable(format!("Failed to flush file: {}", e))
+        }
+    })?;
 
     if cancel_flag.load(Ordering::Relaxed) {
         finish_download(
@@ -1327,7 +1428,7 @@ fn finish_download(
         _ => return,
     };
 
-    let (status, error): (&str, Option<String>) = match kind {
+    let (status, error): (&str, Option<String>) = match &kind {
         FinishKind::Completed => ("completed", None),
         FinishKind::Paused => {
             let status = if record.status == "cancelled" {
@@ -1337,7 +1438,8 @@ fn finish_download(
             };
             (status, None)
         }
-        FinishKind::Failed(message) => ("error", Some(message)),
+        FinishKind::DiskFull { .. } => ("paused", None),
+        FinishKind::Failed(message) => ("error", Some(message.clone())),
     };
 
     if status == "completed" {
@@ -1364,6 +1466,23 @@ fn finish_download(
     } else {
         let _ = db.update_status(id, status);
         let _ = db.update_progress(id, downloaded_size.max(0), 0.0, 0);
+
+        if let FinishKind::DiskFull {
+            free_bytes,
+            required_bytes,
+        } = &kind
+        {
+            let _ = app.emit(
+                "download-disk-full",
+                serde_json::json!({
+                    "id": id,
+                    "filename": record.filename,
+                    "destinationPath": record.destination_path,
+                    "freeBytes": free_bytes,
+                    "requiredBytes": required_bytes,
+                }),
+            );
+        }
 
         if status == "error" {
             let _ = app

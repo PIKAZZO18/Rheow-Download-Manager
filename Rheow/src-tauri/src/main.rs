@@ -123,6 +123,13 @@ fn get_partitions() -> Result<Vec<PartitionInfo>, String> {
 }
 
 #[tauri::command]
+fn get_free_disk_space(path: String) -> Result<u64, String> {
+    let p = Path::new(&path);
+    disk::get_free_disk_space_for_path(p)
+        .ok_or_else(|| "Failed to query free disk space".to_string())
+}
+
+#[tauri::command]
 async fn probe_download(
     url: String,
     cookie: Option<String>,
@@ -1803,6 +1810,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_partitions,
+            get_free_disk_space,
             probe_download,
             get_default_destination,
             load_settings,

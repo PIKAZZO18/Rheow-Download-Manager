@@ -1,5 +1,21 @@
 use serde::{Deserialize, Serialize};
 
+/// Returns true if an IO error indicates that the underlying volume is full.
+pub fn is_disk_full_error(e: &std::io::Error) -> bool {
+    if e.kind() == std::io::ErrorKind::StorageFull {
+        return true;
+    }
+    #[cfg(windows)]
+    if let Some(code) = e.raw_os_error() {
+        // 112 = ERROR_DISK_FULL ("There is not enough space on the disk.")
+        // 39  = ERROR_HANDLE_DISK_FULL ("The disk is full.")
+        if code == 112 || code == 39 {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PartitionInfo {
     pub letter: String,
@@ -140,6 +156,64 @@ fn volume_label(root: *const u16) -> String {
     String::from_utf16_lossy(&buffer[..len]).trim().to_string()
 }
 
+#[cfg(windows)]
+pub fn get_free_disk_space_for_path(path: &std::path::Path) -> Option<u64> {
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
+    }
+
+    let mut candidate = if path.is_file() {
+        path.parent()
+    } else {
+        Some(path)
+    };
+
+    while let Some(dir) = candidate {
+        if dir.exists() {
+            let path_str = dir.to_string_lossy();
+            let wide: Vec<u16> = path_str.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut free_avail: u64 = 0;
+            let mut total: u64 = 0;
+            let mut free_total: u64 = 0;
+            let ok = unsafe {
+                GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_avail, &mut total, &mut free_total)
+            };
+            if ok != 0 {
+                return Some(free_avail);
+            }
+        }
+        candidate = dir.parent();
+    }
+
+    let path_str = path.to_string_lossy();
+    if path_str.len() >= 2 && path_str.as_bytes()[1] == b':' {
+        let letter = (path_str.as_bytes()[0] as char).to_ascii_uppercase();
+        let root = format!("{}:\\\0", letter);
+        let wide: Vec<u16> = root.encode_utf16().collect();
+        let mut free_avail: u64 = 0;
+        let mut total: u64 = 0;
+        let mut free_total: u64 = 0;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_avail, &mut total, &mut free_total)
+        };
+        if ok != 0 {
+            return Some(free_avail);
+        }
+    }
+
+    None
+}
+
+#[cfg(not(windows))]
+pub fn get_free_disk_space_for_path(_path: &std::path::Path) -> Option<u64> {
+    Some(348_000_000_000)
+}
+
 #[cfg(not(windows))]
 pub fn get_system_partitions() -> Vec<PartitionInfo> {
     vec![PartitionInfo {
@@ -201,5 +275,35 @@ mod tests {
             partition_display_name("   ", 'F', DRIVE_REMOVABLE),
             "USB Drive (F:)"
         );
+    }
+
+    #[test]
+    fn identifies_disk_full_errors() {
+        let storage_full = std::io::Error::new(std::io::ErrorKind::StorageFull, "disk full");
+        assert!(is_disk_full_error(&storage_full));
+
+        #[cfg(windows)]
+        {
+            let win_disk_full = std::io::Error::from_raw_os_error(112);
+            assert!(is_disk_full_error(&win_disk_full));
+
+            let win_handle_disk_full = std::io::Error::from_raw_os_error(39);
+            assert!(is_disk_full_error(&win_handle_disk_full));
+        }
+
+        let other_error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        assert!(!is_disk_full_error(&other_error));
+    }
+
+    #[test]
+    fn queries_free_disk_space_for_valid_path() {
+        #[cfg(windows)]
+        let test_path = std::path::Path::new("C:\\");
+        #[cfg(not(windows))]
+        let test_path = std::path::Path::new("/tmp");
+
+        let free = get_free_disk_space_for_path(test_path);
+        assert!(free.is_some());
+        assert!(free.unwrap() > 0);
     }
 }

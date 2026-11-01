@@ -100,7 +100,27 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
   const [startImmediately, setStartImmediately] = useState(true);
   const [customBasePath, setCustomBasePath] = useState<string | undefined>(defaultDownloadPath);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [freeDiskBytes, setFreeDiskBytes] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const targetDir = customBasePath || defaultDownloadPath || '';
+    if (!targetDir.trim() || step !== 'review') {
+      setFreeDiskBytes(null);
+      return;
+    }
+    let cancelled = false;
+    invoke<number>('get_free_disk_space', { path: targetDir.trim() })
+      .then((free) => {
+        if (!cancelled) setFreeDiskBytes(free);
+      })
+      .catch(() => {
+        if (!cancelled) setFreeDiskBytes(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [customBasePath, defaultDownloadPath, step]);
 
   // Sync default path when opened
   useEffect(() => {
@@ -548,8 +568,29 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
                 </span>
               </label>
 
-              <span className="text-[11px] text-[#737373] font-mono">
-                Total size: <strong>{formatBytes(totalBytesSelected)}</strong>
+              <span
+                className={`text-[11px] font-mono ${
+                  totalBytesSelected > 0 && freeDiskBytes !== null && totalBytesSelected > freeDiskBytes
+                    ? 'text-[#b91c1c] font-semibold'
+                    : 'text-[#737373]'
+                }`}
+              >
+                Total: <strong>{formatBytes(totalBytesSelected)}</strong>
+                {freeDiskBytes !== null && (
+                  <>
+                    {' '}· Available:{' '}
+                    <strong
+                      className={
+                        totalBytesSelected > freeDiskBytes ? 'text-[#b91c1c]' : 'text-[#171717]'
+                      }
+                    >
+                      {formatBytes(freeDiskBytes)}
+                    </strong>
+                  </>
+                )}
+                {totalBytesSelected > 0 && freeDiskBytes !== null && totalBytesSelected > freeDiskBytes && (
+                  <span className="ml-1 text-[#b91c1c]">(Insufficient space)</span>
+                )}
               </span>
             </div>
           </div>
@@ -595,7 +636,11 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={selectedCount === 0 || isSubmitting}
+                disabled={
+                  selectedCount === 0 ||
+                  isSubmitting ||
+                  (freeDiskBytes !== null && totalBytesSelected > freeDiskBytes)
+                }
                 className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium text-white transition-all shadow-xs cursor-pointer"
               >
                 {isSubmitting ? (

@@ -17,6 +17,7 @@ import { BrowserSetupModal } from './components/BrowserSetupModal';
 import { DeleteConfirmationModal } from './components/DeleteConfirmationModal';
 import { RefreshLinkModal } from './components/RefreshLinkModal';
 import { LinkExpiredPromptModal } from './components/LinkExpiredPromptModal';
+import { DiskFullModal, type DiskFullItem } from './components/DiskFullModal';
 import { QueueControlBar } from './components/QueueControlBar';
 import { SchedulerView } from './components/SchedulerView';
 import { SiteGrabberView } from './components/SiteGrabberView';
@@ -87,6 +88,7 @@ export function App() {
   } | null>(null);
   const [expiredPromptItem, setExpiredPromptItem] = useState<DownloadItem | null>(null);
   const [expiredPromptError, setExpiredPromptError] = useState<string | undefined>();
+  const [diskFullItem, setDiskFullItem] = useState<DiskFullItem | null>(null);
 
   const refreshModalItemRef = useRef<DownloadItem | null>(null);
   refreshModalItemRef.current = refreshModalItem;
@@ -444,6 +446,10 @@ export function App() {
       }
     );
 
+    const unlistenDiskFullPromise = listen<DiskFullItem>('download-disk-full', (event) => {
+      setDiskFullItem(event.payload);
+    });
+
     // Expose dev triggers for testing
     (window as any).triggerDownloadFileInfo = (demoData?: any) => {
       setDownloadFileInfoData(
@@ -476,6 +482,16 @@ export function App() {
       }
     };
 
+    (window as any).triggerDiskFullModal = (demoData?: Partial<DiskFullItem>) => {
+      setDiskFullItem({
+        id: demoData?.id || 'demo-disk-full-1',
+        filename: demoData?.filename || 'Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
+        destinationPath: demoData?.destinationPath || 'D:\\Downloads\\Video\\Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
+        freeBytes: demoData?.freeBytes ?? 2_147_483_648,
+        requiredBytes: demoData?.requiredBytes ?? 12_884_901_888,
+      });
+    };
+
     return () => {
       unlistenProgressPromise.then((fn) => fn());
       unlistenStatusChangedPromise.then((fn) => fn());
@@ -487,6 +503,7 @@ export function App() {
       unlistenSchedulerPromise.then((fn) => fn());
       unlistenQueueStatusPromise.then((fn) => fn());
       unlistenSchedulerSettingsPromise.then((fn) => fn());
+      unlistenDiskFullPromise.then((fn) => fn());
     };
   }, []);
 
@@ -1536,6 +1553,31 @@ export function App() {
         }}
         onDismiss={() => {
           setExpiredPromptItem(null);
+        }}
+      />
+
+      {/* Insufficient Disk Space Modal */}
+      <DiskFullModal
+        isOpen={Boolean(diskFullItem)}
+        item={diskFullItem}
+        onClose={() => setDiskFullItem(null)}
+        onResume={async (id) => {
+          try {
+            await invoke('resume_download', { id });
+            setDownloads((prev) =>
+              prev.map((d) =>
+                d.id === id
+                  ? {
+                      ...d,
+                      status: 'downloading',
+                      eta: '--:--:--',
+                    }
+                  : d
+              )
+            );
+          } catch (err) {
+            console.error('Failed to resume download after freeing space:', err);
+          }
         }}
       />
 

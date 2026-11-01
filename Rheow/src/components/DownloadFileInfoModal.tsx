@@ -22,6 +22,7 @@ import {
   Loader2,
   Sparkles,
   Layers,
+  AlertCircle,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -184,6 +185,27 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
   const [probeLastModified, setProbeLastModified] = useState<string | undefined>();
   const [sessionCookie, setSessionCookie] = useState<string | undefined>();
   const [sessionReferer, setSessionReferer] = useState<string | undefined>();
+  const [freeDiskBytes, setFreeDiskBytes] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!destinationPath.trim()) {
+      setFreeDiskBytes(null);
+      return;
+    }
+    let cancelled = false;
+    invoke<number>('get_free_disk_space', { path: destinationPath.trim() })
+      .then((free) => {
+        if (!cancelled) setFreeDiskBytes(free);
+      })
+      .catch(() => {
+        if (!cancelled) setFreeDiskBytes(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [destinationPath]);
+
+  const isDiskFull = totalSize > 0 && freeDiskBytes !== null && freeDiskBytes < totalSize;
 
   // Custom Category Dropdown State
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -634,12 +656,25 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
                   type="button"
                   onClick={handleBrowseFolder}
                   title="Choose custom download folder"
-                  className="bg-[#f5f5f5] border border-[#e5e5e5] rounded-[6px] px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[#171717] hover:bg-[#e5e5e5] active:scale-95 transition-all shadow-2xs cursor-pointer shrink-0"
+                  className={`border rounded-[6px] px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-medium active:scale-95 transition-all shadow-2xs cursor-pointer shrink-0 ${
+                    isDiskFull
+                      ? 'bg-white border-[#2563eb] text-[#2563eb] ring-2 ring-[#2563eb]/20'
+                      : 'bg-[#f5f5f5] border-[#e5e5e5] text-[#171717] hover:bg-[#e5e5e5]'
+                  }`}
                 >
                   <FolderOpen className="w-3 h-3 stroke-[2]" />
                   <span>Browse...</span>
                 </button>
               </div>
+
+              {isDiskFull && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-[#fef2f2] border border-[#fecaca] rounded-lg text-xs text-[#b91c1c]">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 stroke-[2.2]" />
+                  <span>
+                    Requires {formatBytes(totalSize)} · Only {formatBytes(freeDiskBytes!)} free on destination drive
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -741,7 +776,8 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleActionSubmit(true)}
-                className="h-full px-5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white text-[13px] font-semibold flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xs cursor-pointer"
+                disabled={isDiskFull || isProbing || !url.trim()}
+                className="h-full px-5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100 text-white text-[13px] font-semibold flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xs cursor-pointer"
               >
                 <Clock className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>Add to Queue</span>
@@ -752,7 +788,8 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleActionSubmit(true)}
-                  className="h-full px-4 rounded-lg bg-[#7c3aed] hover:bg-[#6d28d9] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-xs cursor-pointer"
+                  disabled={isDiskFull || isProbing || !url.trim()}
+                  className="h-full px-4 rounded-lg bg-[#7c3aed] hover:bg-[#6d28d9] disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100 text-white text-[13px] font-medium flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-xs cursor-pointer"
                 >
                   <Clock className="w-3.5 h-3.5 stroke-[2]" />
                   <span>Download Later</span>
@@ -762,7 +799,8 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleActionSubmit(false)}
-                  className="h-full px-5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white text-[13px] font-semibold flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xs cursor-pointer"
+                  disabled={isDiskFull || isProbing || !url.trim()}
+                  className="h-full px-5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100 text-white text-[13px] font-semibold flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xs cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 stroke-[2.5]" />
                   <span>Start Download</span>
