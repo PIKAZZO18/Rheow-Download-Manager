@@ -18,7 +18,6 @@ Rheow downloads files through a multi-segment HTTP engine and displays progress 
 
 Pre-built setup installers are available on the [Releases](https://github.com/PIKAZZO18/Rheow-Download-Manager/releases/latest) page. You can also build the application directly from source.
 
-## Screenshots
 
 ![Rheow dashboard with the category sidebar, status filters, and per-drive storage meters](Rheow/docs/screenshots/rheow-showcase-01.png)
 
