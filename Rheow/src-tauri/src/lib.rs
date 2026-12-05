@@ -1,6 +1,7 @@
 pub mod db;
 pub mod disk;
 pub mod engine;
+pub mod grabber;
 pub mod server;
 pub mod settings;
 pub mod system;

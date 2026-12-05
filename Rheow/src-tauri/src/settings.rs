@@ -43,6 +43,14 @@ pub struct EngineSettings {
     pub speed_limiter_mode: String,
     /// Global speed limit in KB/s when `speed_limiter_mode` is "global".
     pub global_speed_limit_kb: Option<i64>,
+    /// Re-apply the global speed limiter automatically when Rheow launches.
+    pub enable_speed_limiter_on_startup: bool,
+    /// Show native desktop notifications when a download finishes.
+    pub notify_on_completion: bool,
+    /// Chunk allocation strategy: "dynamic" (work-stealing) or "fixed".
+    pub segmentation_mode: String,
+    /// Verify ETag and Last-Modified headers before resuming saved segments.
+    pub validate_resume_headers: bool,
 }
 
 impl Default for EngineSettings {
@@ -62,6 +70,10 @@ impl Default for EngineSettings {
             category_subfolders: HashMap::new(),
             speed_limiter_mode: "per_download".to_string(),
             global_speed_limit_kb: None,
+            enable_speed_limiter_on_startup: false,
+            notify_on_completion: true,
+            segmentation_mode: "dynamic".to_string(),
+            validate_resume_headers: true,
         }
     }
 }
@@ -89,6 +101,14 @@ impl EngineSettings {
                 "per_download".to_string()
             },
             global_speed_limit_kb: self.global_speed_limit_kb.filter(|&k| k > 0),
+            enable_speed_limiter_on_startup: self.enable_speed_limiter_on_startup,
+            notify_on_completion: self.notify_on_completion,
+            segmentation_mode: if self.segmentation_mode.eq_ignore_ascii_case("fixed") {
+                "fixed".to_string()
+            } else {
+                "dynamic".to_string()
+            },
+            validate_resume_headers: self.validate_resume_headers,
         }
     }
 
@@ -177,6 +197,7 @@ pub struct SchedulerSettings {
     pub days: Vec<u8>,
     pub action_on_finish: String,
     pub max_concurrent_queue: usize,
+    pub target_queue_id: String,
 }
 
 impl Default for SchedulerSettings {
@@ -188,6 +209,7 @@ impl Default for SchedulerSettings {
             days: Vec::new(),
             action_on_finish: "none".to_string(),
             max_concurrent_queue: 2,
+            target_queue_id: "main".to_string(),
         }
     }
 }
@@ -209,6 +231,13 @@ impl SchedulerSettings {
         days.sort_unstable();
         days.dedup();
 
+        let trimmed_queue = self.target_queue_id.trim();
+        let target_queue_id = if trimmed_queue.is_empty() {
+            "main".to_string()
+        } else {
+            trimmed_queue.to_string()
+        };
+
         Self {
             enabled: self.enabled,
             start_time,
@@ -216,6 +245,7 @@ impl SchedulerSettings {
             days,
             action_on_finish: action,
             max_concurrent_queue: self.max_concurrent_queue.clamp(1, 10),
+            target_queue_id,
         }
     }
 }
@@ -391,6 +421,7 @@ mod tests {
             days: vec![1, 2, 3, 4, 5],
             action_on_finish: "shutdown".to_string(),
             max_concurrent_queue: 3,
+            target_queue_id: "media-queue".to_string(),
         };
 
         let json = serde_json::to_value(&settings).expect("scheduler settings should serialize");
@@ -401,12 +432,16 @@ mod tests {
             Some(&serde_json::json!("shutdown"))
         );
         assert_eq!(json.get("maxConcurrentQueue"), Some(&serde_json::json!(3)));
+        assert_eq!(
+            json.get("targetQueueId"),
+            Some(&serde_json::json!("media-queue"))
+        );
 
         let parsed: SchedulerSettings =
             serde_json::from_value(json).expect("scheduler settings should deserialize");
         assert_eq!(parsed, settings);
 
-        // Sanitize handles invalid times, actions, and concurrency bounds
+        // Sanitize handles invalid times, actions, concurrency bounds, and blank queue id
         let invalid = SchedulerSettings {
             enabled: true,
             start_time: "99:99".to_string(),
@@ -414,6 +449,7 @@ mod tests {
             days: vec![0, 2, 2, 8],
             action_on_finish: "explode".to_string(),
             max_concurrent_queue: 50,
+            target_queue_id: "   ".to_string(),
         }
         .sanitized();
 
@@ -422,5 +458,29 @@ mod tests {
         assert_eq!(invalid.days, vec![2]);
         assert_eq!(invalid.action_on_finish, "none");
         assert_eq!(invalid.max_concurrent_queue, 10);
+        assert_eq!(invalid.target_queue_id, "main");
+    }
+
+    #[test]
+    fn engine_settings_new_fields_default_on_legacy_json_and_sanitize() {
+        let legacy: EngineSettings = serde_json::from_str(r#"{"maxConnections":6}"#)
+            .expect("legacy json should deserialize cleanly");
+        assert!(!legacy.enable_speed_limiter_on_startup);
+        assert!(legacy.notify_on_completion);
+        assert_eq!(legacy.segmentation_mode, "dynamic");
+        assert!(legacy.validate_resume_headers);
+
+        let sanitized = EngineSettings {
+            segmentation_mode: "FIXED".to_string(),
+            enable_speed_limiter_on_startup: true,
+            notify_on_completion: false,
+            validate_resume_headers: false,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(sanitized.segmentation_mode, "fixed");
+        assert!(sanitized.enable_speed_limiter_on_startup);
+        assert!(!sanitized.notify_on_completion);
+        assert!(!sanitized.validate_resume_headers);
     }
 }

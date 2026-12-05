@@ -1,7 +1,9 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { ArrowUpRight, Sparkles, X } from 'lucide-react';
 import type { UpdateState } from '../types/updater';
 import { plainReleaseNotes } from '../utils/releaseNotes';
+import { APPLE_SNAPPY } from '../utils/motion';
 
 interface UpdateNoticeProps {
   state: UpdateState;
@@ -17,33 +19,36 @@ export const UpdateNotice: React.FC<UpdateNoticeProps> = ({ state, onOpen, onDis
     plainReleaseNotes(info.notes) || 'No release notes were provided for this version.';
 
   return (
-    <div
+    <motion.div
       role="status"
       aria-live="polite"
-      className="fixed bottom-5 right-5 z-40 w-[340px] max-w-[calc(100vw-2.5rem)] animate-update-notice-in motion-reduce:animate-none"
+      initial={{ opacity: 0, y: 12, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={APPLE_SNAPPY}
+      className="fixed bottom-5 right-5 z-40 w-[340px] max-w-[calc(100vw-2.5rem)]"
     >
-      <div className="relative bg-white border border-[#e5e5e5] rounded-2xl shadow-[0_12px_32px_-12px_rgba(0,0,0,0.18)] overflow-hidden">
+      <div className="relative bg-[#141416] border border-[#27272A] rounded-2xl shadow-[0_18px_40px_rgba(0,0,0,0.65)] overflow-hidden">
         <button
           type="button"
           onClick={onOpen}
-          className="group block w-full text-left px-4 pt-3.5 pb-3 cursor-pointer hover:bg-[#fafafa] transition-colors"
+          className="group block w-full text-left px-4 pt-3.5 pb-3 cursor-pointer hover:bg-[#1F1F24]/70 transition-colors"
           aria-label={`View Rheow ${info.version} release notes`}
         >
           <div className="flex items-center gap-2.5 pr-7">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100/80 flex items-center justify-center text-[#2563eb] shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-[#2563EB]/15 border border-[#2563EB]/30 flex items-center justify-center text-[#60A5FA] shrink-0">
               <Sparkles className="w-4 h-4 stroke-[2.2]" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[#171717]">Update available</p>
-              <p className="text-[11px] text-[#737373] mt-0.5">Rheow {info.version}</p>
+              <p className="text-xs font-semibold text-[#F4F4F5]">Update available</p>
+              <p className="text-[11px] text-[#71717A] mt-0.5">Rheow {info.version}</p>
             </div>
           </div>
 
-          <p className="mt-3 text-[11px] leading-relaxed text-[#525252] whitespace-pre-wrap line-clamp-4">
+          <p className="mt-3 text-[11px] leading-relaxed text-[#A1A1AA] whitespace-pre-wrap line-clamp-4">
             {notes}
           </p>
 
-          <span className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563eb] group-hover:text-[#1d4ed8]">
+          <span className="mt-2.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#60A5FA] group-hover:text-[#93C5FD]">
             Release notes
             <ArrowUpRight className="w-3 h-3 stroke-[2.4]" />
           </span>
@@ -52,13 +57,13 @@ export const UpdateNotice: React.FC<UpdateNoticeProps> = ({ state, onOpen, onDis
         <button
           type="button"
           onClick={onDismiss}
-          className="absolute top-2 right-2 w-6 h-6 rounded-md flex items-center justify-center text-[#a3a3a3] hover:text-[#171717] hover:bg-[#f5f5f5] cursor-pointer"
+          className="absolute top-2 right-2 w-6 h-6 rounded-md flex items-center justify-center text-[#71717A] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
           aria-label="Dismiss update notice"
           title="Dismiss"
         >
           <X className="w-3.5 h-3.5 stroke-[2.2]" />
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 };

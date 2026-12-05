@@ -24,32 +24,38 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-canvas: #ffffff;
-  --color-paper: #f5f5f5;
-  --color-ash: #e5e5e5;
-  --color-smoke: #d4d4d4;
-  --color-pebble: #c8c8c8;
-  --color-midnight: #0a0a0a;
-  --color-charcoal: #171717;
-  --color-graphite: #262626;
-  --color-slate: #404040;
-  --color-steel: #525252;
-  --color-fog: #737373;
-  --color-silver: #a3a3a3;
+  --color-canvas: #09090b;
+  --color-paper: #141416;
+  --color-elevated: #1f1f24;
+  --color-ash: #27272a;
+  --color-smoke: #3f3f46;
+  --color-track: #686873;
+  --color-ink: #f4f4f5;
+  --color-ink-secondary: #a1a1aa;
+  --color-ink-muted: #71717a;
   --color-electric-blue: #2563eb;
-  --color-deep-sapphire: #1e40af;
-  --color-soft-mint: #dcfce7;
-  --color-vivid-green: #16a34a;
-  --color-tangerine: #ea580c;
-  --color-tangerine-light: #ffedd5;
-  --color-lavender: #7c3aed;
-  --color-lavender-light: #ede9fe;
-  --color-blue-light: #dbeaff;
 
   --radius-pill: 9999px;
-  --radius-card: 12px;
+  --radius-card: 14px;
   --radius-btn: 8px;
-  --radius-input: 6px;
+  --radius-input: 8px;
+}
+
+:root {
+  --bg-canvas: #09090b;
+  --bg-card: #141416;
+  --bg-elevated: #1f1f24;
+  --border-subtle: #27272a;
+  --border-input: #3f3f46;
+  --progress-track: #686873;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --accent-blue: #2563eb;
+
+  color-scheme: dark;
+  accent-color: #2563eb;
+  scrollbar-color: #3f3f46 #141416;
 }
 
 html, body, #root {
@@ -57,12 +63,45 @@ html, body, #root {
   height: 100%;
   margin: 0;
   padding: 0;
-  background-color: #ffffff;
-  color: #171717;
+  background-color: #09090b;
+  color: #f4f4f5;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   overflow: hidden;
   user-select: none;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Top-layer <dialog> scroll containment and backdrop styling */
+dialog.rheow-dialog {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow: visible;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(0, 0, 0, 0.68);
+  backdrop-filter: blur(6px);
+}
+
+/* Progressive enhancement for CSS Anchor Positioning popovers */
+@supports (position-area: block-end) {
+  [popover].rheow-anchored-popover {
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 
 /* Disable Microsoft Edge & WebView2 native password reveal button (removes duplicate eye icon) */
@@ -76,7 +115,7 @@ input::-ms-clear,
   pointer-events: none !important;
 }
 
-/* Disable ugly native Chromium / WebView2 date & time picker indicators and popups */
+/* Disable native Chromium / WebView2 date & time picker indicators and popups */
 input[type="time"]::-webkit-calendar-picker-indicator,
 input[type="date"]::-webkit-calendar-picker-indicator,
 input[type="datetime-local"]::-webkit-calendar-picker-indicator {
@@ -86,77 +125,52 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   pointer-events: none !important;
 }
 
-/* Custom scrollbars */
-::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
+/* Legacy fallback scrollbars only when scrollbar-color is unsupported */
+@supports not (scrollbar-color: auto) {
+  .rheow-scrollbar,
+  * {
+    scrollbar-width: auto;
+  }
 
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+  ::-webkit-scrollbar,
+  .rheow-scrollbar::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
 
-::-webkit-scrollbar-thumb {
-  background: #d4d4d4;
-  border-radius: 9999px;
-}
+  ::-webkit-scrollbar-track,
+  .rheow-scrollbar::-webkit-scrollbar-track {
+    background: #141416;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: #a3a3a3;
-}
+  ::-webkit-scrollbar-thumb,
+  .rheow-scrollbar::-webkit-scrollbar-thumb {
+    background: #3f3f46;
+    border-radius: 9999px;
+  }
 
-::-webkit-scrollbar-button,
-*::-webkit-scrollbar-button {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-}
-
-::-webkit-scrollbar-corner,
-*::-webkit-scrollbar-corner {
-  display: none !important;
-  background: transparent !important;
+  ::-webkit-scrollbar-thumb:hover,
+  .rheow-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: #52525b;
+  }
 }
 
 /* Dedicated Rheow Custom Scrollbar Class */
 .rheow-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: #d4d4d4 transparent;
-}
-
-.rheow-scrollbar::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-
-.rheow-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.rheow-scrollbar::-webkit-scrollbar-thumb {
-  background-color: #d4d4d4;
-  border-radius: 9999px;
-  transition: background-color 0.2s ease;
-}
-
-.rheow-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: #a3a3a3;
-}
-
-.rheow-scrollbar::-webkit-scrollbar-thumb:active {
-  background-color: #737373;
-}
-
-.rheow-scrollbar::-webkit-scrollbar-button {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
+  scrollbar-color: #3f3f46 transparent;
 }
 
 /* Utility to hide scrollbars while maintaining scroll functionality */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Bottom-right update notice entrance */
 @keyframes updateNoticeIn {
   from {
@@ -167,11 +181,6 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
-}
-
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
 }
 
 /* Custom status & action micro-animations for Download Table */
@@ -236,13 +245,13 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 
 @keyframes completedGlow {
   0% {
-    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.4);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35);
   }
   70% {
-    box-shadow: 0 0 0 6px rgba(22, 163, 74, 0);
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
   }
 }
 
@@ -290,13 +299,23 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
   animation: updateNoticeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Rheow Brand Logo Tile - tactile drop-shadow & elevation pop */
+/* Rheow Brand Logo Tile - tactile dark elevation */
 .rheow-logo-tile {
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.08)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.08));
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
   transition: filter 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .group:hover .rheow-logo-tile,
 .rheow-logo-tile:hover {
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.10)) drop-shadow(0 5px 12px rgba(0, 0, 0, 0.12));
+  filter: drop-shadow(0 4px 12px rgba(37, 99, 235, 0.22));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

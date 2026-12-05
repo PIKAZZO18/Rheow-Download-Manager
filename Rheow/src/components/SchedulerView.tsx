@@ -16,17 +16,23 @@ import {
   ListOrdered,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
-import type { SchedulerSettings, QueueDetails, SchedulerActionOnFinish } from '../types/settings';
+import type {
+  SchedulerSettings,
+  QueueDetails,
+  QueueRecord,
+  SchedulerActionOnFinish,
+} from '../types/settings';
 import { formatBytes } from '../utils/format';
 import { TimePicker } from './TimePicker';
 
 interface SchedulerViewProps {
   settings: SchedulerSettings;
   queueDetails: QueueDetails;
+  queues: QueueRecord[];
   queuedDownloads: DownloadItem[];
   onSaveSettings: (updated: SchedulerSettings, isMasterToggle?: boolean) => Promise<void>;
-  onStartQueue: () => void;
-  onPauseQueue: () => void;
+  onStartQueue: (queueId?: string) => void;
+  onPauseQueue: (queueId?: string) => void;
   onResumeDownload: (id: string) => void;
   onCancelDownload: (id: string) => void;
   onOpenFolder: (path: string) => void;
@@ -46,6 +52,7 @@ const WEEKDAYS = [
 export const SchedulerView: React.FC<SchedulerViewProps> = ({
   settings,
   queueDetails,
+  queues,
   queuedDownloads,
   onSaveSettings,
   onStartQueue,
@@ -57,11 +64,9 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
 }) => {
   const [formState, setFormState] = useState<SchedulerSettings>(settings);
   const [enableStopTime, setEnableStopTime] = useState<boolean>(!!settings.stopTime);
-  const [isSaving, setIsSaving] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState(false);
   const savedTimerRef = useRef<number | null>(null);
 
-  // Sync when prop changes
   useEffect(() => {
     setFormState(settings);
     setEnableStopTime(!!settings.stopTime);
@@ -73,38 +78,32 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
     };
   }, []);
 
-  const persist = async (nextSettings: SchedulerSettings, isMasterToggle = false) => {
-    setIsSaving(true);
+  const persist = async (nextSettings: SchedulerSettings) => {
     try {
-      await onSaveSettings(nextSettings, isMasterToggle);
+      await onSaveSettings(nextSettings, false);
       setSavedFeedback(true);
       if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = window.setTimeout(() => setSavedFeedback(false), 2000);
+      savedTimerRef.current = window.setTimeout(() => setSavedFeedback(false), 1800);
     } catch (err) {
       console.error('Failed to auto-save scheduler settings:', err);
-    } finally {
-      setIsSaving(false);
     }
   };
 
-  const handleToggleEnabled = (enabled: boolean) => {
-    const updated = {
-      ...formState,
-      enabled,
-      stopTime: enableStopTime && formState.stopTime ? formState.stopTime : null,
-    };
-    setFormState(updated);
-    persist(updated, true);
-  };
+  const withStop = (patch: Partial<SchedulerSettings>): SchedulerSettings => ({
+    ...formState,
+    ...patch,
+    stopTime:
+      patch.stopTime !== undefined
+        ? patch.stopTime
+        : enableStopTime && formState.stopTime
+        ? formState.stopTime
+        : null,
+  });
 
   const handleSetDays = (days: number[]) => {
-    const updated = {
-      ...formState,
-      days,
-      stopTime: enableStopTime && formState.stopTime ? formState.stopTime : null,
-    };
+    const updated = withStop({ days });
     setFormState(updated);
-    persist(updated, false);
+    void persist(updated);
   };
 
   const toggleDay = (dayId: number) => {
@@ -112,70 +111,52 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
     const exists = currentDays.includes(dayId);
     let newDays = exists ? currentDays.filter((d) => d !== dayId) : [...currentDays, dayId];
     newDays.sort((a, b) => a - b);
-    if (newDays.length === 7) {
-      newDays = [];
-    }
-    const updated = {
-      ...formState,
-      days: newDays,
-      stopTime: enableStopTime && formState.stopTime ? formState.stopTime : null,
-    };
+    if (newDays.length === 7) newDays = [];
+    const updated = withStop({ days: newDays });
     setFormState(updated);
-    persist(updated, false);
+    void persist(updated);
   };
 
   const handleSetStartTime = (startTime: string) => {
-    const updated = {
-      ...formState,
-      startTime,
-      stopTime: enableStopTime && formState.stopTime ? formState.stopTime : null,
-    };
+    const updated = withStop({ startTime });
     setFormState(updated);
-    persist(updated, false);
+    void persist(updated);
   };
 
   const handleToggleStopTime = (enabled: boolean) => {
     setEnableStopTime(enabled);
-    const updated = {
-      ...formState,
-      stopTime: enabled && formState.stopTime ? formState.stopTime : null,
-    };
+    const nextStop = enabled ? formState.stopTime || '06:00' : null;
+    const updated = withStop({ stopTime: nextStop });
     setFormState(updated);
-    persist(updated, false);
+    void persist(updated);
   };
 
   const handleSetStopTime = (stopTime: string) => {
-    const updated = {
-      ...formState,
-      stopTime: enableStopTime ? stopTime : null,
-    };
+    const updated = withStop({ stopTime: enableStopTime ? stopTime : null });
     setFormState(updated);
-    persist(updated, false);
+    void persist(updated);
   };
 
   const handleSetConcurrency = (maxConcurrentQueue: number) => {
-    const updated = {
-      ...formState,
-      maxConcurrentQueue,
-      stopTime: enableStopTime && formState.stopTime ? formState.stopTime : null,
-    };
+    const updated = withStop({ maxConcurrentQueue });
     setFormState(updated);
-    persist(updated, false);
+    void persist(updated);
+  };
+
+  const handleSetTargetQueue = (targetQueueId: string) => {
+    const updated = withStop({ targetQueueId });
+    setFormState(updated);
+    void persist(updated);
   };
 
   const handleSetActionOnFinish = (actionOnFinish: SchedulerActionOnFinish) => {
-    const updated = {
-      ...formState,
-      actionOnFinish,
-      stopTime: enableStopTime && formState.stopTime ? formState.stopTime : null,
-    };
+    const updated = withStop({ actionOnFinish });
     setFormState(updated);
-    persist(updated, false);
+    void persist(updated);
   };
 
-  const isDayActive = (dayId: number) => {
-    return formState.days.length === 0 || formState.days.includes(dayId);
-  };
+  const isDayActive = (dayId: number) =>
+    formState.days.length === 0 || formState.days.includes(dayId);
 
   const isAll = formState.days.length === 0 || formState.days.length === 7;
   const isWeekdays =
@@ -183,146 +164,90 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
   const isWeekends =
     formState.days.length === 2 && [6, 7].every((d) => formState.days.includes(d));
 
+  const targetQueue =
+    queues.find((q) => q.id === (formState.targetQueueId || 'main')) ?? queues[0];
+  const isTargetQueueRunning = targetQueue ? targetQueue.isRunning : queueDetails.isRunning;
+
   return (
-    <div className="flex-1 flex flex-col gap-3.5 overflow-y-auto pr-1 select-none">
-      {/* Top Banner / Master Switch */}
-      <div className="bg-[#fafafa] border border-[#e5e5e5] rounded-xl px-4 py-3 sm:px-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 shadow-2xs">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
-              formState.enabled
-                ? 'bg-[#16a34a] text-white shadow-xs'
-                : 'bg-[#e5e5e5] text-[#737373]'
-            }`}
-          >
-            <Clock className="w-4.5 h-4.5 stroke-[2.2]" />
-          </div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm sm:text-base font-bold text-[#171717] tracking-tight">
-              Download Scheduler
-            </h2>
-            <span
-              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition-colors ${
-                formState.enabled
-                  ? 'bg-[#dcfce7] text-[#15803d] border-[#86efac]'
-                  : 'bg-[#f5f5f5] text-[#737373] border-[#e5e5e5]'
-              }`}
-            >
-              {formState.enabled ? 'ACTIVE' : 'OFF'}
-            </span>
-          </div>
-        </div>
-
-        {/* Master Switch & Auto-save Status */}
-        <div className="flex items-center gap-3 shrink-0 ml-auto">
-          {isSaving && (
-            <span className="text-[11px] font-medium text-[#737373] animate-pulse">
-              Saving…
-            </span>
-          )}
-          {!isSaving && savedFeedback && (
-            <span className="text-[11px] font-medium text-[#16a34a] flex items-center gap-1 transition-opacity">
-              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-              Saved
-            </span>
-          )}
-
-          <label className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] transition-colors cursor-pointer select-none shadow-2xs">
-            <span className="text-xs font-semibold text-[#171717]">
-              {formState.enabled ? 'Enabled' : 'Disabled'}
-            </span>
-            <input
-              type="checkbox"
-              checked={formState.enabled}
-              onChange={(e) => handleToggleEnabled(e.target.checked)}
-              className="sr-only peer"
-            />
-            <div className="w-9 h-5 bg-[#d4d4d4] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-4 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#16a34a] relative"></div>
-          </label>
-        </div>
-      </div>
-
-      {/* Grid: 2 Balanced Configuration Cards */}
+    <div className="flex-1 flex flex-col gap-3.5 overflow-y-auto rheow-scrollbar pr-0.5 select-none">
+      {/* Configuration Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        {/* Card 1: Schedule Window & Days */}
-        <div className="bg-white border border-[#e5e5e5] rounded-xl p-4 flex flex-col justify-between shadow-2xs">
+        {/* Card 1: Execution Schedule */}
+        <div className="bg-[#141416] border border-[#27272A] rounded-[14px] p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#171717]">
-                <Clock className="w-4 h-4 text-[#2563eb]" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#F4F4F5]">
+                <Clock className="w-4 h-4 text-[#60A5FA]" />
                 <span>Execution Schedule</span>
+                {savedFeedback && (
+                  <span className="text-[11px] font-medium text-[#34D399] flex items-center gap-1 ml-1">
+                    <Check className="w-3 h-3 stroke-[2.5]" />
+                    Saved
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-1 bg-[#f5f5f5] p-0.5 rounded-md border border-[#e5e5e5]">
-                <button
-                  type="button"
-                  onClick={() => handleSetDays([])}
-                  className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors cursor-pointer ${
-                    isAll ? 'bg-white text-[#171717] shadow-2xs' : 'text-[#737373] hover:text-[#171717]'
-                  }`}
-                >
-                  Everyday
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetDays([1, 2, 3, 4, 5])}
-                  className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors cursor-pointer ${
-                    isWeekdays ? 'bg-white text-[#171717] shadow-2xs' : 'text-[#737373] hover:text-[#171717]'
-                  }`}
-                >
-                  Weekdays
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSetDays([6, 7])}
-                  className={`px-2 py-0.5 text-[10px] font-semibold rounded transition-colors cursor-pointer ${
-                    isWeekends ? 'bg-white text-[#171717] shadow-2xs' : 'text-[#737373] hover:text-[#171717]'
-                  }`}
-                >
-                  Weekends
-                </button>
+              <div className="flex items-center gap-1 bg-[#1F1F24] p-0.5 rounded-lg border border-[#27272A]">
+                {[
+                  { label: 'Everyday', active: isAll, days: [] as number[] },
+                  { label: 'Weekdays', active: isWeekdays, days: [1, 2, 3, 4, 5] },
+                  { label: 'Weekends', active: isWeekends, days: [6, 7] },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => handleSetDays(preset.days)}
+                    className={`px-2 py-0.5 text-[10px] font-semibold rounded-md transition-colors cursor-pointer ${
+                      preset.active
+                        ? 'bg-[#2563EB] text-white'
+                        : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Time Window Inputs */}
+            {/* Symmetrical Time Window Cards (Comment #7) */}
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="bg-[#fafafa] border border-[#e5e5e5] rounded-lg p-2.5">
-                <span className="block text-[11px] font-medium text-[#737373] mb-1.5">
-                  Start Queue At
-                </span>
+              <div className="bg-[#18181B] border border-[#27272A] rounded-xl p-3 flex flex-col justify-between">
+                <div className="h-5 flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-medium text-[#A1A1AA]">Start Queue At</span>
+                </div>
                 <TimePicker
                   value={formState.startTime}
-                  onChange={(val) => handleSetStartTime(val)}
+                  onChange={handleSetStartTime}
                   align="left"
                 />
               </div>
 
-              <div className="bg-[#fafafa] border border-[#e5e5e5] rounded-lg p-2.5">
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-medium text-[#737373]">Stop Queue At</span>
-                  <label className="flex items-center gap-1 cursor-pointer">
+              <div className="bg-[#18181B] border border-[#27272A] rounded-xl p-3 flex flex-col justify-between">
+                <div className="h-5 flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-medium text-[#A1A1AA]">Stop Queue At</span>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={enableStopTime}
                       onChange={(e) => handleToggleStopTime(e.target.checked)}
-                      className="w-3.5 h-3.5 text-[#2563eb] rounded border-[#d4d4d4] accent-[#2563eb]"
+                      className="w-3.5 h-3.5 rounded accent-[#2563EB] cursor-pointer"
                     />
-                    <span className="text-[10px] font-medium text-[#525252]">Enable</span>
+                    <span className="text-[10px] font-medium text-[#A1A1AA]">Enable</span>
                   </label>
                 </div>
                 <TimePicker
                   value={formState.stopTime || '06:00'}
                   disabled={!enableStopTime}
-                  onChange={(val) => handleSetStopTime(val)}
+                  onChange={handleSetStopTime}
                   align="right"
                 />
               </div>
             </div>
 
-            {/* Weekday Pills */}
-            <div className="mt-3">
+            {/* Active Days */}
+            <div className="mt-3.5">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[11px] font-medium text-[#737373]">Active Days</span>
-                <span className="text-[10px] text-[#737373]">
+                <span className="text-[11px] font-medium text-[#A1A1AA]">Active Days</span>
+                <span className="text-[10px] text-[#71717A] tabular-nums">
                   {isAll ? 'All 7 days' : `${formState.days.length} days selected`}
                 </span>
               </div>
@@ -335,10 +260,10 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                       type="button"
                       onClick={() => toggleDay(day.id)}
                       title={day.full}
-                      className={`h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center justify-center ${
+                      className={`h-8 rounded-lg text-xs font-semibold transition-all active:scale-95 cursor-pointer flex items-center justify-center border ${
                         active
-                          ? 'bg-[#2563eb] text-white shadow-2xs'
-                          : 'bg-[#fafafa] border border-[#e5e5e5] text-[#737373] hover:text-[#171717] hover:bg-[#f0f0f0]'
+                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                          : 'bg-[#18181B] border-[#27272A] text-[#71717A] hover:text-[#F4F4F5] hover:border-[#3F3F46]'
                       }`}
                     >
                       {day.label}
@@ -350,44 +275,43 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
           </div>
         </div>
 
-        {/* Card 2: Queue & Completion Settings */}
-        <div className="bg-white border border-[#e5e5e5] rounded-xl p-4 flex flex-col justify-between shadow-2xs">
+        {/* Card 2: Queue & Post-Completion */}
+        <div className="bg-[#141416] border border-[#27272A] rounded-[14px] p-4 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#171717]">
-                <Layers className="w-4 h-4 text-[#16a34a]" />
-                <span>Queue & Completion</span>
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#F4F4F5]">
+                <Layers className="w-4 h-4 text-[#34D399]" />
+                <span>Queue &amp; Completion</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    queueDetails.isRunning ? 'bg-[#16a34a] animate-pulse' : 'bg-[#a3a3a3]'
+                    isTargetQueueRunning ? 'bg-[#34D399] animate-pulse' : 'bg-[#71717A]'
                   }`}
                 />
-                <span className="text-[10px] font-semibold text-[#737373]">
-                  {queueDetails.isRunning ? 'Queue Active' : 'Queue Idle'}
+                <span className="text-[11px] font-medium text-[#A1A1AA]">
+                  {isTargetQueueRunning ? 'Queue Active' : 'Queue Idle'}
                 </span>
               </div>
             </div>
 
-            {/* Concurrency and Queue Control */}
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="bg-[#fafafa] border border-[#e5e5e5] rounded-lg px-3 py-2 flex items-center justify-between min-h-[46px]">
-                <div className="flex flex-col">
-                  <span className="text-[11px] font-semibold text-[#171717]">Concurrency</span>
-                  <span className="text-[10px] text-[#737373]">Max simultaneous</span>
+              <div className="bg-[#18181B] border border-[#27272A] rounded-xl px-3 py-2 flex items-center justify-between min-h-[46px]">
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[11px] font-semibold text-[#F4F4F5]">Concurrency</span>
+                  <span className="text-[10px] text-[#71717A]">Max parallel</span>
                 </div>
-                <div className="flex items-center border border-[#d4d4d4] rounded-md overflow-hidden bg-white shadow-2xs">
+                <div className="flex items-center border border-[#3F3F46] rounded-lg overflow-hidden bg-[#141416]">
                   <button
                     type="button"
                     onClick={() =>
                       handleSetConcurrency(Math.max(1, formState.maxConcurrentQueue - 1))
                     }
-                    className="w-7 h-7 flex items-center justify-center text-xs hover:bg-[#f5f5f5] text-[#171717] font-bold cursor-pointer transition-colors"
+                    className="w-6 h-7 flex items-center justify-center text-xs hover:bg-[#1F1F24] text-[#F4F4F5] font-bold cursor-pointer"
                   >
                     -
                   </button>
-                  <span className="w-8 h-7 flex items-center justify-center text-xs font-bold text-[#171717] bg-[#fafafa] border-x border-[#e5e5e5]">
+                  <span className="w-7 h-7 flex items-center justify-center text-xs font-mono font-bold text-[#F4F4F5] tabular-nums border-x border-[#27272A]">
                     {formState.maxConcurrentQueue}
                   </span>
                   <button
@@ -395,45 +319,64 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                     onClick={() =>
                       handleSetConcurrency(Math.min(10, formState.maxConcurrentQueue + 1))
                     }
-                    className="w-7 h-7 flex items-center justify-center text-xs hover:bg-[#f5f5f5] text-[#171717] font-bold cursor-pointer transition-colors"
+                    className="w-6 h-7 flex items-center justify-center text-xs hover:bg-[#1F1F24] text-[#F4F4F5] font-bold cursor-pointer"
                   >
                     +
                   </button>
                 </div>
               </div>
 
-              {queueDetails.isRunning ? (
+              {isTargetQueueRunning ? (
                 <button
                   type="button"
-                  onClick={onPauseQueue}
-                  className="w-full h-full min-h-[46px] px-3.5 rounded-lg bg-[#ea580c] hover:bg-[#c2410c] border border-[#c2410c]/40 text-white text-[13px] sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs hover:shadow-sm active:scale-[0.98]"
+                  onClick={() => onPauseQueue(formState.targetQueueId || 'main')}
+                  className="w-full min-h-[46px] px-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#09090B] text-xs sm:text-[13px] font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-all cursor-pointer"
                 >
-                  <Pause className="w-4 h-4 fill-white text-white shrink-0" />
+                  <Pause className="w-4 h-4 fill-current shrink-0" />
                   <span>Pause Queue</span>
                 </button>
               ) : (
                 <button
                   type="button"
-                  onClick={onStartQueue}
-                  className="w-full h-full min-h-[46px] px-3.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] border border-[#15803d]/40 text-white text-[13px] sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs hover:shadow-sm active:scale-[0.98]"
+                  onClick={() => onStartQueue(formState.targetQueueId || 'main')}
+                  className="w-full min-h-[46px] px-3 rounded-xl bg-[#10B981] hover:bg-[#059669] text-[#09090B] text-xs sm:text-[13px] font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition-all cursor-pointer"
                 >
-                  <Play className="w-4 h-4 fill-white text-white shrink-0" />
+                  <Play className="w-4 h-4 fill-current shrink-0" />
                   <span>Start Queue Now</span>
                 </button>
               )}
             </div>
 
-            {/* Post-Completion Action Pills */}
+            {queues.length > 0 && (
+              <div className="mt-2.5 flex items-center justify-between bg-[#18181B] border border-[#27272A] rounded-xl px-3 py-2">
+                <span className="text-[11px] font-medium text-[#A1A1AA]">Target Queue</span>
+                <select
+                  value={formState.targetQueueId || 'main'}
+                  onChange={(e) => handleSetTargetQueue(e.target.value)}
+                  aria-label="Target queue"
+                  className="bg-transparent text-xs font-semibold text-[#F4F4F5] outline-none cursor-pointer"
+                >
+                  {queues.map((q) => (
+                    <option key={q.id} value={q.id} className="bg-[#18181B] text-[#F4F4F5]">
+                      {q.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="mt-3">
               <div className="mb-1.5">
-                <span className="text-[11px] font-medium text-[#737373]">Post-Completion Action</span>
+                <span className="text-[11px] font-medium text-[#A1A1AA]">
+                  Action When All Downloads Finish
+                </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {[
                   { id: 'none', label: 'Do Nothing', icon: AlertCircle },
-                  { id: 'shutdown', label: 'Shutdown PC', icon: Power },
-                  { id: 'sleep', label: 'Sleep PC', icon: Moon },
-                  { id: 'quit', label: 'Quit Rheow', icon: LogOut },
+                  { id: 'shutdown', label: 'Shut Down PC', icon: Power },
+                  { id: 'sleep', label: 'Sleep Computer', icon: Moon },
+                  { id: 'quit', label: 'Exit Rheow', icon: LogOut },
                 ].map((act) => {
                   const isSelected = formState.actionOnFinish === act.id;
                   const Icon = act.icon;
@@ -444,13 +387,13 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                       onClick={() =>
                         handleSetActionOnFinish(act.id as SchedulerActionOnFinish)
                       }
-                      className={`h-8.5 px-3 rounded-lg border text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
+                      className={`h-8.5 px-3 rounded-lg border text-xs font-semibold transition-all active:scale-95 cursor-pointer flex items-center gap-2 ${
                         isSelected
-                          ? 'bg-[#171717] border-[#171717] text-white shadow-2xs'
-                          : 'bg-[#fafafa] border-[#e5e5e5] text-[#525252] hover:bg-[#f0f0f0] hover:text-[#171717]'
+                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                          : 'bg-[#18181B] border-[#27272A] text-[#A1A1AA] hover:border-[#3F3F46] hover:text-[#F4F4F5]'
                       }`}
                     >
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-white' : 'text-[#737373]'}`} />
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
                       <span>{act.label}</span>
                     </button>
                   );
@@ -461,19 +404,19 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
         </div>
       </div>
 
-      {/* Queued Downloads Section */}
-      <div className="bg-white border border-[#e5e5e5] rounded-xl p-4 flex flex-col gap-3 shadow-2xs">
+      {/* Scheduled Queue Items */}
+      <div className="bg-[#141416] border border-[#27272A] rounded-[14px] p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <ListOrdered className="w-4 h-4 text-[#7c3aed]" />
-            <h3 className="text-xs font-bold text-[#171717] tracking-tight">
+            <ListOrdered className="w-4 h-4 text-[#A78BFA]" />
+            <h3 className="text-xs font-semibold text-[#F4F4F5]">
               Queued Downloads ({queuedDownloads.length})
             </h3>
           </div>
           <button
             type="button"
             onClick={onOpenAddModal}
-            className="h-7 px-2.5 rounded-lg bg-[#fafafa] border border-[#e5e5e5] hover:bg-[#f0f0f0] text-[#171717] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-7 px-2.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[#F4F4F5] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Download</span>
@@ -481,59 +424,56 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
         </div>
 
         {queuedDownloads.length === 0 ? (
-          <div className="py-8 text-center border border-dashed border-[#e5e5e5] rounded-lg bg-[#fafafa]">
-            <ListOrdered className="w-8 h-8 text-[#a3a3a3] mx-auto mb-2 opacity-50" />
-            <p className="text-xs font-semibold text-[#525252]">No downloads waiting in queue</p>
-            <p className="text-[11px] text-[#737373] mt-0.5 max-w-sm mx-auto">
-              Click &quot;Download Later&quot; when adding a download from your browser or URL to queue files for scheduled execution.
-            </p>
+          <div className="py-8 text-center border border-dashed border-[#27272A] rounded-xl bg-[#18181B]">
+            <ListOrdered className="w-7 h-7 text-[#71717A] mx-auto mb-2 opacity-60" />
+            <p className="text-xs font-semibold text-[#F4F4F5]">No downloads waiting in queue</p>
           </div>
         ) : (
-          <div className="divide-y divide-[#f0f0f0] border border-[#e5e5e5] rounded-lg overflow-hidden">
+          <div className="divide-y divide-[#27272A] border border-[#27272A] rounded-xl overflow-hidden">
             {queuedDownloads.map((item, index) => (
               <div
                 key={item.id}
-                className="p-3 bg-white hover:bg-[#fafafa] flex items-center justify-between gap-3 transition-colors text-xs"
+                className="p-3 bg-[#18181B] hover:bg-[#1F1F24]/70 flex items-center justify-between gap-3 transition-colors text-xs"
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <span className="text-[11px] font-bold text-[#a3a3a3] w-4 shrink-0 text-center">
+                  <span className="text-[11px] font-mono text-[#71717A] w-4 shrink-0 text-center tabular-nums">
                     {index + 1}
                   </span>
-                  <div className="w-7 h-7 rounded-lg bg-[#f5f5f5] border border-[#e5e5e5] flex items-center justify-center shrink-0">
-                    <FileText className="w-3.5 h-3.5 text-[#525252]" />
+                  <div className="w-7 h-7 rounded-lg bg-[#1F1F24] border border-[#27272A] flex items-center justify-center shrink-0">
+                    <FileText className="w-3.5 h-3.5 text-[#A1A1AA]" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <span className="font-semibold text-[#171717] truncate block" title={item.fileName}>
+                    <span
+                      className="font-semibold text-[#F4F4F5] truncate block"
+                      title={item.fileName}
+                    >
                       {item.fileName}
                     </span>
-                    <div className="flex items-center gap-2 text-[10px] text-[#737373] mt-0.5">
+                    <div className="flex items-center gap-2 text-[10px] text-[#71717A] mt-0.5 font-mono">
                       <span>{formatBytes(item.totalSize)}</span>
                       <span>•</span>
-                      <span className="px-1.5 py-0.2 bg-[#f0f0f0] rounded text-[9px] font-medium text-[#525252]">
-                        {item.category}
-                      </span>
+                      <span>{item.category}</span>
                       <span>•</span>
-                      <span className="truncate max-w-[200px]" title={item.destinationPath}>
+                      <span className="truncate max-w-[240px]" title={item.destinationPath}>
                         {item.destinationPath}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* Individual Item Actions */}
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => onResumeDownload(item.id)}
-                    className="p-1.5 rounded-md hover:bg-[#dcfce7] text-[#15803d] transition-colors cursor-pointer"
-                    title="Start this download immediately"
+                    className="p-1.5 rounded-md hover:bg-[#10B981]/15 text-[#34D399] transition-colors cursor-pointer"
+                    title="Start download now"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
                   </button>
                   <button
                     type="button"
                     onClick={() => onOpenFolder(item.destinationPath)}
-                    className="p-1.5 rounded-md hover:bg-[#f0f0f0] text-[#525252] transition-colors cursor-pointer"
+                    className="p-1.5 rounded-md hover:bg-[#27272D] text-[#A1A1AA] transition-colors cursor-pointer"
                     title="Open destination folder"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
@@ -541,7 +481,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onCancelDownload(item.id)}
-                    className="p-1.5 rounded-md hover:bg-[#fee2e2] text-[#dc2626] transition-colors cursor-pointer"
+                    className="p-1.5 rounded-md hover:bg-[#EF4444]/15 text-[#F87171] transition-colors cursor-pointer"
                     title="Remove from queue"
                   >
                     <Trash2 className="w-3.5 h-3.5" />

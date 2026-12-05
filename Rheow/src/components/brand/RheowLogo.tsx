@@ -64,16 +64,25 @@ export const RheowLogo: React.FC<RheowLogoProps> = ({
           viewBox="0 0 256 256"
           role="img"
           aria-label={title}
-          className={className}
+          className={`overflow-visible rheow-logo-tile ${className}`}
           {...props}
         >
           <title>{title}</title>
-          <rect width="256" height="256" rx="54" fill="#0a0a0a" />
+          <rect
+            x="4"
+            y="4"
+            width="248"
+            height="248"
+            rx="52"
+            fill="#141416"
+            stroke="#27272a"
+            strokeWidth="7"
+          />
           <g transform="translate(18, 18) scale(0.859375)">
             <g fill="none" strokeLinecap="round" strokeLinejoin="round">
               <path stroke="#3b82f6" strokeWidth="28" d="M 102 48 L 168 114" />
-              <path stroke="#ffffff" strokeWidth="28" d="M 52 98 L 126 172 A 26 26 0 0 0 144 180 L 204 180" />
-              <path stroke="#ffffff" strokeWidth="28" d="M 52 154 L 82 184" />
+              <path stroke="#f4f4f5" strokeWidth="28" d="M 52 98 L 126 172 A 26 26 0 0 0 144 180 L 204 180" />
+              <path stroke="#f4f4f5" strokeWidth="28" d="M 52 154 L 82 184" />
             </g>
           </g>
         </svg>

@@ -19,7 +19,20 @@ CREATE TABLE IF NOT EXISTS downloads (
     referer TEXT,
     speed_limit_kb INTEGER,
     segment_count INTEGER DEFAULT 8,
-    supports_range INTEGER DEFAULT 1
+    supports_range INTEGER DEFAULT 1,
+    queue_id TEXT NOT NULL DEFAULT 'main'
+);
+"#;
+
+pub const CREATE_QUEUES_TABLE: &str = r#"
+CREATE TABLE IF NOT EXISTS queues (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    max_concurrent INTEGER NOT NULL DEFAULT 2,
+    auto_start INTEGER NOT NULL DEFAULT 0,
+    download_order TEXT NOT NULL DEFAULT 'fifo',
+    is_running INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
 );
 "#;
 

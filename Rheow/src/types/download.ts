@@ -1,4 +1,4 @@
-export type DownloadCategory = 
+export type DownloadCategory =
   | 'All'
   | 'Compressed'
   | 'Programs'
@@ -7,7 +7,7 @@ export type DownloadCategory =
   | 'Music'
   | 'Other';
 
-export type DownloadStatus = 
+export type DownloadStatus =
   | 'downloading'
   | 'paused'
   | 'completed'
@@ -47,7 +47,28 @@ export interface DownloadItem {
   speedLimitKb?: number;
   segmentCount?: number;
   supportsRange?: boolean;
+  queueId?: string;
   segments: DownloadSegment[];
+}
+
+export interface GrabbedSiteItem {
+  id: string;
+  url: string;
+  filename: string;
+  category: DownloadCategory;
+  size: number;
+  mimeType: string;
+  depth: number;
+  sourcePage: string;
+}
+
+export interface SiteGrabberProgress {
+  running: boolean;
+  pagesScanned: number;
+  filesFound: number;
+  currentUrl: string;
+  done: boolean;
+  error?: string | null;
 }
 
 export interface SystemDiskInfo {

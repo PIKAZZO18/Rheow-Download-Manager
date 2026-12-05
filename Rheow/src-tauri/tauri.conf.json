@@ -21,7 +21,8 @@
         "center": true,
         "resizable": true,
         "fullscreen": false,
-        "visible": false
+        "visible": false,
+        "backgroundColor": "#09090B"
       }
     ],
     "security": {

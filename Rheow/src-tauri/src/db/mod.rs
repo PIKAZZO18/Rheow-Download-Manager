@@ -12,6 +12,22 @@ const SCHEDULER_SETTINGS_KEY: &str = "scheduler_settings";
 const UPDATER_SETTINGS_KEY: &str = "updater_settings";
 const UPDATE_BACKUP_LIMIT: usize = 2;
 
+fn default_queue_id() -> String {
+    "main".to_string()
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueRecord {
+    pub id: String,
+    pub name: String,
+    pub max_concurrent: usize,
+    pub auto_start: bool,
+    pub download_order: String,
+    pub is_running: bool,
+    pub created_at: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DownloadRecord {
     pub id: String,
@@ -34,6 +50,8 @@ pub struct DownloadRecord {
     pub speed_limit_kb: Option<i64>,
     pub segment_count: Option<i64>,
     pub supports_range: bool,
+    #[serde(default = "default_queue_id")]
+    pub queue_id: String,
 }
 
 impl Default for DownloadRecord {
@@ -59,6 +77,7 @@ impl Default for DownloadRecord {
             speed_limit_kb: None,
             segment_count: Some(8),
             supports_range: true,
+            queue_id: default_queue_id(),
         }
     }
 }
@@ -85,6 +104,12 @@ pub struct Database {
 fn map_download_row(row: &rusqlite::Row) -> rusqlite::Result<DownloadRecord> {
     let open_flag: i32 = row.get(12).unwrap_or(1);
     let supports_range_flag: i32 = row.get(19).unwrap_or(1);
+    let queue_id = row
+        .get::<_, String>(20)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(default_queue_id);
     Ok(DownloadRecord {
         id: row.get(0)?,
         url: row.get(1)?,
@@ -108,6 +133,29 @@ fn map_download_row(row: &rusqlite::Row) -> rusqlite::Result<DownloadRecord> {
         speed_limit_kb: row.get(17).ok(),
         segment_count: row.get(18).ok(),
         supports_range: supports_range_flag == 1,
+        queue_id,
+    })
+}
+
+fn map_queue_row(row: &rusqlite::Row) -> rusqlite::Result<QueueRecord> {
+    let max_concurrent: i64 = row.get(2).unwrap_or(2);
+    let auto_start_flag: i32 = row.get(3).unwrap_or(0);
+    let order: String = row.get(4).unwrap_or_else(|_| "fifo".to_string());
+    let is_running_flag: i32 = row.get(5).unwrap_or(0);
+    Ok(QueueRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        max_concurrent: (max_concurrent as usize).clamp(1, 10),
+        auto_start: auto_start_flag == 1,
+        download_order: if order == "smallest" {
+            "smallest".to_string()
+        } else {
+            "fifo".to_string()
+        },
+        is_running: is_running_flag == 1,
+        created_at: row
+            .get(6)
+            .unwrap_or_else(|_| chrono::Utc::now().to_rfc3339()),
     })
 }
 
@@ -115,6 +163,7 @@ impl Database {
     pub fn new(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(schema::CREATE_DOWNLOADS_TABLE)?;
+        conn.execute_batch(schema::CREATE_QUEUES_TABLE)?;
         conn.execute_batch(schema::CREATE_SEGMENTS_TABLE)?;
         conn.execute_batch(schema::CREATE_SETTINGS_TABLE)?;
 
@@ -133,6 +182,22 @@ impl Database {
             "ALTER TABLE downloads ADD COLUMN supports_range INTEGER DEFAULT 1",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE downloads ADD COLUMN queue_id TEXT NOT NULL DEFAULT 'main'",
+            [],
+        );
+        let _ = conn.execute(
+            "UPDATE downloads SET queue_id = 'main' WHERE queue_id IS NULL OR queue_id = ''",
+            [],
+        );
+
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT OR IGNORE INTO queues (id, name, max_concurrent, auto_start, download_order, is_running, created_at)
+             VALUES ('main', 'Main Queue', 2, 0, 'fifo', 0, ?1)",
+            params![now],
+        )?;
+        let _ = conn.execute("UPDATE queues SET is_running = 0", []);
 
         let db = Self {
             conn: Mutex::new(conn),
@@ -216,13 +281,18 @@ impl Database {
 
     pub fn insert_download(&self, record: &DownloadRecord) -> Result<()> {
         let conn = self.conn.lock().unwrap();
+        let queue_id = if record.queue_id.trim().is_empty() {
+            "main"
+        } else {
+            record.queue_id.trim()
+        };
         conn.execute(
             r#"INSERT OR REPLACE INTO downloads (
                 id, url, filename, category, destination_path, total_size,
                 downloaded_size, speed, eta_seconds, status, etag, last_modified,
                 open_folder_on_finish, created_at, completed_at, cookie, referer,
-                speed_limit_kb, segment_count, supports_range
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"#,
+                speed_limit_kb, segment_count, supports_range, queue_id
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"#,
             params![
                 record.id,
                 record.url,
@@ -244,6 +314,7 @@ impl Database {
                 record.speed_limit_kb,
                 record.segment_count,
                 if record.supports_range { 1 } else { 0 },
+                queue_id,
             ],
         )?;
         Ok(())
@@ -255,7 +326,7 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range
+                      speed_limit_kb, segment_count, supports_range, queue_id
                FROM downloads ORDER BY created_at DESC"#,
         )?;
 
@@ -275,7 +346,7 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range
+                      speed_limit_kb, segment_count, supports_range, queue_id
                FROM downloads WHERE id = ?1"#,
         )?;
 
@@ -556,11 +627,48 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range
+                      speed_limit_kb, segment_count, supports_range, queue_id
                FROM downloads WHERE status = 'queued' ORDER BY created_at ASC LIMIT ?1"#,
         )?;
 
         let rows = stmt.query_map(params![limit as i64], map_download_row)?;
+        let mut list = Vec::new();
+        for r in rows {
+            if let Ok(item) = r {
+                list.push(item);
+            }
+        }
+        Ok(list)
+    }
+
+    pub fn get_next_queued_for_queue(
+        &self,
+        queue_id: &str,
+        limit: usize,
+        download_order: &str,
+    ) -> Result<Vec<DownloadRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let query = if download_order == "smallest" {
+            r#"SELECT id, url, filename, category, destination_path, total_size,
+                      downloaded_size, speed, eta_seconds, status, etag, last_modified,
+                      open_folder_on_finish, created_at, completed_at, cookie, referer,
+                      speed_limit_kb, segment_count, supports_range, queue_id
+               FROM downloads
+               WHERE status = 'queued' AND queue_id = ?1
+               ORDER BY CASE WHEN total_size > 0 THEN total_size ELSE 9223372036854775807 END ASC, created_at ASC
+               LIMIT ?2"#
+        } else {
+            r#"SELECT id, url, filename, category, destination_path, total_size,
+                      downloaded_size, speed, eta_seconds, status, etag, last_modified,
+                      open_folder_on_finish, created_at, completed_at, cookie, referer,
+                      speed_limit_kb, segment_count, supports_range, queue_id
+               FROM downloads
+               WHERE status = 'queued' AND queue_id = ?1
+               ORDER BY created_at ASC
+               LIMIT ?2"#
+        };
+        let mut stmt = conn.prepare(query)?;
+        let rows = stmt.query_map(params![queue_id, limit as i64], map_download_row)?;
         let mut list = Vec::new();
         for r in rows {
             if let Ok(item) = r {
@@ -576,7 +684,7 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range
+                      speed_limit_kb, segment_count, supports_range, queue_id
                FROM downloads WHERE status = 'paused' ORDER BY created_at ASC"#,
         )?;
 
@@ -672,6 +780,169 @@ impl Database {
             }
         }
         Ok(list)
+    }
+
+    pub fn get_queues(&self) -> Result<Vec<QueueRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            r#"SELECT id, name, max_concurrent, auto_start, download_order, is_running, created_at
+               FROM queues
+               ORDER BY CASE WHEN id = 'main' THEN 0 ELSE 1 END ASC, created_at ASC"#,
+        )?;
+        let rows = stmt.query_map([], map_queue_row)?;
+        let mut list = Vec::new();
+        for r in rows {
+            if let Ok(q) = r {
+                list.push(q);
+            }
+        }
+        Ok(list)
+    }
+
+    pub fn get_queue(&self, id: &str) -> Result<Option<QueueRecord>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            r#"SELECT id, name, max_concurrent, auto_start, download_order, is_running, created_at
+               FROM queues WHERE id = ?1"#,
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(map_queue_row(row)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn create_queue(
+        &self,
+        name: &str,
+        max_concurrent: usize,
+        auto_start: bool,
+        download_order: &str,
+    ) -> Result<QueueRecord> {
+        let trimmed = name.trim();
+        let final_name = if trimmed.is_empty() {
+            "Custom Queue".to_string()
+        } else {
+            trimmed.chars().take(48).collect()
+        };
+        let order = if download_order == "smallest" {
+            "smallest".to_string()
+        } else {
+            "fifo".to_string()
+        };
+        let record = QueueRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: final_name,
+            max_concurrent: max_concurrent.clamp(1, 10),
+            auto_start,
+            download_order: order,
+            is_running: false,
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            r#"INSERT INTO queues (id, name, max_concurrent, auto_start, download_order, is_running, created_at)
+               VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)"#,
+            params![
+                record.id,
+                record.name,
+                record.max_concurrent as i64,
+                if record.auto_start { 1 } else { 0 },
+                record.download_order,
+                record.created_at,
+            ],
+        )?;
+        Ok(record)
+    }
+
+    pub fn update_queue(
+        &self,
+        id: &str,
+        name: Option<&str>,
+        max_concurrent: Option<usize>,
+        auto_start: Option<bool>,
+        download_order: Option<&str>,
+    ) -> Result<Option<QueueRecord>> {
+        let Some(existing) = self.get_queue(id)? else {
+            return Ok(None);
+        };
+        let final_name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(48).collect::<String>())
+            .unwrap_or(existing.name);
+        let final_max = max_concurrent.unwrap_or(existing.max_concurrent).clamp(1, 10);
+        let final_auto = auto_start.unwrap_or(existing.auto_start);
+        let final_order = match download_order {
+            Some("smallest") => "smallest".to_string(),
+            Some("fifo") => "fifo".to_string(),
+            _ => existing.download_order,
+        };
+
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE queues SET name = ?1, max_concurrent = ?2, auto_start = ?3, download_order = ?4 WHERE id = ?5",
+            params![
+                final_name,
+                final_max as i64,
+                if final_auto { 1 } else { 0 },
+                final_order,
+                id
+            ],
+        )?;
+        drop(conn);
+        self.get_queue(id)
+    }
+
+    pub fn set_queue_running_state(&self, id: &str, is_running: bool) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE queues SET is_running = ?1 WHERE id = ?2",
+            params![if is_running { 1 } else { 0 }, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_all_queues_stopped(&self) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE queues SET is_running = 0", [])?;
+        Ok(())
+    }
+
+    pub fn delete_queue(&self, id: &str) -> std::result::Result<(), String> {
+        if id == "main" {
+            return Err("Main Queue cannot be deleted".to_string());
+        }
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE downloads SET queue_id = 'main' WHERE queue_id = ?1",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM queues WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn move_downloads_to_queue(&self, ids: &[String], queue_id: &str) -> Result<()> {
+        let target = if queue_id.trim().is_empty() {
+            "main"
+        } else {
+            queue_id.trim()
+        };
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare("UPDATE downloads SET queue_id = ?1 WHERE id = ?2")?;
+            for id in ids {
+                stmt.execute(params![target, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -916,5 +1187,54 @@ mod tests {
         assert!(dir.join("rheow-1.0.0-2.db").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_queue_crud_reassignment_and_ordering() {
+        let db = Database::new(std::path::Path::new(":memory:")).unwrap();
+
+        let queues = db.get_queues().unwrap();
+        assert_eq!(queues.len(), 1);
+        assert_eq!(queues[0].id, "main");
+        assert_eq!(queues[0].name, "Main Queue");
+        assert!(db.delete_queue("main").is_err());
+
+        let custom = db.create_queue("Night Batch", 4, true, "smallest").unwrap();
+        assert_eq!(custom.name, "Night Batch");
+        assert_eq!(custom.max_concurrent, 4);
+        assert!(custom.auto_start);
+        assert_eq!(custom.download_order, "smallest");
+
+        let mut large = record("dl-large", "queued");
+        large.total_size = 50_000;
+        large.created_at = "2026-01-01T00:00:00Z".to_string();
+        large.queue_id = custom.id.clone();
+
+        let mut small = record("dl-small", "queued");
+        small.total_size = 1_000;
+        small.created_at = "2026-01-01T00:01:00Z".to_string();
+        small.queue_id = custom.id.clone();
+
+        db.insert_download(&large).unwrap();
+        db.insert_download(&small).unwrap();
+
+        let ordered_smallest = db
+            .get_next_queued_for_queue(&custom.id, 10, "smallest")
+            .unwrap();
+        assert_eq!(ordered_smallest.len(), 2);
+        assert_eq!(ordered_smallest[0].id, "dl-small");
+        assert_eq!(ordered_smallest[1].id, "dl-large");
+
+        // Deleting custom queue moves its downloads safely back to main.
+        db.delete_queue(&custom.id).unwrap();
+        assert!(db.get_queue(&custom.id).unwrap().is_none());
+        assert_eq!(
+            db.get_download_by_id("dl-small").unwrap().unwrap().queue_id,
+            "main"
+        );
+        assert_eq!(
+            db.get_download_by_id("dl-large").unwrap().unwrap().queue_id,
+            "main"
+        );
     }
 }

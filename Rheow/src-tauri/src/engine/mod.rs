@@ -6,7 +6,7 @@ pub mod segment_worker;
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -53,12 +53,14 @@ pub struct ActiveDownload {
     /// Signalled once the background task has fully stopped writing to disk.
     pub finished: Arc<Notify>,
     pub limiter: Arc<TokenBucketLimiter>,
+    pub queue_id: String,
 }
 
 pub struct EngineManager {
     pub active_downloads: Arc<Mutex<HashMap<String, ActiveDownload>>>,
     pub db: Arc<Database>,
     pub queue_running: Arc<AtomicBool>,
+    pub running_queues: Arc<Mutex<HashSet<String>>>,
     pub max_concurrent_downloads: Arc<AtomicUsize>,
     pub global_limiter: Arc<TokenBucketLimiter>,
 }
@@ -76,11 +78,12 @@ enum FinishKind {
 impl EngineManager {
     pub fn new(db: Arc<Database>) -> Self {
         let settings = db.get_engine_settings().unwrap_or_default().sanitized();
-        let initial_global_rate = if settings.speed_limiter_mode == "global" {
-            settings.global_speed_limit_kb.unwrap_or(0) * 1024
-        } else {
-            0
-        };
+        let initial_global_rate =
+            if settings.enable_speed_limiter_on_startup && settings.speed_limiter_mode == "global" {
+                settings.global_speed_limit_kb.unwrap_or(0) * 1024
+            } else {
+                0
+            };
         let scheduler = db.get_scheduler_settings();
         let concurrent = scheduler.max_concurrent_queue;
 
@@ -88,6 +91,7 @@ impl EngineManager {
             active_downloads: Arc::new(Mutex::new(HashMap::new())),
             db,
             queue_running: Arc::new(AtomicBool::new(false)),
+            running_queues: Arc::new(Mutex::new(HashSet::new())),
             max_concurrent_downloads: Arc::new(AtomicUsize::new(concurrent)),
             global_limiter: Arc::new(TokenBucketLimiter::new(initial_global_rate)),
         }
@@ -96,8 +100,8 @@ impl EngineManager {
     /// Reconciles state left behind by a crash or a forced exit. A row still
     /// marked `downloading` has no worker behind it any more, so it is demoted
     /// to `paused` (progress and segment checkpoints are kept) instead of
-    /// looking active forever. The queue is kicked afterwards so items that
-    /// were already queued keep moving after the restart.
+    /// looking active forever. Any queue configured with `auto_start = true`
+    /// is activated automatically and starts processing queued items.
     pub async fn recover_after_restart(self: &Arc<Self>, app: &AppHandle) {
         match self.db.demote_downloading_to_paused() {
             Ok(ids) if !ids.is_empty() => {
@@ -121,7 +125,72 @@ impl EngineManager {
             }
         }
 
+        if let Ok(queues) = self.db.get_queues() {
+            let mut started_any = false;
+            for q in queues {
+                if q.auto_start {
+                    let _ = self.db.set_queue_running_state(&q.id, true);
+                    self.running_queues.lock().await.insert(q.id.clone());
+                    started_any = true;
+                }
+            }
+            if started_any {
+                self.queue_running.store(true, Ordering::Relaxed);
+                let _ = app.emit("queues-updated", serde_json::json!({}));
+            }
+        }
+
         self.process_next_queued(app.clone()).await;
+    }
+
+    pub async fn start_queue_by_id(self: &Arc<Self>, app: &AppHandle, queue_id: &str) {
+        let qid = if queue_id.trim().is_empty() {
+            "main"
+        } else {
+            queue_id.trim()
+        };
+        let _ = self.db.set_queue_running_state(qid, true);
+        {
+            let mut running = self.running_queues.lock().await;
+            running.insert(qid.to_string());
+            self.queue_running.store(true, Ordering::Relaxed);
+        }
+        let _ = app.emit(
+            "queue-status-changed",
+            serde_json::json!({ "queueId": qid, "isRunning": true }),
+        );
+        let _ = app.emit("queues-updated", serde_json::json!({}));
+        self.process_next_queued(app.clone()).await;
+    }
+
+    pub async fn pause_queue_by_id(self: &Arc<Self>, app: &AppHandle, queue_id: &str) {
+        let qid = if queue_id.trim().is_empty() {
+            "main"
+        } else {
+            queue_id.trim()
+        };
+        let _ = self.db.set_queue_running_state(qid, false);
+        {
+            let mut running = self.running_queues.lock().await;
+            running.remove(qid);
+            self.queue_running.store(!running.is_empty(), Ordering::Relaxed);
+        }
+        let _ = app.emit(
+            "queue-status-changed",
+            serde_json::json!({ "queueId": qid, "isRunning": false }),
+        );
+        let _ = app.emit("queues-updated", serde_json::json!({}));
+    }
+
+    pub async fn stop_all_queues(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
+        {
+            let mut running = self.running_queues.lock().await;
+            running.clear();
+        }
+        let _ = self.db.set_all_queues_stopped();
+        let res = self.pause_all_downloads(app).await;
+        let _ = app.emit("queues-updated", serde_json::json!({}));
+        res
     }
 
     pub fn set_queue_running(&self, running: bool) {
@@ -130,6 +199,11 @@ impl EngineManager {
 
     pub fn is_queue_running(&self) -> bool {
         self.queue_running.load(Ordering::Relaxed)
+    }
+
+    pub async fn is_specific_queue_running(&self, queue_id: &str) -> bool {
+        let running = self.running_queues.lock().await;
+        running.contains(queue_id)
     }
 
     pub fn set_max_concurrent_downloads(&self, count: usize) {
@@ -173,6 +247,13 @@ impl EngineManager {
         let finished = Arc::new(Notify::new());
         let initial_rate = speed_limit_kb.filter(|&k| k > 0).unwrap_or(0) * 1024;
         let limiter = Arc::new(TokenBucketLimiter::new(initial_rate));
+        let queue_id = self
+            .db
+            .get_download_by_id(&id)
+            .ok()
+            .flatten()
+            .map(|r| r.queue_id)
+            .unwrap_or_else(|| "main".to_string());
 
         loop {
             let stopping = {
@@ -202,6 +283,7 @@ impl EngineManager {
                             cancel_flag: cancel_flag.clone(),
                             finished: finished.clone(),
                             limiter: limiter.clone(),
+                            queue_id: queue_id.clone(),
                         },
                     );
                     break;
@@ -518,6 +600,8 @@ impl EngineManager {
 
     pub async fn pause_all_downloads(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
         self.queue_running.store(false, Ordering::Relaxed);
+        self.running_queues.lock().await.clear();
+        let _ = self.db.set_all_queues_stopped();
 
         let active_ids: Vec<String> = {
             let map = self.active_downloads.lock().await;
@@ -574,6 +658,11 @@ impl EngineManager {
 
     pub async fn resume_all_downloads(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
         self.queue_running.store(true, Ordering::Relaxed);
+        {
+            let mut running = self.running_queues.lock().await;
+            running.insert("main".to_string());
+        }
+        let _ = self.db.set_queue_running_state("main", true);
 
         // Turn paused or cancelled items back into queued items so the queue
         // worker processes them.
@@ -604,54 +693,80 @@ impl EngineManager {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
         let this = self.clone();
         Box::pin(async move {
-            if !this.queue_running.load(Ordering::Relaxed) {
-                return;
-            }
-
-            let active_count = this.active_downloads.lock().await.len();
-            let max_concurrent = this.max_concurrent_downloads.load(Ordering::Relaxed);
-
-            if active_count >= max_concurrent {
-                return;
-            }
-
-            let slots = max_concurrent - active_count;
-            let next_items = match this.db.get_next_queued_downloads(slots) {
-                Ok(items) => items,
-                Err(_) => return,
+            let running_ids: Vec<String> = {
+                let mut set = this.running_queues.lock().await;
+                if set.is_empty() && this.queue_running.load(Ordering::Relaxed) {
+                    set.insert("main".to_string());
+                }
+                set.iter().cloned().collect()
             };
 
-            for record in next_items {
-                let engine = this.clone();
-                let app_clone = app.clone();
-                let download_id = record.id.clone();
-                let url = record.url.clone();
-                let destination_path = record.destination_path.clone();
-                let total_size = record.total_size;
-                let etag = record.etag.clone();
-                let last_modified = record.last_modified.clone();
-                let cookie = record.cookie.clone();
-                let referer = record.referer.clone();
-                let speed_limit_kb = record.speed_limit_kb;
-                let segment_count = record.segment_count.unwrap_or(8) as usize;
+            if running_ids.is_empty() && !this.queue_running.load(Ordering::Relaxed) {
+                return;
+            }
 
-                tokio::spawn(async move {
-                    let _ = engine
-                        .start_download(
-                            app_clone,
-                            download_id,
-                            url,
-                            destination_path,
-                            total_size,
-                            segment_count,
-                            cookie,
-                            referer,
-                            etag,
-                            last_modified,
-                            speed_limit_kb,
-                        )
-                        .await;
-                });
+            let active_per_queue: HashMap<String, usize> = {
+                let map = this.active_downloads.lock().await;
+                let mut counts: HashMap<String, usize> = HashMap::new();
+                for active in map.values() {
+                    *counts.entry(active.queue_id.clone()).or_insert(0) += 1;
+                }
+                counts
+            };
+
+            for qid in running_ids {
+                let queue_meta = this.db.get_queue(&qid).ok().flatten();
+                let (max_concurrent, order) = match queue_meta {
+                    Some(q) => (q.max_concurrent, q.download_order),
+                    None => (
+                        this.max_concurrent_downloads.load(Ordering::Relaxed),
+                        "fifo".to_string(),
+                    ),
+                };
+
+                let active_count = active_per_queue.get(&qid).copied().unwrap_or(0);
+                if active_count >= max_concurrent {
+                    continue;
+                }
+
+                let slots = max_concurrent - active_count;
+                let next_items = match this.db.get_next_queued_for_queue(&qid, slots, &order) {
+                    Ok(items) => items,
+                    Err(_) => continue,
+                };
+
+                for record in next_items {
+                    let engine = this.clone();
+                    let app_clone = app.clone();
+                    let download_id = record.id.clone();
+                    let url = record.url.clone();
+                    let destination_path = record.destination_path.clone();
+                    let total_size = record.total_size;
+                    let etag = record.etag.clone();
+                    let last_modified = record.last_modified.clone();
+                    let cookie = record.cookie.clone();
+                    let referer = record.referer.clone();
+                    let speed_limit_kb = record.speed_limit_kb;
+                    let segment_count = record.segment_count.unwrap_or(8) as usize;
+
+                    tokio::spawn(async move {
+                        let _ = engine
+                            .start_download(
+                                app_clone,
+                                download_id,
+                                url,
+                                destination_path,
+                                total_size,
+                                segment_count,
+                                cookie,
+                                referer,
+                                etag,
+                                last_modified,
+                                speed_limit_kb,
+                            )
+                            .await;
+                    });
+                }
             }
         })
     }
@@ -764,6 +879,7 @@ async fn execute_download(
             probed_etag.as_deref(),
             probed_last_modified.as_deref(),
             !file_size_mismatch,
+            settings.validate_resume_headers,
         );
 
         if !resume_valid {
@@ -916,12 +1032,12 @@ async fn execute_download(
             });
         }
     } else {
-        // Fresh download: split into small work-queue chunks. More chunks than
-        // connections let a fast connection pick up extra work instead of
-        // idling while a slow connection is still finishing its fixed range.
+        // Fresh download: split into chunks according to configured segmentation mode.
         let mut init_db_segments = Vec::new();
 
-        for (index, start, end) in plan_chunks(total_size as u64, connections) {
+        for (index, start, end) in
+            plan_chunks_for_mode(total_size as u64, connections, &settings.segmentation_mode)
+        {
             init_db_segments.push((index, start, end, start, false));
             segment_atoms.push(Arc::new(AtomicU64::new(start)));
             segment_configs.push(SegmentConfig {
@@ -1451,18 +1567,24 @@ fn finish_download(
             let _ = crate::system::open_folder_or_select(&record.destination_path);
         }
 
-        let _ = app
-            .notification()
-            .builder()
-            .title("Rheow Download Completed")
-            .body(&format!("'{}' has finished downloading.", record.filename))
-            .action_type_id("download-completed")
-            .extra(
-                "destination_path",
-                serde_json::Value::String(record.destination_path.clone()),
-            )
-            .extra("download_id", serde_json::Value::String(id.to_string()))
-            .show();
+        let notify_enabled = db
+            .get_engine_settings()
+            .map(|s| s.notify_on_completion)
+            .unwrap_or(true);
+        if notify_enabled {
+            let _ = app
+                .notification()
+                .builder()
+                .title("Rheow Download Completed")
+                .body(&format!("'{}' has finished downloading.", record.filename))
+                .action_type_id("download-completed")
+                .extra(
+                    "destination_path",
+                    serde_json::Value::String(record.destination_path.clone()),
+                )
+                .extra("download_id", serde_json::Value::String(id.to_string()))
+                .show();
+        }
     } else {
         let _ = db.update_status(id, status);
         let _ = db.update_progress(id, downloaded_size.max(0), 0.0, 0);
@@ -1541,6 +1663,7 @@ fn resume_check(
     probed_etag: Option<&str>,
     probed_last_modified: Option<&str>,
     file_valid: bool,
+    validate_validators: bool,
 ) -> bool {
     if !file_valid {
         return false;
@@ -1552,6 +1675,10 @@ fn resume_check(
 
     if stored_total > 0 && probed_total > 0 && stored_total != probed_total {
         return false;
+    }
+
+    if !validate_validators {
+        return true;
     }
 
     if matches!((stored_etag, probed_etag), (Some(a), Some(b)) if a != b) {
@@ -1608,6 +1735,18 @@ fn plan_chunks(total_size: u64, connections: usize) -> Vec<(usize, u64, u64)> {
         .max(1);
 
     plan_segments(total_size, chunk_count)
+}
+
+fn plan_chunks_for_mode(
+    total_size: u64,
+    connections: usize,
+    mode: &str,
+) -> Vec<(usize, u64, u64)> {
+    if mode.eq_ignore_ascii_case("fixed") {
+        plan_segments(total_size, connections)
+    } else {
+        plan_chunks(total_size, connections)
+    }
 }
 
 /// Splits `total_size` bytes into contiguous, non-empty ranges.
@@ -1733,7 +1872,7 @@ fn format_eta(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_eta, plan_chunks, plan_segments, resume_check};
+    use super::{format_eta, plan_chunks, plan_chunks_for_mode, plan_segments, resume_check};
 
     fn assert_contiguous(total: u64, ranges: &[(usize, u64, u64)]) {
         assert!(!ranges.is_empty());
@@ -1832,6 +1971,7 @@ mod tests {
             100,
             Some("\"abc\""),
             None,
+            true,
             true
         ));
     }
@@ -1846,13 +1986,16 @@ mod tests {
             100,
             Some("\"xyz\""),
             None,
+            true,
             true
         ));
     }
 
     #[test]
     fn resume_rejects_changed_size() {
-        assert!(!resume_check(100, None, None, true, 101, None, None, true));
+        assert!(!resume_check(
+            100, None, None, true, 101, None, None, true, true
+        ));
     }
 
     #[test]
@@ -1865,7 +2008,8 @@ mod tests {
             100,
             Some("\"abc\""),
             None,
-            false
+            false,
+            true
         ));
     }
 
@@ -1879,6 +2023,7 @@ mod tests {
             100,
             None,
             None,
+            true,
             true
         ));
     }
@@ -1893,7 +2038,43 @@ mod tests {
             0,
             None,
             None,
+            true,
             true
         ));
+    }
+
+    #[test]
+    fn resume_skips_etag_check_when_disabled_but_keeps_size_and_file_checks() {
+        assert!(resume_check(
+            100,
+            Some("\"abc\""),
+            None,
+            true,
+            100,
+            Some("\"xyz\""),
+            None,
+            true,
+            false
+        ));
+        assert!(!resume_check(
+            100,
+            Some("\"abc\""),
+            None,
+            true,
+            200,
+            Some("\"abc\""),
+            None,
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn plan_chunks_for_mode_respects_fixed_vs_dynamic() {
+        let total = 32 * 1024 * 1024;
+        let fixed = plan_chunks_for_mode(total, 4, "fixed");
+        let dynamic = plan_chunks_for_mode(total, 4, "dynamic");
+        assert_eq!(fixed.len(), 4);
+        assert!(dynamic.len() > 4);
     }
 }

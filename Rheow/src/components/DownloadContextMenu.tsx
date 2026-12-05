@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   FileText,
   FolderOpen,
@@ -14,9 +15,12 @@ import {
   Info,
   RefreshCw,
   Gauge,
+  FolderInput,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
+import type { QueueRecord } from '../types/settings';
 import { truncateFileName, formatBytes } from '../utils/format';
+import { APPLE_SNAPPY, POPOVER_VARIANTS } from '../utils/motion';
 
 export interface ContextMenuPosition {
   x: number;
@@ -37,6 +41,8 @@ interface DownloadContextMenuProps {
   onViewDetails?: (item: DownloadItem) => void;
   onRefreshLink?: (item: DownloadItem) => void;
   onLimitSpeed?: (item: DownloadItem) => void;
+  queues?: QueueRecord[];
+  onMoveToQueue?: (ids: string[], queueId: string) => void;
 }
 
 export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
@@ -53,24 +59,26 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   onViewDetails,
   onRefreshLink,
   onLimitSpeed,
+  queues = [],
+  onMoveToQueue,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
 
-  // Viewport-aware boundary adjustment so menu never spills past screen edges
-  const MENU_WIDTH = 230;
-  const MENU_HEIGHT = 360;
+  const MENU_WIDTH = 236;
+  const MENU_HEIGHT = 390;
   const padding = 8;
   const coords = {
-    x: typeof window !== 'undefined'
-      ? Math.max(padding, Math.min(position.x, window.innerWidth - MENU_WIDTH - padding))
-      : position.x,
-    y: typeof window !== 'undefined'
-      ? Math.max(padding, Math.min(position.y, window.innerHeight - MENU_HEIGHT - padding))
-      : position.y,
+    x:
+      typeof window !== 'undefined'
+        ? Math.max(padding, Math.min(position.x, window.innerWidth - MENU_WIDTH - padding))
+        : position.x,
+    y:
+      typeof window !== 'undefined'
+        ? Math.max(padding, Math.min(position.y, window.innerHeight - MENU_HEIGHT - padding))
+        : position.y,
   };
 
-  // Click outside and scroll/resize dismiss listener
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -89,7 +97,6 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         return;
       }
 
-      // Keyboard arrow navigation inside context menu
       if (menuRef.current && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault();
         const focusableButtons = Array.from(
@@ -101,8 +108,9 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         let nextIndex = 0;
 
         if (event.key === 'ArrowDown') {
-          nextIndex = currentIndex >= 0 && currentIndex < focusableButtons.length - 1 ? currentIndex + 1 : 0;
-        } else if (event.key === 'ArrowUp') {
+          nextIndex =
+            currentIndex >= 0 && currentIndex < focusableButtons.length - 1 ? currentIndex + 1 : 0;
+        } else {
           nextIndex = currentIndex > 0 ? currentIndex - 1 : focusableButtons.length - 1;
         }
 
@@ -115,7 +123,6 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
     window.addEventListener('resize', handleDismissScroll);
     window.addEventListener('keydown', handleKeyDown);
 
-    // Initial focus on first interactive button
     const firstBtn = menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
     firstBtn?.focus();
 
@@ -143,36 +150,39 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   const isError = item.status === 'error';
   const canCancel = isDownloading || isQueued || isPaused;
 
+  const otherQueues = queues.filter((q) => q.id !== (item.queueId || 'main'));
+
   return (
-    <div
+    <motion.div
       ref={menuRef}
       role="menu"
-      aria-label="Download Actions Menu"
+      aria-label={`Actions for ${item.fileName}`}
       tabIndex={-1}
+      variants={POPOVER_VARIANTS}
+      initial="initial"
+      animate="animate"
+      transition={APPLE_SNAPPY}
       style={{ left: `${coords.x}px`, top: `${coords.y}px` }}
-      className="fixed z-50 w-[230px] bg-white border border-[#e5e5e5] rounded-xl shadow-[0_10px_25px_-5px_rgba(0,0,0,0.1),0_8px_10px_-6px_rgba(0,0,0,0.06)] p-1 text-xs select-none focus:outline-none animate-in fade-in zoom-in-95 duration-100"
+      className="fixed z-50 w-[236px] bg-[#18181B] border border-[#3F3F46] rounded-xl shadow-[0_18px_40px_rgba(0,0,0,0.65)] p-1 text-xs select-none focus:outline-none"
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* File Header Metadata */}
-      <div className="px-2.5 py-1.5 border-b border-[#e5e5e5] mb-1">
-        <div
-          className="text-[12px] font-semibold text-[#171717] truncate"
-          title={item.fileName}
-        >
+      <div className="px-2.5 py-1.5 border-b border-[#27272A] mb-1">
+        <div className="text-[12px] font-semibold text-[#F4F4F5] truncate" title={item.fileName}>
           {truncateFileName(item.fileName, 26)}
         </div>
-        <div className="text-[10px] text-[#737373] flex items-center gap-1.5 font-mono mt-0.5">
-          <span>{formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}</span>
+        <div className="text-[10px] text-[#71717A] flex items-center gap-1.5 font-mono tabular-nums mt-0.5">
+          <span>
+            {formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}
+          </span>
           <span>•</span>
           <span className="capitalize">{item.status}</span>
         </div>
       </div>
 
-      {/* Action: View Details */}
       {onViewDetails && (
         <MenuItem
-          icon={<Info className="w-3.5 h-3.5 stroke-[2] text-[#2563eb]" />}
+          icon={<Info className="w-3.5 h-3.5 stroke-[2] text-[#60A5FA]" />}
           label="Show Details Panel"
           onClick={() => {
             onViewDetails(item);
@@ -181,7 +191,6 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         />
       )}
 
-      {/* Action: Open File */}
       <MenuItem
         icon={<FileText className="w-3.5 h-3.5 stroke-[2]" />}
         label="Open File"
@@ -192,7 +201,6 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         }}
       />
 
-      {/* Action: Show in Folder */}
       <MenuItem
         icon={<FolderOpen className="w-3.5 h-3.5 stroke-[2]" />}
         label="Show in Folder"
@@ -202,22 +210,20 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         }}
       />
 
-      {/* Action: Copy URL */}
       <MenuItem
         icon={
           copied ? (
-            <Check className="w-3.5 h-3.5 stroke-[2.2] text-[#16a34a]" />
+            <Check className="w-3.5 h-3.5 stroke-[2.2] text-[#34D399]" />
           ) : (
             <Copy className="w-3.5 h-3.5 stroke-[2]" />
           )
         }
-        label={copied ? "Copied to Clipboard!" : "Copy Download Link"}
+        label={copied ? 'Copied!' : 'Copy Download Link'}
         onClick={handleCopyLink}
       />
 
-      <div className="h-[1px] bg-[#e5e5e5] my-1" role="separator" />
+      <div className="h-[1px] bg-[#27272A] my-1" role="separator" />
 
-      {/* Action: Pause / Resume / Retry */}
       {isDownloading ? (
         <MenuItem
           icon={<Pause className="w-3.5 h-3.5 stroke-[2.2]" />}
@@ -229,7 +235,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         />
       ) : isError ? (
         <MenuItem
-          icon={<RotateCcw className="w-3.5 h-3.5 stroke-[2.2] text-[#ea580c]" />}
+          icon={<RotateCcw className="w-3.5 h-3.5 stroke-[2.2] text-[#FBBF24]" />}
           label="Retry Download"
           onClick={() => {
             onPauseToggle(item.id);
@@ -245,7 +251,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         />
       ) : (
         <MenuItem
-          icon={<Play className="w-3.5 h-3.5 stroke-[2.2] text-[#2563eb]" />}
+          icon={<Play className="w-3.5 h-3.5 stroke-[2.2] text-[#60A5FA]" />}
           label="Resume Download"
           onClick={() => {
             onPauseToggle(item.id);
@@ -254,7 +260,6 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         />
       )}
 
-      {/* Action: Redownload from 0 */}
       <MenuItem
         icon={<RotateCw className="w-3.5 h-3.5 stroke-[2]" />}
         label="Redownload from Beginning"
@@ -264,13 +269,12 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         }}
       />
 
-      {/* Action: Set Speed Limit */}
       {!isCompleted && onLimitSpeed && (
         <MenuItem
-          icon={<Gauge className="w-3.5 h-3.5 stroke-[2] text-[#ea580c]" />}
+          icon={<Gauge className="w-3.5 h-3.5 stroke-[2] text-[#FBBF24]" />}
           label={
             item.speedLimitKb && item.speedLimitKb > 0
-              ? `Change Speed Limit (${item.speedLimitKb} KB/s)...`
+              ? `Speed Limit (${item.speedLimitKb} KB/s)...`
               : 'Set Speed Limit...'
           }
           onClick={() => {
@@ -280,10 +284,9 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         />
       )}
 
-      {/* Action: Refresh Download Address */}
       {onRefreshLink && !isCompleted && (
         <MenuItem
-          icon={<RefreshCw className="w-3.5 h-3.5 stroke-[2] text-[#2563eb]" />}
+          icon={<RefreshCw className="w-3.5 h-3.5 stroke-[2] text-[#60A5FA]" />}
           label="Refresh Download Address..."
           onClick={() => {
             onRefreshLink(item);
@@ -292,10 +295,26 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         />
       )}
 
-      {/* Action: Cancel */}
+      {onMoveToQueue && otherQueues.length > 0 && !isCompleted && (
+        <>
+          <div className="h-[1px] bg-[#27272A] my-1" role="separator" />
+          {otherQueues.slice(0, 3).map((q) => (
+            <MenuItem
+              key={q.id}
+              icon={<FolderInput className="w-3.5 h-3.5 stroke-[2] text-[#A78BFA]" />}
+              label={`Move to ${q.name}`}
+              onClick={() => {
+                onMoveToQueue([item.id], q.id);
+                onClose();
+              }}
+            />
+          ))}
+        </>
+      )}
+
       {canCancel && (
         <MenuItem
-          icon={<XCircle className="w-3.5 h-3.5 stroke-[2] text-[#ea580c]" />}
+          icon={<XCircle className="w-3.5 h-3.5 stroke-[2] text-[#FBBF24]" />}
           label="Cancel Download"
           onClick={() => {
             onCancel(item.id);
@@ -304,9 +323,8 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         />
       )}
 
-      <div className="h-[1px] bg-[#e5e5e5] my-1" role="separator" />
+      <div className="h-[1px] bg-[#27272A] my-1" role="separator" />
 
-      {/* Action: Delete from list */}
       <MenuItem
         icon={<Trash2 className="w-3.5 h-3.5 stroke-[2]" />}
         label="Remove from List"
@@ -317,7 +335,6 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         }}
       />
 
-      {/* Action: Delete file from disk */}
       <MenuItem
         icon={<FileX className="w-3.5 h-3.5 stroke-[2]" />}
         label="Delete File from Disk"
@@ -327,7 +344,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           onClose();
         }}
       />
-    </div>
+    </motion.div>
   );
 };
 
@@ -352,23 +369,15 @@ const MenuItem: React.FC<MenuItemProps> = ({
       role="menuitem"
       disabled={disabled}
       onClick={onClick}
-      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] text-left text-[12px] font-medium transition-colors cursor-pointer select-none focus:outline-none ${
+      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[7px] text-left text-[12px] font-medium transition-colors cursor-pointer select-none focus:outline-none ${
         disabled
-          ? 'text-[#a3a3a3] cursor-not-allowed opacity-45'
+          ? 'text-[#71717A] cursor-not-allowed opacity-45'
           : tone === 'danger'
-          ? 'text-[#737373] hover:text-[#dc2626] hover:bg-red-50 active:bg-red-100/70 focus:bg-red-50 focus:text-[#dc2626]'
-          : 'text-[#171717] hover:bg-[#f5f5f5] hover:text-[#0a0a0a] active:bg-[#e5e5e5] focus:bg-[#f5f5f5] focus:text-[#0a0a0a]'
+          ? 'text-[#A1A1AA] hover:text-[#F87171] hover:bg-[#EF4444]/15 focus:bg-[#EF4444]/15 focus:text-[#F87171]'
+          : 'text-[#F4F4F5] hover:bg-[#27272D] focus:bg-[#27272D]'
       }`}
     >
-      <span
-        className={`w-4 h-4 flex items-center justify-center shrink-0 ${
-          disabled
-            ? 'text-[#a3a3a3]'
-            : tone === 'danger'
-            ? 'text-[#737373] group-hover:text-[#dc2626]'
-            : 'text-[#737373]'
-        }`}
-      >
+      <span className="w-4 h-4 flex items-center justify-center shrink-0 text-[#A1A1AA]">
         {icon}
       </span>
       <span className="truncate">{label}</span>

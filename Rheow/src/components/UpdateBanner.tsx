@@ -9,11 +9,7 @@ interface UpdateBannerProps {
   onDismiss: () => void;
 }
 
-export const UpdateBanner: React.FC<UpdateBannerProps> = ({
-  state,
-  onInstall,
-  onDismiss,
-}) => {
+export const UpdateBanner: React.FC<UpdateBannerProps> = ({ state, onInstall, onDismiss }) => {
   const { phase, info, progress } = state;
   if (!info) return null;
 
@@ -26,9 +22,9 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
     <div
       role="status"
       aria-live="polite"
-      className="shrink-0 flex items-start sm:items-center gap-3 px-3.5 py-2.5 bg-[#eff6ff] border border-[#bfdbfe] rounded-xl"
+      className="shrink-0 flex items-start sm:items-center gap-3 px-3.5 py-2.5 bg-[#172554]/45 border border-[#2563EB]/40 rounded-xl"
     >
-      <div className="w-8 h-8 rounded-lg bg-white border border-[#dbeafe] flex items-center justify-center text-[#2563eb] shrink-0">
+      <div className="w-8 h-8 rounded-lg bg-[#2563EB]/20 border border-[#2563EB]/35 flex items-center justify-center text-[#60A5FA] shrink-0">
         {isReady ? (
           <CheckCircle2 className="w-4 h-4 stroke-[2.2]" />
         ) : (
@@ -38,11 +34,11 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <p className="text-xs font-semibold text-[#171717] truncate">
+          <p className="text-xs font-semibold text-[#F4F4F5] truncate">
             {isReady ? `Rheow ${info.version} is ready to install` : `Downloading Rheow ${info.version}`}
           </p>
           {isDownloading && (
-            <span className="text-[11px] font-mono text-[#2563eb] shrink-0">
+            <span className="text-[11px] font-mono tabular-nums text-[#60A5FA] shrink-0">
               {Math.round(progress?.percent ?? 0)}%
             </span>
           )}
@@ -50,22 +46,20 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
 
         {isDownloading ? (
           <div className="mt-1.5 space-y-1">
-            <div className="h-1.5 w-full bg-white/80 border border-[#dbeafe] rounded-full overflow-hidden">
+            <div className="h-1.5 w-full bg-[#686873] rounded-full overflow-hidden">
               <div
-                className="h-full bg-[#2563eb] rounded-full transition-[width] duration-200"
+                className="h-full bg-[#2563EB] rounded-full transition-[width] duration-200"
                 style={{ width: `${Math.min(100, Math.max(0, progress?.percent ?? 0))}%` }}
               />
             </div>
-            <p className="text-[10px] text-[#525252] font-mono">
+            <p className="text-[10px] text-[#A1A1AA] font-mono tabular-nums">
               {formatBytes(progress?.downloaded ?? 0)}
               {progress?.total ? ` / ${formatBytes(progress.total)}` : ''}
             </p>
           </div>
         ) : (
-          <p className="text-[11px] text-[#525252] truncate">
-            {isReady
-              ? 'Rheow will restart after the installer finishes.'
-              : 'A new version is ready to download.'}
+          <p className="text-[11px] text-[#A1A1AA] truncate">
+            Rheow will restart after the installer finishes.
           </p>
         )}
       </div>
@@ -75,7 +69,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
           <button
             type="button"
             onClick={onInstall}
-            className="px-3 py-1.5 rounded-lg bg-[#2563eb] text-white text-xs font-semibold hover:bg-[#1d4ed8] cursor-pointer"
+            className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
           >
             Install now
           </button>
@@ -83,7 +77,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
         <button
           type="button"
           onClick={onDismiss}
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#737373] hover:text-[#171717] hover:bg-white/70 cursor-pointer"
+          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
           aria-label="Dismiss update banner"
           title="Dismiss"
         >

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Gauge, X, AlertTriangle, Check, ChevronDown, Zap } from 'lucide-react';
+import { Gauge, X, Zap } from 'lucide-react';
+import { ModalDialog } from './ui/ModalDialog';
+import { truncateFileName } from '../utils/format';
 
 export interface SpeedLimiterSettings {
   speedLimit: number;
@@ -16,11 +18,6 @@ interface SpeedLimiterModalProps {
   targetFileName?: string;
   hasActiveLimit?: boolean;
 }
-
-const UNIT_OPTIONS: Array<{ id: 'KBytes/sec' | 'MBytes/sec'; label: string; desc: string }> = [
-  { id: 'KBytes/sec', label: 'KBytes/sec', desc: 'Kilobytes per second' },
-  { id: 'MBytes/sec', label: 'MBytes/sec', desc: 'Megabytes per second' },
-];
 
 const SPEED_PRESETS = [
   { label: '256 KB/s', value: 256, unit: 'KBytes/sec' as const },
@@ -45,301 +42,167 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
   const [unit, setUnit] = useState<'KBytes/sec' | 'MBytes/sec'>(
     initialSettings?.unit || 'KBytes/sec'
   );
-  const [alwaysOnStartup, setAlwaysOnStartup] = useState<boolean>(
-    initialSettings?.alwaysOnStartup ?? true
-  );
-  const [isUnitDropdownOpen, setIsUnitDropdownOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Sync state when modal opens
   useEffect(() => {
-    if (isOpen) {
-      if (initialSettings?.speedLimit !== undefined) {
-        setSpeedLimit(String(initialSettings.speedLimit));
-      }
-      if (initialSettings?.unit) {
-        setUnit(initialSettings.unit);
-      }
-      if (initialSettings?.alwaysOnStartup !== undefined) {
-        setAlwaysOnStartup(initialSettings.alwaysOnStartup);
-      }
-      setIsUnitDropdownOpen(false);
-
-      // Auto-focus input
-      setTimeout(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }, 50);
-    }
+    if (!isOpen) return;
+    setSpeedLimit(initialSettings?.speedLimit ? String(initialSettings.speedLimit) : '500');
+    setUnit(initialSettings?.unit || 'KBytes/sec');
+    setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 40);
   }, [isOpen, initialSettings]);
 
-  // Close dropdown on outside click
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setIsUnitDropdownOpen(false);
-      }
-    };
-    if (isUnitDropdownOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [isUnitDropdownOpen]);
-
-  // Close on Escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isOpen) return;
-      if (e.key === 'Escape') {
-        if (isUnitDropdownOpen) {
-          setIsUnitDropdownOpen(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isUnitDropdownOpen, onClose]);
-
-  if (!isOpen) return null;
-
-  const handleSave = () => {
+  const handleSave = (e?: React.FormEvent) => {
+    e?.preventDefault();
     const num = parseFloat(speedLimit);
-    const validNum = isNaN(num) || num <= 0 ? 500 : num;
+    const validNum = Number.isNaN(num) || num <= 0 ? 500 : num;
     onApply({
       speedLimit: validNum,
       unit,
-      alwaysOnStartup,
+      alwaysOnStartup: initialSettings?.alwaysOnStartup ?? false,
       enabled: true,
     });
     onClose();
   };
 
-  const handleKeyDownInput = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleSave();
-    }
-  };
-
-  const handleSelectPreset = (presetVal: number, presetUnit: 'KBytes/sec' | 'MBytes/sec') => {
-    setSpeedLimit(String(presetVal));
-    setUnit(presetUnit);
+  const handleRemove = () => {
+    onApply(
+      {
+        speedLimit: 0,
+        unit,
+        alwaysOnStartup: false,
+        enabled: false,
+      },
+      true
+    );
+    onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="w-full max-w-[580px] bg-white border border-[#e5e5e5] rounded-2xl shadow-[0_16px_32px_rgba(0,0,0,0.12)] overflow-hidden select-none animate-in fade-in zoom-in-95 duration-150 flex flex-col">
-        {/* Window Title Bar */}
-        <div className="h-12 bg-[#f5f5f5] border-b border-[#e5e5e5] px-5 flex items-center justify-between shrink-0">
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="speed-limiter-title" maxWidthClass="max-w-[440px]">
+      <form onSubmit={handleSave}>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-6 h-6 rounded-md bg-[#171717] flex items-center justify-center text-white shrink-0 shadow-2xs">
-              <Gauge className="w-3.5 h-3.5 stroke-[2.2]" />
+            <div className="w-8 h-8 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#FBBF24] shrink-0">
+              <Gauge className="w-4 h-4 stroke-[2.2]" />
             </div>
-            <span className="text-[13px] font-semibold text-[#171717] tracking-tight truncate">
-              {targetFileName ? `Speed Limiter — ${targetFileName}` : 'Speed Limiter Settings'}
-            </span>
+            <div className="min-w-0">
+              <h1 id="speed-limiter-title" className="text-sm font-semibold text-[#F4F4F5] truncate">
+                Speed Limiter
+              </h1>
+              {targetFileName && (
+                <p className="text-[11px] text-[#71717A] truncate" title={targetFileName}>
+                  {truncateFileName(targetFileName, 36)}
+                </p>
+              )}
+            </div>
           </div>
-
           <button
+            type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-[#525252] hover:text-[#171717] hover:bg-neutral-200/60 active:scale-95 transition-all cursor-pointer"
-            title="Close"
+            aria-label="Close speed limiter modal"
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4 stroke-[2]" />
           </button>
         </div>
 
-        {/* Dialog Content Body */}
-        <div className="p-5 sm:p-6 flex flex-col gap-4 bg-white">
-          {/* Speed Limit Input Group */}
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-              <label
-                htmlFor="speed-limit-input"
-                className="text-sm font-semibold text-[#171717] cursor-pointer whitespace-nowrap"
-              >
-                Maximum download speed:
-              </label>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {/* Numeric Speed Input */}
-                <input
-                  id="speed-limit-input"
-                  ref={inputRef}
-                  type="number"
-                  min="1"
-                  step="any"
-                  value={speedLimit}
-                  onChange={(e) => setSpeedLimit(e.target.value)}
-                  onKeyDown={handleKeyDownInput}
-                  placeholder="500"
-                  className="w-24 sm:w-28 h-10 px-3 bg-white border border-[#d4d4d4] hover:border-[#a3a3a3] focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15 rounded-lg text-sm font-mono font-semibold text-[#171717] outline-none transition-all"
-                />
-
-                {/* Custom Unit Dropdown */}
-                <div className="relative" ref={dropdownRef}>
+        <div className="p-5 space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="speed-limit-input" className="block text-xs font-medium text-[#A1A1AA]">
+              Maximum Download Speed
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="speed-limit-input"
+                ref={inputRef}
+                type="number"
+                min={1}
+                step="any"
+                autoFocus
+                value={speedLimit}
+                onChange={(e) => setSpeedLimit(e.target.value)}
+                className="flex-1 h-9 px-3 rounded-lg bg-[#09090B] border border-[#3F3F46] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/25 focus:outline-none text-xs font-mono tabular-nums text-[#F4F4F5] select-text"
+              />
+              <div className="inline-flex p-0.5 rounded-lg bg-[#09090B] border border-[#27272A]">
+                {(['KBytes/sec', 'MBytes/sec'] as const).map((u) => (
                   <button
+                    key={u}
                     type="button"
-                    onClick={() => setIsUnitDropdownOpen(!isUnitDropdownOpen)}
-                    className={`w-32 sm:w-36 h-10 px-3 bg-white border rounded-lg flex items-center justify-between text-[13px] font-medium text-[#171717] transition-all cursor-pointer select-none ${
-                      isUnitDropdownOpen
-                        ? 'border-[#2563eb] ring-2 ring-[#2563eb]/15 shadow-xs'
-                        : 'border-[#d4d4d4] hover:border-[#a3a3a3]'
+                    onClick={() => setUnit(u)}
+                    className={`px-2.5 h-8 rounded-md text-xs font-mono font-semibold cursor-pointer transition-colors ${
+                      unit === u
+                        ? 'bg-[#1F1F24] text-[#F4F4F5]'
+                        : 'text-[#71717A] hover:text-[#A1A1AA]'
                     }`}
                   >
-                    <span>{unit}</span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 text-[#737373] transition-transform duration-200 ${
-                        isUnitDropdownOpen ? 'rotate-180 text-[#2563eb]' : ''
-                      }`}
-                    />
+                    {u === 'KBytes/sec' ? 'KB/s' : 'MB/s'}
                   </button>
-
-                  {isUnitDropdownOpen && (
-                    <div className="absolute right-0 top-full mt-1.5 w-44 bg-white border border-[#e5e5e5] rounded-xl shadow-lg p-1 z-20 animate-in fade-in slide-in-from-top-1 duration-150">
-                      {UNIT_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setUnit(opt.id);
-                            setIsUnitDropdownOpen(false);
-                          }}
-                          className={`w-full px-2.5 py-1.5 rounded-lg flex flex-col text-left transition-colors cursor-pointer ${
-                            unit === opt.id
-                              ? 'bg-[#2563eb] text-white font-semibold shadow-2xs'
-                              : 'text-[#171717] hover:bg-[#f5f5f5]'
-                          }`}
-                        >
-                          <span className="text-xs font-semibold">{opt.label}</span>
-                          <span
-                            className={`text-[10px] ${
-                              unit === opt.id ? 'text-white/80' : 'text-[#737373]'
-                            }`}
-                          >
-                            {opt.desc}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                ))}
               </div>
             </div>
+          </div>
 
-            {/* Quick Speed Preset Pills */}
-            <div className="flex items-center gap-1.5 flex-wrap pt-1">
-              <span className="text-[11px] font-medium text-[#737373] mr-1 flex items-center gap-1">
-                <Zap className="w-3 h-3 text-[#2563eb]" />
-                Presets:
-              </span>
-              {SPEED_PRESETS.map((preset) => {
-                const isSelected =
-                  parseFloat(speedLimit) === preset.value && unit === preset.unit;
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-[#71717A]">Quick Presets</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {SPEED_PRESETS.map((p) => {
+                const active = Number(speedLimit) === p.value && unit === p.unit;
                 return (
                   <button
-                    key={preset.label}
+                    key={p.label}
                     type="button"
-                    onClick={() => handleSelectPreset(preset.value, preset.unit)}
-                    className={`px-2.5 py-1 text-xs font-mono rounded-lg transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#2563eb] text-white font-semibold shadow-2xs'
-                        : 'bg-[#f5f5f5] hover:bg-[#e5e5e5] text-[#171717] font-medium'
+                    onClick={() => {
+                      setSpeedLimit(String(p.value));
+                      setUnit(p.unit);
+                    }}
+                    className={`h-8 rounded-lg border text-xs font-mono flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#2563EB]/20 border-[#2563EB]/50 text-[#60A5FA] font-semibold'
+                        : 'bg-[#18181B] border-[#27272A] text-[#A1A1AA] hover:text-[#F4F4F5]'
                     }`}
                   >
-                    {preset.label}
+                    <Zap className="w-3 h-3" />
+                    <span>{p.label}</span>
                   </button>
                 );
               })}
             </div>
           </div>
-
-          {/* Server Advisory Card */}
-          <div className="bg-[#fffbeb] border border-[#fde68a] rounded-xl p-3 sm:p-3.5 flex items-start gap-2.5 shadow-2xs">
-            <AlertTriangle className="w-4 h-4 text-[#d97706] shrink-0 mt-0.5" />
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-xs font-semibold text-[#92400e]">
-                Low Speed Connection Advisory
-              </span>
-              <p className="text-[11px] leading-relaxed text-[#b45309]">
-                Remote servers may timeout or drop connections when bandwidth is severely throttled.
-                For files on hosts without resume support, maintaining at least 64 KB/s is recommended.
-              </p>
-            </div>
-          </div>
         </div>
 
-        {/* Dialog Footer Bar */}
-        <div className="h-[60px] bg-[#f5f5f5] border-t border-[#e5e5e5] px-5 sm:px-6 flex items-center justify-between gap-3 shrink-0">
-          {/* Startup Checkbox Toggle */}
-          <div
-            onClick={() => setAlwaysOnStartup(!alwaysOnStartup)}
-            className="flex items-center gap-2 cursor-pointer group select-none min-w-0"
-          >
-            <div
-              className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
-                alwaysOnStartup
-                  ? 'bg-[#171717] border-[#171717] text-white'
-                  : 'bg-white border-[#d4d4d4] group-hover:border-neutral-400'
-              }`}
-            >
-              {alwaysOnStartup && <Check className="w-2.5 h-2.5 stroke-[2.5]" />}
-            </div>
-            <span className="text-xs font-medium text-[#171717] leading-tight select-none">
-              Always turn on Speed Limiter on startup
-            </span>
-          </div>
-
-          {/* Footer Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-between gap-2">
+          <div>
             {hasActiveLimit && (
               <button
                 type="button"
-                onClick={() => {
-                  onApply(
-                    {
-                      speedLimit: 0,
-                      unit,
-                      alwaysOnStartup,
-                      enabled: false,
-                    },
-                    true
-                  );
-                  onClose();
-                }}
-                className="bg-white border border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 rounded-lg px-3.5 h-[38px] text-[13px] font-medium active:scale-95 transition-all cursor-pointer whitespace-nowrap"
-                title="Remove speed limit (unlimited)"
+                onClick={handleRemove}
+                className="h-8 px-3 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/30 text-xs font-semibold text-[#F87171] cursor-pointer"
               >
                 Remove Limit
               </button>
             )}
+          </div>
 
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="bg-white border border-[#e5e5e5] text-[#525252] hover:text-[#171717] hover:bg-[#f0f0f0] rounded-lg px-4 h-[38px] text-[13px] font-medium active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
             >
               Cancel
             </button>
-
             <button
-              type="button"
-              onClick={handleSave}
-              className="bg-[#171717] hover:bg-black text-white rounded-lg px-5 h-[38px] text-[13px] font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-xs cursor-pointer whitespace-nowrap"
+              type="submit"
+              className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold active:scale-95 transition-all cursor-pointer"
             >
-              <Check className="w-3.5 h-3.5 stroke-[2.4]" />
-              <span>OK</span>
+              Apply Limit
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </form>
+    </ModalDialog>
   );
 };
-
-export default SpeedLimiterModal;

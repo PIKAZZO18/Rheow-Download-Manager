@@ -3,16 +3,18 @@
 mod db;
 mod disk;
 mod engine;
+mod grabber;
 mod server;
 mod settings;
 mod system;
 mod updater;
 
 use chrono::{Datelike, Local, Timelike};
-use db::{Database, DownloadRecord};
+use db::{Database, DownloadRecord, QueueRecord};
 use disk::{get_system_partitions, PartitionInfo};
 use engine::probe::ProbeResult;
 use engine::EngineManager;
+use grabber::GrabberManager;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,10 +29,14 @@ use tauri_plugin_window_state::StateFlags;
 struct AppState {
     db: Arc<Database>,
     engine: Arc<EngineManager>,
+    grabber: Arc<GrabberManager>,
+    app_data_dir: PathBuf,
     /// Mirrors the persisted `close_to_tray` preference so the window event
     /// handler can decide synchronously without touching SQLite.
     close_to_tray: Arc<AtomicBool>,
     scheduler_settings: Arc<tokio::sync::Mutex<settings::SchedulerSettings>>,
+    countdown_cancel: Arc<AtomicBool>,
+    pending_post_action: Arc<tokio::sync::Mutex<Option<String>>>,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -230,8 +236,10 @@ async fn load_settings(
         registered
     };
 
-    // Keep running when window is closed defaults to true when application is launched
-    settings.close_to_tray = true;
+    // Default close-to-tray to true only on first launch before settings exist.
+    if !present {
+        settings.close_to_tray = true;
+    }
 
     Ok(LoadedSettings {
         settings,
@@ -888,10 +896,15 @@ async fn add_and_start_download(
     speed_limit_kb: Option<i64>,
     download_later: Option<bool>,
     supports_range: Option<bool>,
+    queue_id: Option<String>,
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let is_later = download_later.unwrap_or(false);
     let initial_status = if is_later { "queued" } else { "downloading" };
+    let target_queue = queue_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "main".to_string());
 
     let record = DownloadRecord {
         id: id.clone(),
@@ -914,6 +927,7 @@ async fn add_and_start_download(
         speed_limit_kb,
         segment_count: Some(segment_count as i64),
         supports_range: supports_range.unwrap_or(true),
+        queue_id: target_queue.clone(),
     };
 
     state
@@ -974,7 +988,9 @@ async fn add_and_start_download(
             }),
         );
 
-        if state.engine.is_queue_running() {
+        if state.engine.is_queue_running()
+            || state.engine.is_specific_queue_running(&target_queue).await
+        {
             let engine = state.engine.clone();
             let app_clone = app.clone();
             tokio::spawn(async move {
@@ -1116,26 +1132,124 @@ async fn resume_all_downloads(app: AppHandle, state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
-async fn start_queue(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    state.engine.set_queue_running(true);
-    let _ = app.emit(
-        "queue-status-changed",
-        serde_json::json!({ "isRunning": true }),
-    );
+async fn start_queue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    queue_id: Option<String>,
+) -> Result<(), String> {
+    let qid = queue_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "main".to_string());
     let engine = state.engine.clone();
     tokio::spawn(async move {
-        engine.process_next_queued(app).await;
+        engine.start_queue_by_id(&app, &qid).await;
     });
     Ok(())
 }
 
 #[tauri::command]
-async fn pause_queue(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    state.engine.set_queue_running(false);
-    let _ = app.emit(
-        "queue-status-changed",
-        serde_json::json!({ "isRunning": false }),
-    );
+async fn pause_queue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    queue_id: Option<String>,
+) -> Result<(), String> {
+    let qid = queue_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "main".to_string());
+    state.engine.pause_queue_by_id(&app, &qid).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_all_queues(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.engine.stop_all_queues(&app).await
+}
+
+#[tauri::command]
+async fn get_queues(state: State<'_, AppState>) -> Result<Vec<QueueRecord>, String> {
+    state.db.get_queues().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_queue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    max_concurrent: usize,
+    auto_start: bool,
+    download_order: String,
+) -> Result<QueueRecord, String> {
+    let queue = state
+        .db
+        .create_queue(&name, max_concurrent, auto_start, &download_order)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("queues-updated", serde_json::json!({}));
+    Ok(queue)
+}
+
+#[tauri::command]
+async fn update_queue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    name: Option<String>,
+    max_concurrent: Option<usize>,
+    auto_start: Option<bool>,
+    download_order: Option<String>,
+) -> Result<QueueRecord, String> {
+    let updated = state
+        .db
+        .update_queue(
+            &id,
+            name.as_deref(),
+            max_concurrent,
+            auto_start,
+            download_order.as_deref(),
+        )
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Queue not found".to_string())?;
+    if id == "main" {
+        if let Some(mc) = max_concurrent {
+            state.engine.set_max_concurrent_downloads(mc);
+        }
+    }
+    let _ = app.emit("queues-updated", serde_json::json!({}));
+    if updated.is_running {
+        let engine = state.engine.clone();
+        let app_clone = app.clone();
+        tokio::spawn(async move {
+            engine.process_next_queued(app_clone).await;
+        });
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn delete_queue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    state.engine.pause_queue_by_id(&app, &id).await;
+    state.db.delete_queue(&id)?;
+    let _ = app.emit("queues-updated", serde_json::json!({}));
+    Ok(())
+}
+
+#[tauri::command]
+async fn move_downloads_to_queue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    queue_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .move_downloads_to_queue(&ids, &queue_id)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("queues-updated", serde_json::json!({}));
     Ok(())
 }
 
@@ -1174,17 +1288,32 @@ async fn set_queue_max_concurrent(
     app: AppHandle,
     state: State<'_, AppState>,
     count: usize,
+    queue_id: Option<String>,
 ) -> Result<(), String> {
-    state.engine.set_max_concurrent_downloads(count);
-    let mut sched = state.scheduler_settings.lock().await;
-    sched.max_concurrent_queue = count.clamp(1, 10);
-    let _ = state.db.save_scheduler_settings(&sched);
+    let qid = queue_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "main".to_string());
+    let clamped = count.clamp(1, 10);
+    let _ = state
+        .db
+        .update_queue(&qid, None, Some(clamped), None, None);
+
+    if qid == "main" {
+        state.engine.set_max_concurrent_downloads(clamped);
+        let mut sched = state.scheduler_settings.lock().await;
+        sched.max_concurrent_queue = clamped;
+        let _ = state.db.save_scheduler_settings(&sched);
+    }
+
     let _ = app.emit(
         "queue-status-changed",
         serde_json::json!({
-            "maxConcurrent": count
+            "queueId": qid,
+            "maxConcurrent": clamped
         }),
     );
+    let _ = app.emit("queues-updated", serde_json::json!({}));
     Ok(())
 }
 
@@ -1244,6 +1373,69 @@ async fn open_file(path: String) -> Result<(), String> {
 #[tauri::command]
 async fn open_folder(path: String) -> Result<(), String> {
     system::open_folder_or_select(&path)
+}
+
+#[tauri::command]
+async fn open_app_data_folder(state: State<'_, AppState>) -> Result<(), String> {
+    let path = state.app_data_dir.to_string_lossy().to_string();
+    system::open_folder_or_select(&path)
+}
+
+#[tauri::command]
+async fn start_site_grab(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    max_depth: usize,
+    filter: Option<String>,
+) -> Result<(), String> {
+    state.grabber.start_grab(app, url, max_depth, filter).await
+}
+
+#[tauri::command]
+async fn stop_site_grab(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.grabber.stop(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn cancel_scheduled_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.countdown_cancel.store(true, Ordering::Relaxed);
+    {
+        let mut guard = state.pending_post_action.lock().await;
+        *guard = None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("shutdown").args(["/a"]).spawn();
+    }
+    let _ = app.emit(
+        "scheduler-post-finish-countdown-cancelled",
+        serde_json::json!({}),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+async fn execute_scheduled_action_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    action: Option<String>,
+) -> Result<(), String> {
+    state.countdown_cancel.store(true, Ordering::Relaxed);
+    let target_action = {
+        let mut guard = state.pending_post_action.lock().await;
+        let resolved = action.or_else(|| guard.clone()).unwrap_or_default();
+        *guard = None;
+        resolved
+    };
+    if !target_action.is_empty() && target_action != "none" {
+        execute_post_completion_action(&target_action, &app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1482,9 +1674,9 @@ fn execute_post_completion_action(action: &str, app: &AppHandle) {
                     .args([
                         "/s",
                         "/t",
-                        "60",
+                        "5",
                         "/c",
-                        "Rheow Scheduler: All downloads completed. Computer will shut down in 60 seconds.",
+                        "Rheow Scheduler: All downloads completed. Shutting down now.",
                     ])
                     .spawn();
             }
@@ -1506,11 +1698,57 @@ fn execute_post_completion_action(action: &str, app: &AppHandle) {
     }
 }
 
+fn trigger_post_completion_countdown(
+    action: &str,
+    app: &AppHandle,
+    cancel_flag: Arc<AtomicBool>,
+    pending_action: Arc<tokio::sync::Mutex<Option<String>>>,
+) {
+    if action == "none" || action.is_empty() {
+        return;
+    }
+
+    let action_owned = action.to_string();
+    let app_clone = app.clone();
+    cancel_flag.store(false, Ordering::Relaxed);
+
+    show_main_window(app);
+    let _ = app.emit(
+        "scheduler-post-finish-countdown",
+        serde_json::json!({
+            "action": action_owned,
+            "seconds": 60
+        }),
+    );
+
+    tokio::spawn(async move {
+        {
+            let mut guard = pending_action.lock().await;
+            *guard = Some(action_owned.clone());
+        }
+        for _ in 0..60 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if cancel_flag.load(Ordering::Relaxed) {
+                return;
+            }
+        }
+        if !cancel_flag.load(Ordering::Relaxed) {
+            {
+                let mut guard = pending_action.lock().await;
+                *guard = None;
+            }
+            execute_post_completion_action(&action_owned, &app_clone);
+        }
+    });
+}
+
 async fn run_scheduler_loop(
     app: AppHandle,
     engine: Arc<EngineManager>,
     db: Arc<Database>,
     settings_state: Arc<tokio::sync::Mutex<settings::SchedulerSettings>>,
+    countdown_cancel: Arc<AtomicBool>,
+    pending_post_action: Arc<tokio::sync::Mutex<Option<String>>>,
 ) {
     let mut last_minute_checked: Option<(u32, u32)> = None;
     let mut was_active_in_window = false;
@@ -1527,6 +1765,12 @@ async fn run_scheduler_loop(
             was_active_in_window = false;
             continue;
         }
+
+        let target_queue = if settings.target_queue_id.trim().is_empty() {
+            "main".to_string()
+        } else {
+            settings.target_queue_id.trim().to_string()
+        };
 
         let now = Local::now();
         let hour = now.hour();
@@ -1547,12 +1791,11 @@ async fn run_scheduler_loop(
             last_minute_checked = Some((hour, minute));
             was_active_in_window = true;
             eprintln!(
-                "[Rheow Scheduler] Start time reached ({}), running queue...",
-                current_hm
+                "[Rheow Scheduler] Start time reached ({}), running queue '{}'...",
+                current_hm, target_queue
             );
 
-            engine.set_queue_running(true);
-            engine.process_next_queued(app.clone()).await;
+            engine.start_queue_by_id(&app, &target_queue).await;
 
             let _ = app.emit(
                 "scheduler-event",
@@ -1573,7 +1816,7 @@ async fn run_scheduler_loop(
                 current_hm
             );
 
-            engine.set_queue_running(false);
+            engine.pause_queue_by_id(&app, &target_queue).await;
             let _ = engine.pause_all_downloads(&app).await;
 
             let _ = app.emit(
@@ -1585,13 +1828,26 @@ async fn run_scheduler_loop(
                 }),
             );
 
-            execute_post_completion_action(&settings.action_on_finish, &app);
+            trigger_post_completion_countdown(
+                &settings.action_on_finish,
+                &app,
+                countdown_cancel.clone(),
+                pending_post_action.clone(),
+            );
         }
 
         // 3. Check ALL COMPLETED during active scheduled session
         if was_active_in_window {
             let active_count = engine.active_downloads_count().await;
-            let queued_items = db.get_next_queued_downloads(1).unwrap_or_default();
+            let order = db
+                .get_queue(&target_queue)
+                .ok()
+                .flatten()
+                .map(|q| q.download_order)
+                .unwrap_or_else(|| "fifo".to_string());
+            let queued_items = db
+                .get_next_queued_for_queue(&target_queue, 1, &order)
+                .unwrap_or_default();
             if active_count == 0 && queued_items.is_empty() {
                 was_active_in_window = false;
                 eprintln!(
@@ -1607,7 +1863,12 @@ async fn run_scheduler_loop(
                     }),
                 );
 
-                execute_post_completion_action(&settings.action_on_finish, &app);
+                trigger_post_completion_countdown(
+                    &settings.action_on_finish,
+                    &app,
+                    countdown_cancel.clone(),
+                    pending_post_action.clone(),
+                );
             }
         }
     }
@@ -1632,12 +1893,12 @@ fn main() {
 
     let db = Arc::new(Database::new(&db_path).expect("Failed to initialize Rheow SQLite database"));
     let engine = Arc::new(EngineManager::new(db.clone()));
+    let grabber = Arc::new(GrabberManager::new());
 
     // Read desktop preferences before the builder starts so the tray/close
     // behaviour and the initial window visibility are correct from frame one.
-    // "Keep running when window is closed" defaults to true on app launch.
-    let mut startup_settings = db.get_engine_settings().unwrap_or_default().sanitized();
-    startup_settings.close_to_tray = true;
+    let stored_engine = db.get_engine_settings();
+    let startup_settings = stored_engine.unwrap_or_default().sanitized();
     let close_to_tray = Arc::new(AtomicBool::new(startup_settings.close_to_tray));
     let close_to_tray_for_events = close_to_tray.clone();
     let start_hidden =
@@ -1646,6 +1907,11 @@ fn main() {
     let startup_scheduler = db.get_scheduler_settings();
     let scheduler_settings = Arc::new(tokio::sync::Mutex::new(startup_scheduler));
     let scheduler_settings_for_state = scheduler_settings.clone();
+    let countdown_cancel = Arc::new(AtomicBool::new(false));
+    let countdown_cancel_for_state = countdown_cancel.clone();
+    let pending_post_action = Arc::new(tokio::sync::Mutex::new(None::<String>));
+    let pending_post_action_for_state = pending_post_action.clone();
+    let app_data_dir_for_state = app_data_dir.clone();
 
     tauri::Builder::default()
         // Single-instance must be the first plugin: a second process has to be
@@ -1719,12 +1985,16 @@ fn main() {
             let scheduler_engine = engine.clone();
             let scheduler_db = db.clone();
             let scheduler_settings_clone = scheduler_settings.clone();
+            let scheduler_countdown_cancel = countdown_cancel.clone();
+            let scheduler_pending_action = pending_post_action.clone();
             tauri::async_runtime::spawn(async move {
                 run_scheduler_loop(
                     scheduler_app,
                     scheduler_engine,
                     scheduler_db,
                     scheduler_settings_clone,
+                    scheduler_countdown_cancel,
+                    scheduler_pending_action,
                 )
                 .await;
             });
@@ -1805,8 +2075,12 @@ fn main() {
         .manage(AppState {
             db,
             engine,
+            grabber,
+            app_data_dir: app_data_dir_for_state,
             close_to_tray,
             scheduler_settings: scheduler_settings_for_state,
+            countdown_cancel: countdown_cancel_for_state,
+            pending_post_action: pending_post_action_for_state,
         })
         .invoke_handler(tauri::generate_handler![
             get_partitions,
@@ -1833,6 +2107,12 @@ fn main() {
             resume_all_downloads,
             start_queue,
             pause_queue,
+            stop_all_queues,
+            get_queues,
+            create_queue,
+            update_queue,
+            delete_queue,
+            move_downloads_to_queue,
             get_queue_status,
             get_queue_details,
             set_queue_max_concurrent,
@@ -1842,6 +2122,11 @@ fn main() {
             pick_destination_folder,
             open_file,
             open_folder,
+            open_app_data_folder,
+            start_site_grab,
+            stop_site_grab,
+            cancel_scheduled_action,
+            execute_scheduled_action_now,
             open_browser_url,
             update_download_url,
             read_clipboard_text,

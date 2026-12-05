@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { HardDrive, AlertCircle, RefreshCw, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { formatBytes, truncateFileName } from '../utils/format';
+import { ModalDialog } from './ui/ModalDialog';
 
 export interface DiskFullItem {
   id: string;
@@ -50,94 +51,92 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
         setStatusMessage(`Still need ${formatBytes(deficit)} more space on destination drive.`);
       }
     } catch {
-      setStatusMessage('Unable to verify disk space. Please ensure the drive is accessible.');
+      setStatusMessage('Unable to verify disk space. Ensure the drive is accessible.');
     } finally {
       setIsChecking(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs select-none">
-      <div className="w-full max-w-[460px] bg-white rounded-xl shadow-xl border border-[#e5e5e5] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        {/* Header */}
-        <div className="h-12 px-5 bg-white border-b border-[#e5e5e5] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-md bg-[#fff7ed] border border-[#fed7aa] flex items-center justify-center text-[#ea580c]">
-              <HardDrive className="w-3.5 h-3.5" />
-            </div>
-            <h2 className="text-[13px] font-semibold text-[#171717]">Insufficient Disk Space</h2>
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="disk-full-title" maxWidthClass="max-w-[440px]">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#FBBF24] shrink-0">
+            <HardDrive className="w-4 h-4" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-[#737373] hover:text-[#171717] hover:bg-[#f5f5f5] transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <h1 id="disk-full-title" className="text-sm font-semibold text-[#F4F4F5]">
+            Insufficient Disk Space
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close disk full dialog"
+          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="p-5 flex flex-col gap-3.5">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-semibold text-[#F4F4F5] truncate" title={item.filename}>
+            {truncateFileName(item.filename, 44)}
+          </span>
+          <span className="text-[11px] font-mono text-[#71717A] truncate" title={item.destinationPath}>
+            {item.destinationPath}
+          </span>
         </div>
 
-        {/* Content */}
-        <div className="p-5 flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-[#171717] truncate" title={item.filename}>
-              {truncateFileName(item.filename, 48)}
-            </span>
-            <span className="text-[11px] font-mono text-[#737373] truncate" title={item.destinationPath}>
-              {item.destinationPath}
+        <div className="bg-[#18181B] border border-[#27272A] rounded-xl p-3.5 flex flex-col gap-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[#A1A1AA]">Required Space</span>
+            <span className="font-mono tabular-nums font-medium text-[#F4F4F5]">
+              {item.requiredBytes > 0 ? formatBytes(item.requiredBytes) : 'Unknown'}
             </span>
           </div>
-
-          <div className="bg-[#f5f5f5] border border-[#e5e5e5] rounded-lg p-3.5 flex flex-col gap-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#525252]">Required Space</span>
-              <span className="font-mono font-medium text-[#171717]">
-                {item.requiredBytes > 0 ? formatBytes(item.requiredBytes) : 'Unknown'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#525252]">Available Space</span>
-              <span className="font-mono font-medium text-[#ea580c]">
-                {formatBytes(freeSpace)}
-              </span>
-            </div>
-            {stillNeeds > 0 && (
-              <div className="pt-1.5 border-t border-[#e5e5e5] flex items-center justify-between text-xs">
-                <span className="text-[#525252]">Deficit</span>
-                <span className="font-mono font-medium text-[#b91c1c]">
-                  -{formatBytes(stillNeeds)}
-                </span>
-              </div>
-            )}
+          <div className="flex items-center justify-between">
+            <span className="text-[#A1A1AA]">Available Space</span>
+            <span className="font-mono tabular-nums font-medium text-[#FBBF24]">
+              {formatBytes(freeSpace)}
+            </span>
           </div>
-
-          {statusMessage && (
-            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-xs text-[#b91c1c]">
-              <AlertCircle className="w-4 h-4 shrink-0 stroke-[2]" />
-              <span>{statusMessage}</span>
+          {stillNeeds > 0 && (
+            <div className="pt-2 border-t border-[#27272A] flex items-center justify-between">
+              <span className="text-[#A1A1AA]">Deficit</span>
+              <span className="font-mono tabular-nums font-semibold text-[#F87171]">
+                -{formatBytes(stillNeeds)}
+              </span>
             </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="h-14 px-5 bg-[#f5f5f5] border-t border-[#e5e5e5] flex items-center justify-end gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-9 px-4 rounded-lg bg-white border border-[#e5e5e5] text-[#525252] hover:text-[#171717] hover:bg-[#f5f5f5] text-xs font-medium transition-colors cursor-pointer"
-          >
-            Close
-          </button>
-          <button
-            type="button"
-            onClick={handleCheckAndResume}
-            disabled={isChecking}
-            className="h-9 px-4 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] disabled:opacity-50 text-white text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
-            <span>Check Space & Resume</span>
-          </button>
-        </div>
+        {statusMessage && (
+          <div className="flex items-center gap-2 p-2.5 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#F87171]">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{statusMessage}</span>
+          </div>
+        )}
       </div>
-    </div>
+
+      <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+        >
+          Close
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleCheckAndResume()}
+          disabled={isChecking}
+          className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
+          <span>Check Space &amp; Resume</span>
+        </button>
+      </div>
+    </ModalDialog>
   );
 };

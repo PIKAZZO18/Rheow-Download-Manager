@@ -1,40 +1,57 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { downloadDir } from '@tauri-apps/api/path';
 import { Check } from 'lucide-react';
 import { Header } from './components/Header';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, type ActiveView, type StatusViewFilter } from './components/Sidebar';
 import { HeroActiveCard } from './components/HeroActiveCard';
-import { FilterToolbar } from './components/FilterToolbar';
+import {
+  FilterToolbar,
+  type ToolbarSortDirection,
+  type ToolbarSortField,
+} from './components/FilterToolbar';
 import { DownloadTable } from './components/DownloadTable';
 import { DownloadFileInfoModal } from './components/DownloadFileInfoModal';
 import { AddUrlModal } from './components/AddUrlModal';
 import { BatchAddModal, type BatchItem } from './components/BatchAddModal';
 import { SpeedLimiterModal, type SpeedLimiterSettings } from './components/SpeedLimiterModal';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsView } from './components/SettingsView';
 import { BrowserSetupModal } from './components/BrowserSetupModal';
 import { DeleteConfirmationModal } from './components/DeleteConfirmationModal';
 import { RefreshLinkModal } from './components/RefreshLinkModal';
 import { LinkExpiredPromptModal } from './components/LinkExpiredPromptModal';
 import { DiskFullModal, type DiskFullItem } from './components/DiskFullModal';
-import { QueueControlBar } from './components/QueueControlBar';
+import { QueuesView } from './components/QueuesView';
+import { NewQueueModal } from './components/NewQueueModal';
 import { SchedulerView } from './components/SchedulerView';
 import { SiteGrabberView } from './components/SiteGrabberView';
+import { ShutdownCountdownModal } from './components/ShutdownCountdownModal';
 import { UpdateBanner } from './components/UpdateBanner';
 import { UpdateInstallDialog } from './components/UpdateInstallDialog';
 import { UpdateNotice } from './components/UpdateNotice';
 import { UpdateNotesDialog } from './components/UpdateNotesDialog';
 import { FALLBACK_RELEASE_NOTES } from './utils/releaseNotes';
+import { APPLE_GENTLE, APPLE_SNAPPY } from './utils/motion';
 import {
   type RheowSettings,
   type SchedulerSettings,
   type QueueDetails,
+  type QueueRecord,
+  type SchedulerActionOnFinish,
+  DEFAULT_SETTINGS,
   DEFAULT_SCHEDULER_SETTINGS,
   withSettingsDefaults,
 } from './types/settings';
 import type { UpdateState, UpdateProgress, UpdaterSettings } from './types/updater';
-import type { DownloadItem, DownloadCategory, DownloadStatus } from './types/download';
+import type {
+  DownloadItem,
+  DownloadCategory,
+  DownloadStatus,
+  GrabbedSiteItem,
+  SiteGrabberProgress,
+} from './types/download';
 
 function readLocalSettings(): RheowSettings {
   const saved = localStorage.getItem('rheow_app_settings');
@@ -44,10 +61,7 @@ function readLocalSettings(): RheowSettings {
       if (parsed.defaultDownloadPath?.toLowerCase() === 'c:\\downloads') {
         parsed.defaultDownloadPath = '';
       }
-      return withSettingsDefaults({
-        ...parsed,
-        closeToTray: true,
-      });
+      return withSettingsDefaults(parsed);
     } catch {}
   }
   return withSettingsDefaults();
@@ -57,12 +71,43 @@ export function App() {
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | undefined>();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [activeTab, setActiveTab] = useState('downloads');
-  const [selectedCategory, setSelectedCategory] = useState<DownloadCategory>('All');
+  const [activeView, setActiveView] = useState<ActiveView>('downloads');
+  const [statusFilter, setStatusFilter] = useState<StatusViewFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [sortField, setSortField] = useState<ToolbarSortField | null>(null);
+  const [sortDirection, setSortDirection] = useState<ToolbarSortDirection>('desc');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => localStorage.getItem('rheow_sidebar_collapsed') === '1'
+  );
 
-  // Download File Info Modal (Specifically for browser downloads via extension)
+  // Queues state
+  const [queues, setQueues] = useState<QueueRecord[]>([
+    {
+      id: 'main',
+      name: 'Main Queue',
+      maxConcurrent: 2,
+      autoStart: false,
+      downloadOrder: 'fifo',
+      isRunning: false,
+      createdAt: '',
+    },
+  ]);
+  const [activeQueueId, setActiveQueueId] = useState<string>('main');
+  const [isNewQueueOpen, setIsNewQueueOpen] = useState(false);
+
+  // Site Grabber state
+  const [grabberItems, setGrabberItems] = useState<GrabbedSiteItem[]>([]);
+  const [grabberSelectedIds, setGrabberSelectedIds] = useState<Set<string>>(() => new Set());
+  const [grabberProgress, setGrabberProgress] = useState<SiteGrabberProgress>({
+    running: false,
+    pagesScanned: 0,
+    filesFound: 0,
+    currentUrl: '',
+    done: false,
+    error: null,
+  });
+
+  // Download File Info Modal
   const [isDownloadFileInfoOpen, setIsDownloadFileInfoOpen] = useState(false);
   const [downloadFileInfoData, setDownloadFileInfoData] = useState<{
     url?: string;
@@ -73,14 +118,13 @@ export function App() {
     destinationPath?: string;
   } | null>(null);
 
-  // Add URL Modal
+  // Add URL & Batch Add Modals
   const [isAddUrlOpen, setIsAddUrlOpen] = useState(false);
   const [isQueueAddMode, setIsQueueAddMode] = useState(false);
-  // Batch Add Modal
   const [isBatchAddOpen, setIsBatchAddOpen] = useState(false);
   const [batchInitialUrls, setBatchInitialUrls] = useState<string[]>([]);
 
-  // Refresh Download Address & Link Expired Prompt
+  // Refresh Download Address, Link Expired Prompt, Disk Full, Shutdown Countdown
   const [refreshModalItem, setRefreshModalItem] = useState<DownloadItem | null>(null);
   const [incomingBrowserForRefresh, setIncomingBrowserForRefresh] = useState<{
     url: string;
@@ -91,6 +135,10 @@ export function App() {
   const [expiredPromptItem, setExpiredPromptItem] = useState<DownloadItem | null>(null);
   const [expiredPromptError, setExpiredPromptError] = useState<string | undefined>();
   const [diskFullItem, setDiskFullItem] = useState<DiskFullItem | null>(null);
+  const [shutdownCountdown, setShutdownCountdown] = useState<{
+    action: SchedulerActionOnFinish;
+    seconds: number;
+  } | null>(null);
 
   const refreshModalItemRef = useRef<DownloadItem | null>(null);
   refreshModalItemRef.current = refreshModalItem;
@@ -115,23 +163,15 @@ export function App() {
     };
   });
 
-  // Browser extension onboarding (shown once after the first launch)
   const [isBrowserSetupOpen, setIsBrowserSetupOpen] = useState(false);
-
-  // App Settings (IDM Connection Count & Engine Preferences)
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<
-    'connection' | 'limiter' | 'storage' | 'engine' | 'browser' | 'desktop' | 'updates'
-  >('connection');
   const [settings, setSettings] = useState<RheowSettings>(readLocalSettings);
-
-  // Auto-update state is owned by Rust; React only mirrors the latest snapshot.
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [isUpdateDialogOpen, setIsUpdateDialogOpen] = useState(false);
   const [areNotesAcknowledged, setAreNotesAcknowledged] = useState(false);
 
-  // Automated Queue Scheduler & Queue Details
-  const [schedulerSettings, setSchedulerSettings] = useState<SchedulerSettings>(DEFAULT_SCHEDULER_SETTINGS);
+  const [schedulerSettings, setSchedulerSettings] = useState<SchedulerSettings>(
+    DEFAULT_SCHEDULER_SETTINGS
+  );
   const [queueDetails, setQueueDetails] = useState<QueueDetails>({
     isRunning: false,
     activeCount: 0,
@@ -139,35 +179,51 @@ export function App() {
     maxConcurrent: 2,
   });
 
-  // The engine reads its preferences from SQLite. Load them once on startup and
-  // migrate the old localStorage-only values the first time.
+  const [isAllPaused, setIsAllPaused] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [deleteModalState, setDeleteModalState] = useState<{
+    item?: DownloadItem;
+    items?: DownloadItem[];
+    initialDeleteFile: boolean;
+  } | null>(null);
+
+  const refreshQueues = async () => {
+    try {
+      const list = await invoke<QueueRecord[]>('get_queues');
+      if (list && list.length > 0) {
+        setQueues(list);
+        setActiveQueueId((curr) => (list.some((q) => q.id === curr) ? curr : list[0].id));
+      }
+    } catch (e) {
+      console.warn('Failed to fetch queues:', e);
+    }
+  };
+
   useEffect(() => {
     const loadBackendSettings = async () => {
       try {
         const loaded = await invoke<{ settings: RheowSettings; stored: boolean }>('load_settings');
         let effectivePath = loaded.settings.defaultDownloadPath?.trim() || '';
 
-        // If backend path is still empty or legacy C:\Downloads, query OS downloadDir via Tauri path API
         if (!effectivePath || effectivePath.toLowerCase() === 'c:\\downloads') {
           try {
             const osDir = await downloadDir();
-            if (osDir) {
-              effectivePath = osDir;
-            }
+            if (osDir) effectivePath = osDir;
           } catch {}
         }
 
         const effectiveSettings = withSettingsDefaults({
           ...loaded.settings,
           defaultDownloadPath: effectivePath,
-          closeToTray: true,
         });
 
         setSettings(effectiveSettings);
         localStorage.setItem('rheow_app_settings', JSON.stringify(effectiveSettings));
 
-        // If not yet stored in SQLite DB, or if it held the legacy C:\Downloads, persist the user's real downloads directory
-        if (!loaded.stored || loaded.settings.defaultDownloadPath?.toLowerCase() === 'c:\\downloads') {
+        if (
+          !loaded.stored ||
+          loaded.settings.defaultDownloadPath?.toLowerCase() === 'c:\\downloads'
+        ) {
           await invoke('save_settings', { settings: effectiveSettings });
         }
       } catch (e) {
@@ -178,9 +234,7 @@ export function App() {
     const loadSchedulerAndQueue = async () => {
       try {
         const sched = await invoke<SchedulerSettings>('get_scheduler_settings');
-        if (sched) {
-          setSchedulerSettings(sched);
-        }
+        if (sched) setSchedulerSettings(sched);
         const qDetails = await invoke<QueueDetails>('get_queue_details');
         if (qDetails) {
           setQueueDetails((prev) => ({
@@ -194,13 +248,11 @@ export function App() {
       }
     };
 
-    loadBackendSettings();
-    loadSchedulerAndQueue();
+    void loadBackendSettings();
+    void loadSchedulerAndQueue();
+    void refreshQueues();
   }, []);
 
-  // First launch: guide the user through enabling the bundled browser
-  // extension. If the extension is already connected (for example on a
-  // developer machine), quietly mark onboarding as complete.
   useEffect(() => {
     if (localStorage.getItem('rheow_browser_setup_done') === '1') return;
 
@@ -215,9 +267,7 @@ export function App() {
           localStorage.setItem('rheow_browser_setup_done', '1');
           return;
         }
-      } catch {
-        // If the check fails, still show the wizard — it explains the setup.
-      }
+      } catch {}
 
       if (!cancelled) setIsBrowserSetupOpen(true);
     }, 900);
@@ -233,18 +283,14 @@ export function App() {
     setIsBrowserSetupOpen(false);
   };
 
-  // Toggle Pause All / Resume All
-  const [isAllPaused, setIsAllPaused] = useState(false);
-
-  // Load downloads from SQLite on startup
   useEffect(() => {
-    loadDownloads();
+    void loadDownloads();
   }, []);
 
   const loadDownloads = async () => {
     try {
       const records = await invoke<any[]>('get_all_downloads');
-      if (records && records.length > 0) {
+      if (records) {
         const items: DownloadItem[] = records.map((r) => {
           let domain = 'unknown';
           try {
@@ -263,7 +309,20 @@ export function App() {
             downloadedSize: r.downloaded_size,
             progressPercentage: pct,
             speedBytesPerSecond: r.speed,
-            eta: r.eta_seconds > 0 ? formatEta(r.eta_seconds) : r.status === 'completed' ? 'Finished' : r.status === 'paused' ? 'Paused' : r.status === 'queued' ? 'Queued' : r.status === 'cancelled' ? 'Cancelled' : r.status === 'error' ? 'Failed' : '--:--:--',
+            eta:
+              r.eta_seconds > 0
+                ? formatEta(r.eta_seconds)
+                : r.status === 'completed'
+                ? 'Finished'
+                : r.status === 'paused'
+                ? 'Paused'
+                : r.status === 'queued'
+                ? 'Queued'
+                : r.status === 'cancelled'
+                ? 'Cancelled'
+                : r.status === 'error'
+                ? 'Failed'
+                : '--:--:--',
             status: r.status as DownloadStatus,
             eTag: r.etag,
             openFolderOnFinish: r.open_folder_on_finish,
@@ -271,21 +330,17 @@ export function App() {
             domain,
             speedLimitKb: r.speed_limit_kb ?? undefined,
             supportsRange: r.supports_range !== undefined ? Boolean(r.supports_range) : true,
+            queueId: r.queue_id || 'main',
             segments: [],
           };
         });
-
         setDownloads(items);
-
-        // Keep selectedId undefined on initial load so table defaults to expanded state
-        // and Hero card stays hidden until the user clicks a task row.
       }
     } catch (e) {
       console.warn('SQLite initial load error:', e);
     }
   };
 
-  // Real-time progress updates from Rust Tokio Engine
   useEffect(() => {
     const unlistenProgressPromise = listen<any>('download-progress', (event) => {
       const payload = event.payload;
@@ -300,7 +355,8 @@ export function App() {
               speedBytesPerSecond: payload.speed_bytes_per_second,
               eta: payload.eta,
               status: payload.status as DownloadStatus,
-              supportsRange: payload.supports_range !== undefined ? payload.supports_range : item.supportsRange,
+              supportsRange:
+                payload.supports_range !== undefined ? payload.supports_range : item.supportsRange,
               segments: payload.segments || [],
             };
           }
@@ -331,7 +387,14 @@ export function App() {
               url: url || item.url,
               status: status as DownloadStatus,
               supportsRange: supports_range !== undefined ? supports_range : item.supportsRange,
-              speedBytesPerSecond: isDone || isPausedStatus || isCancelledStatus || isQueuedStatus || isErrorStatus ? 0 : item.speedBytesPerSecond,
+              speedBytesPerSecond:
+                isDone ||
+                isPausedStatus ||
+                isCancelledStatus ||
+                isQueuedStatus ||
+                isErrorStatus
+                  ? 0
+                  : item.speedBytesPerSecond,
               progressPercentage: isDone ? 100 : item.progressPercentage,
               eta: isDone
                 ? 'Finished'
@@ -350,9 +413,8 @@ export function App() {
         })
       );
 
-      // Prompt user to refresh link if a download fails during resume or active flight
       if (status === 'error') {
-        const failedItem = downloadsRef.current.find((d: DownloadItem) => d.id === id);
+        const failedItem = downloadsRef.current.find((d) => d.id === id);
         if (failedItem) {
           setExpiredPromptItem(failedItem);
           setExpiredPromptError(
@@ -363,43 +425,43 @@ export function App() {
     });
 
     const unlistenBrowserAddPromise = listen<any>('browser-add-download', (event) => {
-      // If user is currently refreshing a download address, feed the captured payload into the modal
       if (refreshModalItemRef.current) {
         setIncomingBrowserForRefresh(event.payload);
         return;
       }
-
       setDownloadFileInfoData(event.payload);
       setIsDownloadFileInfoOpen(true);
     });
 
-    const unlistenBrowserBatchPromise = listen<{ urls: string[]; referer?: string }>('browser-add-batch', (event) => {
-      if (event.payload?.urls && event.payload.urls.length > 0) {
-        setBatchInitialUrls(event.payload.urls);
-        setIsBatchAddOpen(true);
+    const unlistenBrowserBatchPromise = listen<{ urls: string[]; referer?: string }>(
+      'browser-add-batch',
+      (event) => {
+        if (event.payload?.urls && event.payload.urls.length > 0) {
+          setBatchInitialUrls(event.payload.urls);
+          setIsBatchAddOpen(true);
+        }
       }
-    });
+    );
 
     const unlistenTriggerRefreshPromise = listen<string>('trigger-refresh-link', (event) => {
-      const downloadId = event.payload;
-      const target = downloadsRef.current.find((d: DownloadItem) => d.id === downloadId);
+      const target = downloadsRef.current.find((d) => d.id === event.payload);
       if (target) {
         setRefreshModalItem(target);
         setExpiredPromptItem(null);
       }
     });
 
-    const unlistenSpeedLimitChangedPromise = listen<{ id: string; speed_limit_kb: number | null }>(
-      'download-speed-limit-changed',
-      (event) => {
-        const { id, speed_limit_kb } = event.payload;
-        setDownloads((prev) =>
-          prev.map((item) =>
-            item.id === id ? { ...item, speedLimitKb: speed_limit_kb ?? undefined } : item
-          )
-        );
-      }
-    );
+    const unlistenSpeedLimitChangedPromise = listen<{
+      id: string;
+      speed_limit_kb: number | null;
+    }>('download-speed-limit-changed', (event) => {
+      const { id, speed_limit_kb } = event.payload;
+      setDownloads((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, speedLimitKb: speed_limit_kb ?? undefined } : item
+        )
+      );
+    });
 
     const unlistenResumeCheckedPromise = listen<{ id: string; supports_range: boolean }>(
       'download-resume-checked',
@@ -418,14 +480,16 @@ export function App() {
       time: string;
       message: string;
     }>('scheduler-event', (event) => {
-      if (event.payload?.message) {
-        setToastMessage(event.payload.message);
-      }
+      if (event.payload?.message) setToastMessage(event.payload.message);
       if (event.payload?.type === 'started') {
         setQueueDetails((prev) => ({ ...prev, isRunning: true }));
-      } else if (event.payload?.type === 'stopped' || event.payload?.type === 'all_completed') {
+      } else if (
+        event.payload?.type === 'stopped' ||
+        event.payload?.type === 'all_completed'
+      ) {
         setQueueDetails((prev) => ({ ...prev, isRunning: false }));
       }
+      void refreshQueues();
     });
 
     const unlistenQueueStatusPromise = listen<{
@@ -434,17 +498,24 @@ export function App() {
     }>('queue-status-changed', (event) => {
       setQueueDetails((prev) => ({
         ...prev,
-        ...(event.payload.isRunning !== undefined ? { isRunning: event.payload.isRunning } : {}),
-        ...(event.payload.maxConcurrent !== undefined ? { maxConcurrent: event.payload.maxConcurrent } : {}),
+        ...(event.payload.isRunning !== undefined
+          ? { isRunning: event.payload.isRunning }
+          : {}),
+        ...(event.payload.maxConcurrent !== undefined
+          ? { maxConcurrent: event.payload.maxConcurrent }
+          : {}),
       }));
+      void refreshQueues();
+    });
+
+    const unlistenQueuesUpdatedPromise = listen('queues-updated', () => {
+      void refreshQueues();
     });
 
     const unlistenSchedulerSettingsPromise = listen<SchedulerSettings>(
       'scheduler-settings-changed',
       (event) => {
-        if (event.payload) {
-          setSchedulerSettings(event.payload);
-        }
+        if (event.payload) setSchedulerSettings(event.payload);
       }
     );
 
@@ -452,90 +523,102 @@ export function App() {
       setDiskFullItem(event.payload);
     });
 
-    // Expose dev triggers for testing
-    (window as any).triggerDownloadFileInfo = (demoData?: any) => {
-      setDownloadFileInfoData(
-        demoData || {
-          url: 'https://releases.ubuntu.com/noble/ubuntu-24.04-desktop-amd64.iso',
-          filename: 'ubuntu-24.04-desktop-amd64.iso',
-        }
-      );
-      setIsDownloadFileInfoOpen(true);
-    };
+    const unlistenGrabberItemPromise = listen<GrabbedSiteItem>('site-grabber-item', (event) => {
+      const item = event.payload;
+      setGrabberItems((prev) => {
+        if (prev.some((existing) => existing.url === item.url)) return prev;
+        return [...prev, item];
+      });
+    });
 
-    (window as any).triggerBatchAdd = (urls?: string[]) => {
-      setBatchInitialUrls(urls || ['https://example.com/file1.zip', 'https://example.com/file2.zip']);
-      setIsBatchAddOpen(true);
-    };
+    const unlistenGrabberProgressPromise = listen<SiteGrabberProgress>(
+      'site-grabber-progress',
+      (event) => {
+        setGrabberProgress(event.payload);
+      }
+    );
 
-    (window as any).triggerRefreshLink = (demoItemOrId?: any) => {
-      if (typeof demoItemOrId === 'string') {
-        const found = downloadsRef.current.find((d: DownloadItem) => d.id === demoItemOrId);
-        if (found) {
-          setRefreshModalItem(found);
-          return;
-        }
-      } else if (demoItemOrId && typeof demoItemOrId === 'object') {
-        setRefreshModalItem(demoItemOrId);
-        return;
+    const unlistenShutdownCountdownPromise = listen<{
+      action: SchedulerActionOnFinish;
+      seconds: number;
+    }>('scheduler-post-finish-countdown', (event) => {
+      setShutdownCountdown({
+        action: event.payload.action || 'shutdown',
+        seconds: event.payload.seconds || 60,
+      });
+    });
+
+    const unlistenShutdownCancelledPromise = listen(
+      'scheduler-post-finish-countdown-cancelled',
+      () => {
+        setShutdownCountdown(null);
       }
-      if (downloadsRef.current.length > 0) {
-        setRefreshModalItem(downloadsRef.current[0]);
-      }
-    };
+    );
 
     if (import.meta.env.DEV) {
+      (window as any).triggerDownloadFileInfo = (demoData?: any) => {
+        setDownloadFileInfoData(
+          demoData || {
+            url: 'https://releases.ubuntu.com/noble/ubuntu-24.04-desktop-amd64.iso',
+            filename: 'ubuntu-24.04-desktop-amd64.iso',
+            totalSize: 6_292_307_968,
+          }
+        );
+        setIsDownloadFileInfoOpen(true);
+      };
+      (window as any).triggerBatchAdd = (urls?: string[]) => {
+        setBatchInitialUrls(
+          urls || ['https://example.com/file1.zip', 'https://example.com/file2.zip']
+        );
+        setIsBatchAddOpen(true);
+      };
+      (window as any).triggerRefreshLink = (demoItemOrId?: any) => {
+        if (typeof demoItemOrId === 'string') {
+          const found = downloadsRef.current.find((d) => d.id === demoItemOrId);
+          if (found) setRefreshModalItem(found);
+        } else if (demoItemOrId && typeof demoItemOrId === 'object') {
+          setRefreshModalItem(demoItemOrId);
+        } else if (downloadsRef.current.length > 0) {
+          setRefreshModalItem(downloadsRef.current[0]);
+        }
+      };
       (window as any).triggerDiskFullModal = (demoData?: Partial<DiskFullItem>) => {
         setDiskFullItem({
           id: demoData?.id || 'demo-disk-full-1',
-          filename: demoData?.filename || 'Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
-          destinationPath: demoData?.destinationPath || 'D:\\Downloads\\Video\\Spider-Man.Brand.New.Day.2026.2160p.UHD.Remux.mkv',
+          filename: demoData?.filename || 'ubuntu-24.04-desktop-amd64.iso',
+          destinationPath: demoData?.destinationPath || 'D:\\Downloads\\Programs\\ubuntu.iso',
           freeBytes: demoData?.freeBytes ?? 2_147_483_648,
           requiredBytes: demoData?.requiredBytes ?? 12_884_901_888,
         });
       };
-
-      (window as any).closeAllModals = () => {
-        setIsDownloadFileInfoOpen(false);
-        setIsBatchAddOpen(false);
-        setDiskFullItem(null);
+      (window as any).triggerShutdownCountdown = (
+        action: SchedulerActionOnFinish = 'shutdown',
+        seconds = 60
+      ) => {
+        setShutdownCountdown({ action, seconds });
       };
     }
 
     return () => {
-      unlistenProgressPromise.then((fn) => fn());
-      unlistenStatusChangedPromise.then((fn) => fn());
-      unlistenBrowserAddPromise.then((fn) => fn());
-      unlistenBrowserBatchPromise.then((fn) => fn());
-      unlistenTriggerRefreshPromise.then((fn) => fn());
-      unlistenSpeedLimitChangedPromise.then((fn) => fn());
-      unlistenResumeCheckedPromise.then((fn) => fn());
-      unlistenSchedulerPromise.then((fn) => fn());
-      unlistenQueueStatusPromise.then((fn) => fn());
-      unlistenSchedulerSettingsPromise.then((fn) => fn());
-      unlistenDiskFullPromise.then((fn) => fn());
+      void unlistenProgressPromise.then((fn) => fn());
+      void unlistenStatusChangedPromise.then((fn) => fn());
+      void unlistenBrowserAddPromise.then((fn) => fn());
+      void unlistenBrowserBatchPromise.then((fn) => fn());
+      void unlistenTriggerRefreshPromise.then((fn) => fn());
+      void unlistenSpeedLimitChangedPromise.then((fn) => fn());
+      void unlistenResumeCheckedPromise.then((fn) => fn());
+      void unlistenSchedulerPromise.then((fn) => fn());
+      void unlistenQueueStatusPromise.then((fn) => fn());
+      void unlistenQueuesUpdatedPromise.then((fn) => fn());
+      void unlistenSchedulerSettingsPromise.then((fn) => fn());
+      void unlistenDiskFullPromise.then((fn) => fn());
+      void unlistenGrabberItemPromise.then((fn) => fn());
+      void unlistenGrabberProgressPromise.then((fn) => fn());
+      void unlistenShutdownCountdownPromise.then((fn) => fn());
+      void unlistenShutdownCancelledPromise.then((fn) => fn());
     };
   }, []);
 
-  // Category counters calculated directly from active downloads
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      All: downloads.length,
-      Compressed: 0,
-      Programs: 0,
-      Video: 0,
-      Documents: 0,
-      Music: 0,
-    };
-    downloads.forEach((d) => {
-      if (counts[d.category] !== undefined) {
-        counts[d.category]++;
-      }
-    });
-    return counts;
-  }, [downloads]);
-
-  // Status counters calculated directly from active downloads
   const statusCounts = useMemo(() => {
     const counts = {
       all: downloads.length,
@@ -553,46 +636,32 @@ export function App() {
     return counts;
   }, [downloads]);
 
-  // Queued downloads count for Header pill badge
-  const queueCount = useMemo(() => {
-    return downloads.filter((d) => d.status === 'queued').length;
-  }, [downloads]);
+  const queueCount = useMemo(
+    () => downloads.filter((d) => d.status === 'queued').length,
+    [downloads]
+  );
 
-  // Filtered downloads for Table
   const filteredDownloads = useMemo(() => {
     return downloads.filter((item) => {
-      // If user is on the Queues tab, strictly show queued items
-      if (activeTab === 'queues' && item.status !== 'queued') {
-        return false;
-      }
-      // Category filter
-      if (selectedCategory !== 'All' && item.category !== selectedCategory) {
-        return false;
-      }
-      // Status filter
-      if (statusFilter !== 'all' && item.status !== statusFilter) {
-        return false;
-      }
-      // Search query
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchName = item.fileName.toLowerCase().includes(q);
-        const matchUrl = item.url.toLowerCase().includes(q);
-        const matchDomain = item.domain.toLowerCase().includes(q);
-        if (!matchName && !matchUrl && !matchDomain) return false;
+        if (
+          !item.fileName.toLowerCase().includes(q) &&
+          !item.url.toLowerCase().includes(q) &&
+          !item.domain.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
       }
       return true;
     });
-  }, [downloads, activeTab, selectedCategory, statusFilter, searchQuery]);
+  }, [downloads, statusFilter, searchQuery]);
 
-  // A selection only makes sense inside the view it was made in, so reset it
-  // whenever the visible set can change underneath the user.
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [activeTab, selectedCategory, statusFilter, searchQuery]);
+  }, [activeView, statusFilter, searchQuery, activeQueueId]);
 
-  // Drop ids that no longer exist (deleted rows) without re-rendering when the
-  // selection is already clean.
   useEffect(() => {
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
@@ -619,8 +688,8 @@ export function App() {
     });
   };
 
-  const handleToggleSelectAll = () => {
-    const visibleIds = filteredDownloads.map((d) => d.id);
+  const handleToggleSelectAll = (visibleList: DownloadItem[] = filteredDownloads) => {
+    const visibleIds = visibleList.map((d) => d.id);
     setSelectedIds((prev) => {
       const allSelected = visibleIds.length > 0 && visibleIds.every((id) => prev.has(id));
       const next = new Set(prev);
@@ -629,29 +698,19 @@ export function App() {
     });
   };
 
-  // Active item selected by user from the table
-  const activeSelectedItem = downloads.find((d) => d.id === selectedId);  const [cachedHeroItem, setCachedHeroItem] = useState<DownloadItem | undefined>(undefined);
+  const activeSelectedItem = downloads.find((d) => d.id === selectedId);
+  const isHeroOpen = Boolean(selectedId && activeSelectedItem && activeView === 'downloads');
 
-  useEffect(() => {
-    if (activeSelectedItem) {
-      setCachedHeroItem(activeSelectedItem);
-    }
-  }, [activeSelectedItem]);
-
-  // Keep showing cached item while exit animation is running to avoid layout flash
-  const displayHeroItem = activeSelectedItem || cachedHeroItem;
-  const isHeroOpen = Boolean(selectedId && displayHeroItem);
-
-  // Global Esc key listener to deselect and dismiss hero card
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (
           isAddUrlOpen ||
-          isSettingsOpen ||
           isBrowserSetupOpen ||
           isSpeedLimiterOpen ||
-          isDownloadFileInfoOpen
+          isDownloadFileInfoOpen ||
+          isNewQueueOpen ||
+          Boolean(shutdownCountdown)
         ) {
           return;
         }
@@ -659,9 +718,7 @@ export function App() {
           setSelectedIds(new Set());
           return;
         }
-        if (selectedId) {
-          setSelectedId(undefined);
-        }
+        if (selectedId) setSelectedId(undefined);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -670,10 +727,11 @@ export function App() {
     selectedId,
     selectedIds,
     isAddUrlOpen,
-    isSettingsOpen,
     isBrowserSetupOpen,
     isSpeedLimiterOpen,
     isDownloadFileInfoOpen,
+    isNewQueueOpen,
+    shutdownCountdown,
   ]);
 
   const handleStartDownload = async (params: {
@@ -691,7 +749,7 @@ export function App() {
     speedLimitKb?: number;
     downloadLater?: boolean;
     supportsRange?: boolean;
-    description?: string;
+    queueId?: string;
   }) => {
     try {
       let domain = 'unknown';
@@ -699,6 +757,7 @@ export function App() {
         domain = new URL(params.url).hostname;
       } catch {}
 
+      const qid = params.queueId || 'main';
       const tempId = await invoke<string>('add_and_start_download', {
         url: params.url,
         filename: params.filename,
@@ -714,6 +773,7 @@ export function App() {
         speedLimitKb: params.speedLimitKb || null,
         downloadLater: params.downloadLater || false,
         supportsRange: params.supportsRange !== false,
+        queueId: qid,
       });
 
       const newItem: DownloadItem = {
@@ -733,25 +793,27 @@ export function App() {
         domain,
         speedLimitKb: params.speedLimitKb,
         supportsRange: params.supportsRange !== false,
+        queueId: qid,
         segments: [],
       };
 
       setDownloads((prev) => [newItem, ...prev]);
-      if (!params.downloadLater) {
-        setSelectedId(tempId);
-      }
-      if (params.downloadLater) {
-        setToastMessage(`'${params.filename}' added to queue`);
-      } else {
-        setToastMessage(`Download '${params.filename}' started`);
-      }
+      if (!params.downloadLater) setSelectedId(tempId);
+      setToastMessage(
+        params.downloadLater
+          ? `'${params.filename}' added to queue`
+          : `Download '${params.filename}' started`
+      );
     } catch (err) {
-      console.error('Failed to start download:', err);
       setToastMessage(`Failed to add download: ${err}`);
     }
   };
 
-  const handleConfirmBatch = async (items: BatchItem[], startImmediately: boolean) => {
+  const handleConfirmBatch = async (
+    items: BatchItem[],
+    startImmediately: boolean,
+    queueId: string
+  ) => {
     for (const item of items) {
       try {
         await invoke('add_and_start_download', {
@@ -769,13 +831,29 @@ export function App() {
           speedLimitKb: null,
           downloadLater: !startImmediately,
           supportsRange: item.supportsRange !== false,
+          queueId,
         });
       } catch (err) {
-        console.error('Failed to add item in batch:', item.filename, err);
+        console.error('Failed to add batch item:', item.filename, err);
       }
     }
     await loadDownloads();
-    setToastMessage(`Successfully added ${items.length} batch downloads`);
+    setToastMessage(`Added ${items.length} batch downloads`);
+  };
+
+  const handleMoveToQueue = async (ids: string[], queueId: string) => {
+    try {
+      await invoke('move_downloads_to_queue', { ids, queueId });
+      const idSet = new Set(ids);
+      setDownloads((prev) =>
+        prev.map((d) => (idSet.has(d.id) ? { ...d, queueId } : d))
+      );
+      setSelectedIds(new Set());
+      const qName = queues.find((q) => q.id === queueId)?.name || 'queue';
+      setToastMessage(`Moved ${ids.length} item${ids.length === 1 ? '' : 's'} to ${qName}`);
+    } catch (err) {
+      console.error('Failed to move downloads:', err);
+    }
   };
 
   const handleCheckResumeSupport = async (id: string) => {
@@ -784,9 +862,7 @@ export function App() {
       setDownloads((prev) =>
         prev.map((item) => (item.id === id ? { ...item, supportsRange: isSupported } : item))
       );
-    } catch (err) {
-      console.warn('Failed to check resume support:', err);
-    }
+    } catch {}
   };
 
   const handlePauseToggle = async (id: string) => {
@@ -794,27 +870,27 @@ export function App() {
     if (!item) return;
 
     if (item.status === 'downloading') {
-      try {
-        await invoke('pause_download', { id });
-      } catch (err) {
-        console.error('Failed to pause download:', err);
-      }
+      await invoke('pause_download', { id }).catch(console.error);
       setDownloads((prev) =>
-        prev.map((d) => (d.id === id ? { ...d, status: 'paused', speedBytesPerSecond: 0, eta: 'Paused' } : d))
+        prev.map((d) =>
+          d.id === id ? { ...d, status: 'paused', speedBytesPerSecond: 0, eta: 'Paused' } : d
+        )
       );
     } else {
-      try {
-        await invoke('resume_download', { id });
-      } catch (err) {
-        console.error('Failed to resume download:', err);
-      }
+      await invoke('resume_download', { id }).catch(console.error);
       setDownloads((prev) =>
         prev.map((d) =>
           d.id === id
             ? {
                 ...d,
                 status: 'downloading',
-                eta: d.eta === 'Paused' || d.eta === 'Queued' || d.eta === 'Finished' || d.eta === 'Cancelled' ? '--:--:--' : d.eta,
+                eta:
+                  d.eta === 'Paused' ||
+                  d.eta === 'Queued' ||
+                  d.eta === 'Finished' ||
+                  d.eta === 'Cancelled'
+                    ? '--:--:--'
+                    : d.eta,
               }
             : d
         )
@@ -822,8 +898,6 @@ export function App() {
     }
   };
 
-  // Bulk actions run over the current selection. Each item keeps using the
-  // same single-item command so queue/cancel semantics stay identical.
   const handleBulkPause = async () => {
     const targets = selectedDownloads.filter(
       (d) => d.status === 'downloading' || d.status === 'queued'
@@ -846,12 +920,7 @@ export function App() {
     );
     if (targets.length === 0) return;
 
-    // Resume starts each selected download right away, matching the single-row
-    // Resume button. The queue worker stays idle unless the user starts it, so
-    // routing these items through the queue would leave them parked forever.
-    await invoke('resume_downloads', { ids: targets.map((d) => d.id) }).catch((err) =>
-      console.error('Failed to resume selected downloads:', err)
-    );
+    await invoke('resume_downloads', { ids: targets.map((d) => d.id) }).catch(console.error);
     const ids = new Set(targets.map((d) => d.id));
     setDownloads((prev) =>
       prev.map((d) =>
@@ -860,10 +929,7 @@ export function App() {
               ...d,
               status: 'downloading',
               speedBytesPerSecond: 0,
-              eta:
-                d.eta === 'Paused' || d.eta === 'Queued' || d.eta === 'Failed' || d.eta === 'Cancelled'
-                  ? '--:--:--'
-                  : d.eta,
+              eta: '--:--:--',
             }
           : d
       )
@@ -871,70 +937,46 @@ export function App() {
     setSelectedIds(new Set());
   };
 
-  const handleBulkDeleteRequest = (initialDeleteFile: boolean = false) => {
+  const handleBulkDeleteRequest = (initialDeleteFile = false) => {
     if (selectedDownloads.length === 0) return;
-
     if (!settings.confirmDeletePrompt) {
-      handleBulkDelete(
+      void handleBulkDelete(
         settings.deleteFileFromDiskDefault || initialDeleteFile,
         selectedDownloads
       );
       return;
     }
-
     setDeleteModalState({
       items: selectedDownloads,
       initialDeleteFile: initialDeleteFile || settings.deleteFileFromDiskDefault,
     });
   };
 
-  const handleBulkDelete = async (
-    deleteFile: boolean = false,
-    targets = selectedDownloads
-  ) => {
+  const handleBulkDelete = async (deleteFile = false, targets = selectedDownloads) => {
     if (targets.length === 0) return;
-
     const ids = targets.map((d) => d.id);
     const idSet = new Set(ids);
-
-    try {
-      await Promise.allSettled(
-        targets.map((d) => invoke('delete_download', { id: d.id, deleteFile }))
-      );
-      setToastMessage(
-        deleteFile
-          ? `${targets.length} downloads and files deleted from disk`
-          : `${targets.length} downloads removed from list`
-      );
-    } catch (err) {
-      console.error('Failed to bulk delete downloads:', err);
-      setToastMessage('Failed to delete downloads');
-    }
-
+    await Promise.allSettled(
+      targets.map((d) => invoke('delete_download', { id: d.id, deleteFile }))
+    );
     setDownloads((prev) => prev.filter((d) => !idSet.has(d.id)));
-    if (selectedId && idSet.has(selectedId)) {
-      setSelectedId(undefined);
-    }
+    if (selectedId && idSet.has(selectedId)) setSelectedId(undefined);
     setSelectedIds(new Set());
-  };
-
-  const handleCancel = async (id: string) => {
-    try {
-      await invoke('cancel_download', { id });
-    } catch (err) {
-      console.error('Failed to cancel download:', err);
-    }
-    setDownloads((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, status: 'cancelled', speedBytesPerSecond: 0, eta: 'Cancelled' } : d))
+    setToastMessage(
+      deleteFile
+        ? `${targets.length} downloads and files deleted`
+        : `${targets.length} downloads removed`
     );
   };
 
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [deleteModalState, setDeleteModalState] = useState<{
-    item?: DownloadItem;
-    items?: DownloadItem[];
-    initialDeleteFile: boolean;
-  } | null>(null);
+  const handleCancel = async (id: string) => {
+    await invoke('cancel_download', { id }).catch(console.error);
+    setDownloads((prev) =>
+      prev.map((d) =>
+        d.id === id ? { ...d, status: 'cancelled', speedBytesPerSecond: 0, eta: 'Cancelled' } : d
+      )
+    );
+  };
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -942,10 +984,8 @@ export function App() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  // Mirror the Rust updater state and throttle-free progress events.
   useEffect(() => {
     let disposed = false;
-
     const unlistenStatus = listen<UpdateState>('rheow-update-status', (event) => {
       if (!disposed) setUpdateState(event.payload);
     });
@@ -959,50 +999,35 @@ export function App() {
       .then((state) => {
         if (!disposed) setUpdateState(state);
       })
-      .catch((error) => console.warn('Failed to read update state:', error));
+      .catch(() => {});
 
     return () => {
       disposed = true;
-      void unlistenStatus.then((unlisten) => unlisten());
-      void unlistenProgress.then((unlisten) => unlisten());
+      void unlistenStatus.then((fn) => fn());
+      void unlistenProgress.then((fn) => fn());
     };
   }, []);
 
-  const handleDelete = async (id: string, deleteFile: boolean = false) => {
-    try {
-      await invoke('delete_download', { id, deleteFile });
-      setToastMessage(
-        deleteFile
-          ? 'Download and file deleted from disk'
-          : 'Download removed from list'
-      );
-    } catch (err) {
-      console.error('Failed to delete download:', err);
-      setToastMessage('Failed to delete download');
-    }
+  const handleDelete = async (id: string, deleteFile = false) => {
+    await invoke('delete_download', { id, deleteFile }).catch(console.error);
     setDownloads((prev) => prev.filter((d) => d.id !== id));
-    if (selectedId === id) {
-      setSelectedId(undefined);
-    }
+    if (selectedId === id) setSelectedId(undefined);
     setSelectedIds((prev) => {
-      if (prev.has(id)) {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      }
-      return prev;
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
     });
+    setToastMessage(deleteFile ? 'Download and file deleted' : 'Download removed from list');
   };
 
-  const handleDeleteRequest = (id: string, initialDeleteFile: boolean = false) => {
+  const handleDeleteRequest = (id: string, initialDeleteFile = false) => {
     const item = downloads.find((d) => d.id === id);
     if (!item) return;
-
     if (!settings.confirmDeletePrompt) {
-      handleDelete(id, settings.deleteFileFromDiskDefault || initialDeleteFile);
+      void handleDelete(id, settings.deleteFileFromDiskDefault || initialDeleteFile);
       return;
     }
-
     setDeleteModalState({
       item,
       initialDeleteFile: initialDeleteFile || settings.deleteFileFromDiskDefault,
@@ -1011,108 +1036,29 @@ export function App() {
 
   const handleConfirmDeleteModal = (deleteFile: boolean, dontShowAgain: boolean) => {
     if (!deleteModalState) return;
-
     if (dontShowAgain) {
-      const updatedSettings: RheowSettings = {
+      const updated = {
         ...settings,
         confirmDeletePrompt: false,
         deleteFileFromDiskDefault: deleteFile,
       };
-      setSettings(updatedSettings);
-      localStorage.setItem('rheow_app_settings', JSON.stringify(updatedSettings));
-      invoke('save_settings', { settings: updatedSettings }).catch((e) =>
-        console.warn('Failed to save delete preference to engine:', e)
-      );
+      setSettings(updated);
+      localStorage.setItem('rheow_app_settings', JSON.stringify(updated));
+      void invoke('save_settings', { settings: updated }).catch(() => {});
     }
-
     if (deleteModalState.items && deleteModalState.items.length > 0) {
-      handleBulkDelete(deleteFile, deleteModalState.items);
+      void handleBulkDelete(deleteFile, deleteModalState.items);
     } else if (deleteModalState.item) {
-      handleDelete(deleteModalState.item.id, deleteFile);
+      void handleDelete(deleteModalState.item.id, deleteFile);
     }
     setDeleteModalState(null);
-  };
-
-  const handleOpenFile = async (path: string) => {
-    try {
-      await invoke('open_file', { path: path || '' });
-    } catch (err) {
-      console.error('Failed to open file:', err);
-    }
-  };
-
-  const handleRedownload = async (id: string) => {
-    try {
-      await invoke('redownload', { id });
-      setDownloads((prev) =>
-        prev.map((d) =>
-          d.id === id
-            ? {
-                ...d,
-                status: 'downloading',
-                downloadedSize: 0,
-                progressPercentage: 0,
-                speedBytesPerSecond: 0,
-                eta: '--:--:--',
-              }
-            : d
-        )
-      );
-    } catch (err) {
-      console.error('Failed to redownload:', err);
-    }
-  };
-
-  const handleOpenRefreshModal = (item: DownloadItem) => {
-    setRefreshModalItem(item);
-    setExpiredPromptItem(null);
-  };
-
-  const handleRefreshSuccess = (updatedItem: DownloadItem) => {
-    setDownloads((prev) =>
-      prev.map((d) =>
-        d.id === updatedItem.id
-          ? {
-              ...d,
-              url: updatedItem.url,
-              cookie: updatedItem.cookie,
-              referer: updatedItem.referer,
-              status: 'downloading',
-            }
-          : d
-      )
-    );
-    setToastMessage(`Download address for '${updatedItem.fileName}' updated! Resuming download...`);
-  };
-
-  const handleCopyUrl = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setToastMessage('Download link copied to clipboard');
-    } catch {
-      setToastMessage('Failed to copy link');
-    }
-  };
-
-  const handleOpenFolder = async (path: string) => {
-    try {
-      await invoke('open_folder', { path: path || '' });
-    } catch (err) {
-      console.error('Failed to open folder:', err);
-    }
   };
 
   const handleTogglePauseResumeAll = async () => {
     const nextState = !isAllPaused;
     setIsAllPaused(nextState);
-
     if (nextState) {
-      // Pause all active downloads
-      try {
-        await invoke('pause_all_downloads');
-      } catch (err) {
-        console.error('Failed to pause all downloads:', err);
-      }
+      await invoke('pause_all_downloads').catch(console.error);
       setDownloads((prev) =>
         prev.map((d) =>
           d.status === 'downloading'
@@ -1121,12 +1067,7 @@ export function App() {
         )
       );
     } else {
-      // Resume all paused downloads through queue worker
-      try {
-        await invoke('resume_all_downloads');
-      } catch (err) {
-        console.error('Failed to resume all downloads:', err);
-      }
+      await invoke('resume_all_downloads').catch(console.error);
       setDownloads((prev) =>
         prev.map((d) =>
           d.status === 'paused' || d.status === 'cancelled'
@@ -1137,46 +1078,56 @@ export function App() {
     }
   };
 
-  // Sync queueDetails counters with downloads state
   useEffect(() => {
     const queued = downloads.filter((d) => d.status === 'queued').length;
     const active = downloads.filter((d) => d.status === 'downloading').length;
-    setQueueDetails((prev) => {
-      if (prev.queuedCount === queued && prev.activeCount === active) return prev;
-      return { ...prev, queuedCount: queued, activeCount: active };
-    });
+    setQueueDetails((prev) =>
+      prev.queuedCount === queued && prev.activeCount === active
+        ? prev
+        : { ...prev, queuedCount: queued, activeCount: active }
+    );
   }, [downloads]);
 
-  const handleStartQueue = async () => {
+  const handleStartQueue = async (queueId = 'main') => {
     try {
-      await invoke('start_queue');
+      await invoke('start_queue', { queueId });
+      setQueues((prev) => prev.map((q) => (q.id === queueId ? { ...q, isRunning: true } : q)));
       setQueueDetails((prev) => ({ ...prev, isRunning: true }));
-      setToastMessage('Download queue started');
-    } catch (err) {
-      console.error('Failed to start queue:', err);
-      setToastMessage('Failed to start download queue');
+      setToastMessage('Queue started');
+    } catch {
+      setToastMessage('Failed to start queue');
     }
   };
 
-  const handlePauseQueue = async () => {
+  const handlePauseQueue = async (queueId = 'main') => {
     try {
-      await invoke('pause_queue');
+      await invoke('pause_queue', { queueId });
+      setQueues((prev) => prev.map((q) => (q.id === queueId ? { ...q, isRunning: false } : q)));
       setQueueDetails((prev) => ({ ...prev, isRunning: false }));
-      setToastMessage('Download queue paused');
-    } catch (err) {
-      console.error('Failed to pause queue:', err);
-      setToastMessage('Failed to pause download queue');
+      setToastMessage('Queue paused');
+    } catch {
+      setToastMessage('Failed to pause queue');
     }
   };
 
-  const handleMaxConcurrentChange = async (count: number) => {
+  const handleUpdateQueue = async (
+    queueId: string,
+    patch: { maxConcurrent?: number; downloadOrder?: 'fifo' | 'smallest' }
+  ) => {
     try {
-      await invoke('set_queue_max_concurrent', { count });
-      setQueueDetails((prev) => ({ ...prev, maxConcurrent: count }));
-      setSchedulerSettings((prev) => ({ ...prev, maxConcurrentQueue: count }));
-      setToastMessage(`Queue concurrency set to ${count} files`);
-    } catch (err) {
-      console.error('Failed to update queue concurrency:', err);
+      const updated = await invoke<QueueRecord>('update_queue', {
+        id: queueId,
+        name: null,
+        maxConcurrent: patch.maxConcurrent ?? null,
+        autoStart: null,
+        downloadOrder: patch.downloadOrder ?? null,
+      });
+      setQueues((prev) => prev.map((q) => (q.id === queueId ? updated : q)));
+      if (queueId === 'main' && patch.maxConcurrent !== undefined) {
+        setQueueDetails((prev) => ({ ...prev, maxConcurrent: patch.maxConcurrent! }));
+      }
+    } catch (e) {
+      console.error('Failed to update queue:', e);
     }
   };
 
@@ -1190,75 +1141,73 @@ export function App() {
       setQueueDetails((prev) => ({ ...prev, maxConcurrent: updated.maxConcurrentQueue }));
       if (isMasterToggle) {
         setToastMessage(
-          updated.enabled
-            ? 'Download scheduler enabled'
-            : 'Download scheduler disabled'
+          updated.enabled ? 'Download scheduler enabled' : 'Download scheduler disabled'
         );
       }
-    } catch (err) {
-      console.error('Failed to save scheduler settings:', err);
+    } catch {
       setToastMessage('Failed to save scheduler settings');
     }
   };
 
-  const handleCheckUpdate = async () => {
+  const handleSaveSettings = async (newSettings: RheowSettings) => {
+    await invoke('save_settings', { settings: newSettings });
+    setSettings(newSettings);
+    localStorage.setItem('rheow_app_settings', JSON.stringify(newSettings));
+  };
+
+  const handleResetSettingsDefaults = async () => {
+    let defaultDir = settings.defaultDownloadPath;
     try {
-      setUpdateState(await invoke<UpdateState>('check_for_update', { manual: true }));
-    } catch (err) {
-      console.error('Failed to check for updates:', err);
-      setToastMessage('Failed to check for updates');
+      const osDir = await downloadDir();
+      if (osDir) defaultDir = osDir;
+    } catch {}
+    const reset = withSettingsDefaults({
+      ...DEFAULT_SETTINGS,
+      defaultDownloadPath: defaultDir,
+    });
+    await handleSaveSettings(reset);
+    setToastMessage('Settings restored to defaults');
+  };
+
+  const handleDownloadGrabbedItem = async (item: GrabbedSiteItem) => {
+    let dest = '';
+    try {
+      dest = await invoke<string>('get_default_destination', {
+        category: item.category,
+        filename: item.filename,
+        basePath: settings.defaultDownloadPath || null,
+        categorySubfolders: settings.categorySubfolders,
+      });
+    } catch {
+      dest = `${settings.defaultDownloadPath}\\${item.filename}`;
+    }
+
+    await handleStartDownload({
+      url: item.url,
+      filename: item.filename,
+      category: item.category,
+      destinationPath: dest,
+      totalSize: item.size > 0 ? item.size : 0,
+      segmentCount: settings.maxConnections,
+      openFolderOnFinish: settings.openFolderOnFinishDefault,
+      downloadLater: true,
+      queueId: activeQueueId,
+    });
+  };
+
+  const handleDownloadGrabberSelected = async () => {
+    const chosen = grabberItems.filter((i) => grabberSelectedIds.has(i.id));
+    for (const item of chosen) {
+      await handleDownloadGrabbedItem(item);
+    }
+    setGrabberSelectedIds(new Set());
+    if (chosen.length > 0) {
+      setToastMessage(`Queued ${chosen.length} grabbed file${chosen.length === 1 ? '' : 's'}`);
     }
   };
 
-  const handleDownloadUpdate = async () => {
-    try {
-      setUpdateState(await invoke<UpdateState>('download_update'));
-    } catch (err) {
-      console.error('Failed to download update:', err);
-      setToastMessage('Failed to download the update');
-    }
-  };
-
-  const handleInstallUpdate = async () => {
-    try {
-      const next = await invoke<UpdateState>('install_update', { pauseAll: false });
-      setUpdateState(next);
-      if (next.phase === 'needsPause') {
-        setIsUpdateDialogOpen(true);
-      }
-    } catch (err) {
-      console.error('Failed to install update:', err);
-      setToastMessage('Failed to start the installer');
-    }
-  };
-
-  const handleConfirmUpdateInstall = async () => {
-    setIsUpdateDialogOpen(false);
-    try {
-      setUpdateState(await invoke<UpdateState>('install_update', { pauseAll: true }));
-    } catch (err) {
-      console.error('Failed to install update:', err);
-      setToastMessage('Failed to start the installer');
-    }
-  };
-
-  const handleDismissUpdate = async () => {
-    const version = updateState?.info?.version;
-    if (!version) return;
-
-    setUpdateState((prev) => (prev ? { ...prev, dismissed: true } : prev));
-    try {
-      await invoke('dismiss_update', { version });
-    } catch (err) {
-      console.error('Failed to dismiss update banner:', err);
-      setUpdateState((prev) => (prev ? { ...prev, dismissed: false } : prev));
-    }
-  };
-
-  // Notes are saved before the installer runs. They belong to the version that
-  // is running now, so they are shown once and cleared when the user closes them.
+  // Update notes state
   const [manualNotes, setManualNotes] = useState<{ version: string; notes: string } | null>(null);
-
   const pendingNotesVersion =
     updateState?.settings.pendingNotesVersion === updateState?.currentVersion
       ? updateState?.settings.pendingNotesVersion
@@ -1271,9 +1220,7 @@ export function App() {
   const handleCloseUpdateNotes = () => {
     setAreNotesAcknowledged(true);
     setManualNotes(null);
-    invoke('acknowledge_update_notes').catch((err) =>
-      console.error('Failed to clear update notes:', err)
-    );
+    invoke('acknowledge_update_notes').catch(() => {});
   };
 
   const handleViewCurrentNotes = async () => {
@@ -1288,422 +1235,638 @@ export function App() {
         setManualNotes({ version, notes });
         return;
       }
-    } catch (err) {
-      console.warn('Failed to invoke get_latest_release_notes:', err);
-    }
+    } catch {}
     setManualNotes({ version, notes: FALLBACK_RELEASE_NOTES });
   };
 
-  const handleSaveUpdaterSettings = async (next: UpdaterSettings) => {
-    try {
-      const saved = await invoke<UpdaterSettings>('save_updater_settings', { settings: next });
-      setUpdateState((prev) => (prev ? { ...prev, settings: saved } : prev));
-      setToastMessage(
-        saved.autoCheck ? 'Automatic update checks enabled' : 'Automatic update checks disabled'
-      );
-    } catch (err) {
-      console.error('Failed to save update settings:', err);
-      setToastMessage('Failed to save update settings');
-    }
-  };
+  const hasActiveQueues = queues.some((q) => q.isRunning) || statusCounts.downloading > 0;
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-white text-[#171717] font-sans antialiased">
-      {/* Top Navigation Bar */}
-      <Header
-        activeTab={activeTab}
-        onTabChange={(tab) => {
-          if (tab === 'settings') {
-            setSettingsInitialTab('connection');
-            setIsSettingsOpen(true);
-          } else {
-            setActiveTab(tab);
-          }
-        }}
-        onAddClick={() => {
-          setIsQueueAddMode(false);
-          setIsAddUrlOpen(true);
-        }}
-        onAddBatchClick={() => {
-          setBatchInitialUrls([]);
-          setIsBatchAddOpen(true);
-        }}
-        isAllPaused={isAllPaused}
-        onTogglePauseResumeAll={handleTogglePauseResumeAll}
-        queueCount={queueCount}
-      />
-
-      {/* Main Layout Container */}
-      <div className="flex flex-1 overflow-hidden bg-white">
-        {/* Left Sidebar */}
+    <MotionConfig reducedMotion="user">
+      <div className="flex h-screen w-screen overflow-hidden bg-[#09090B] text-[#F4F4F5] font-sans antialiased">
+        {/* Left Navigation Sidebar */}
         <Sidebar
-          selectedCategory={selectedCategory}
-          onSelectCategory={setSelectedCategory}
-          counts={categoryCounts}
-          activeConnections={settings.maxConnections}
+          activeView={activeView}
+          statusFilter={statusFilter}
+          onSelectDownloadsStatus={(status) => {
+            setStatusFilter(status);
+            setActiveView('downloads');
+          }}
+          onSelectView={(view) => setActiveView(view)}
+          statusCounts={statusCounts}
+          queueCount={queueCount}
+          schedulerEnabled={schedulerSettings.enabled}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => {
+            setSidebarCollapsed((prev) => {
+              const next = !prev;
+              localStorage.setItem('rheow_sidebar_collapsed', next ? '1' : '0');
+              return next;
+            });
+          }}
         />
 
-        {/* Right Content Area */}
-        <main className="flex-1 flex flex-col gap-3 sm:gap-3.5 py-3 sm:py-4 px-3 sm:px-5 pb-3.5 bg-white min-w-0 min-h-0 overflow-hidden">
-          {activeTab === 'scheduler' ? (
-            <SchedulerView
-              settings={schedulerSettings}
-              queueDetails={queueDetails}
-              queuedDownloads={downloads.filter((d) => d.status === 'queued')}
-              onSaveSettings={handleSaveSchedulerSettings}
-              onStartQueue={handleStartQueue}
-              onPauseQueue={handlePauseQueue}
-              onResumeDownload={(id) => handlePauseToggle(id)}
-              onCancelDownload={(id) => handleCancel(id)}
-              onOpenFolder={(dest) => handleOpenFolder(dest)}
-              onOpenAddModal={() => {
-                setIsQueueAddMode(true);
-                setIsAddUrlOpen(true);
-              }}
-            />
-          ) : activeTab === 'grabber' ? (
-            <SiteGrabberView />
-          ) : (
-            <>
-              {/* Update banner: only the dashboard and queue views, never a modal. */}
-              {updateState && updateState.info && !updateState.dismissed && (
-                <UpdateBanner
-                  state={updateState}
-                  onInstall={handleInstallUpdate}
-                  onDismiss={handleDismissUpdate}
-                />
-              )}
+        {/* Right Workspace Column */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#09090B]">
+          <Header
+            activeView={activeView}
+            statusFilter={statusFilter}
+            visibleCount={filteredDownloads.length}
+            isAllPaused={isAllPaused}
+            onTogglePauseResumeAll={handleTogglePauseResumeAll}
+            onAddClick={() => {
+              setIsQueueAddMode(false);
+              setIsAddUrlOpen(true);
+            }}
+            onAddBatchClick={() => {
+              setBatchInitialUrls([]);
+              setIsBatchAddOpen(true);
+            }}
+            onAddToQueueClick={() => {
+              setIsQueueAddMode(true);
+              setIsAddUrlOpen(true);
+            }}
+            onNewQueueClick={() => setIsNewQueueOpen(true)}
+            onStopAllQueuesClick={() => {
+              void invoke('stop_all_queues').then(() => {
+                void refreshQueues();
+                void loadDownloads();
+                setToastMessage('All queues stopped');
+              });
+            }}
+            hasActiveQueues={hasActiveQueues}
+            schedulerEnabled={schedulerSettings.enabled}
+            onToggleScheduler={(enabled) => {
+              void handleSaveSchedulerSettings(
+                { ...schedulerSettings, enabled },
+                true
+              );
+            }}
+            grabberCount={grabberItems.length}
+            grabberSelectedCount={grabberSelectedIds.size}
+            onClearGrabber={() => {
+              setGrabberItems([]);
+              setGrabberSelectedIds(new Set());
+            }}
+            onDownloadGrabberSelected={() => void handleDownloadGrabberSelected()}
+            onOpenAppDataFolder={() => void invoke('open_app_data_folder')}
+            onResetSettingsDefaults={() => void handleResetSettingsDefaults()}
+          />
 
-              {/* Queues Control Bar for Queues tab */}
-              {activeTab === 'queues' && (
-                <QueueControlBar
-                  queueDetails={queueDetails}
-                  onStartQueue={handleStartQueue}
-                  onPauseQueue={handlePauseQueue}
-                  onMaxConcurrentChange={handleMaxConcurrentChange}
-                  onAddDownloadClick={() => {
-                    setIsQueueAddMode(true);
-                    setIsAddUrlOpen(true);
-                  }}
-                />
-              )}
-
-              {/* Collapsible Featured Active Download Card with fluid animation */}
-              <div
-                className={`grid transition-[grid-template-rows,opacity,margin,transform] duration-350 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:transform-none ${
-                  isHeroOpen
-                    ? 'grid-rows-[1fr] opacity-100 translate-y-0'
-                    : 'grid-rows-[0fr] opacity-0 -translate-y-2 -mb-3 sm:-mb-3.5 pointer-events-none'
-                }`}
-                aria-hidden={!isHeroOpen}
-              >
-                <div className="min-h-0 overflow-hidden">
-                  {displayHeroItem && (
-                    <div className="pt-0.5 pb-0.5">
-                      <HeroActiveCard
-                        item={displayHeroItem}
-                        maxConnections={settings.maxConnections}
-                        speedLimiterMode={settings.speedLimiterMode}
-                        globalSpeedLimitKb={settings.globalSpeedLimitKb}
-                        onPauseToggle={handlePauseToggle}
-                        onOpenFolder={handleOpenFolder}
-                        onLimitSpeedClick={() => {
-                          if (settings.speedLimiterMode === 'global') {
-                            setSettingsInitialTab('limiter');
-                            setIsSettingsOpen(true);
-                          } else {
-                            setSpeedLimiterTarget(displayHeroItem);
-                            setIsSpeedLimiterOpen(true);
-                          }
-                        }}
-                        onClose={() => setSelectedId(undefined)}
-                        onRefreshLink={handleOpenRefreshModal}
-                        onCheckResumeSupport={handleCheckResumeSupport}
-                        onOpenFolderToggle={(_id, checked) => {
-                          if (displayHeroItem.id) {
-                            setDownloads((prev) =>
-                              prev.map((d) => (d.id === displayHeroItem.id ? { ...d, openFolderOnFinish: checked } : d))
-                            );
-                          }
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Toolbar Left Cluster (Search & Status Filters) */}
-              <FilterToolbar
-                searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
-                statusFilter={statusFilter}
-                onStatusFilterChange={setStatusFilter}
-                counts={statusCounts}
-              />
-
-              {/* Downloads Table Card */}
-              <DownloadTable
-                items={filteredDownloads}
-                selectedId={selectedId}
-                onSelectItem={(item) => setSelectedId((prev) => (prev === item.id ? undefined : item.id))}
-                onViewDetails={(item) => setSelectedId(item.id)}
-                onPauseToggle={handlePauseToggle}
-                onCancel={handleCancel}
-                onOpenFolder={handleOpenFolder}
-                onOpenFile={handleOpenFile}
-                onRedownload={handleRedownload}
-                onRefreshLink={handleOpenRefreshModal}
-                onLimitSpeed={(item) => {
-                  if (settings.speedLimiterMode === 'global') {
-                    setSettingsInitialTab('limiter');
-                    setIsSettingsOpen(true);
-                  } else {
-                    setSpeedLimiterTarget(item);
-                    setIsSpeedLimiterOpen(true);
+          <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+            {activeView === 'settings' ? (
+              <SettingsView
+                settings={settings}
+                onSave={handleSaveSettings}
+                onOpenBrowserSetup={() => setIsBrowserSetupOpen(true)}
+                updateState={updateState}
+                onCheckUpdate={async () => {
+                  try {
+                    setUpdateState(
+                      await invoke<UpdateState>('check_for_update', { manual: true })
+                    );
+                  } catch {
+                    setToastMessage('Failed to check for updates');
                   }
                 }}
-                onCopyUrl={handleCopyUrl}
-                onDelete={handleDeleteRequest}
-                selectedIds={selectedIds}
-                onToggleSelect={handleToggleSelect}
-                onToggleSelectAll={handleToggleSelectAll}
-                onClearSelection={() => setSelectedIds(new Set())}
-                bulkActions={{
-                  pause: handleBulkPause,
-                  resume: handleBulkResume,
-                  delete: () => handleBulkDeleteRequest(),
-                  canPause: selectedDownloads.some(
-                    (d) => d.status === 'downloading' || d.status === 'queued'
-                  ),
-                  canResume: selectedDownloads.some(
-                    (d) => d.status === 'paused' || d.status === 'error' || d.status === 'cancelled'
-                  ),
-                  canDelete: selectedDownloads.length > 0,
+                onDownloadUpdate={async () => {
+                  try {
+                    setUpdateState(await invoke<UpdateState>('download_update'));
+                  } catch {
+                    setToastMessage('Failed to download update');
+                  }
                 }}
+                onInstallUpdate={async () => {
+                  try {
+                    const next = await invoke<UpdateState>('install_update', {
+                      pauseAll: false,
+                    });
+                    setUpdateState(next);
+                    if (next.phase === 'needsPause') setIsUpdateDialogOpen(true);
+                  } catch {
+                    setToastMessage('Failed to start installer');
+                  }
+                }}
+                onSaveUpdaterSettings={async (next: UpdaterSettings) => {
+                  const saved = await invoke<UpdaterSettings>('save_updater_settings', {
+                    settings: next,
+                  });
+                  setUpdateState((prev) => (prev ? { ...prev, settings: saved } : prev));
+                }}
+                onViewCurrentNotes={() => void handleViewCurrentNotes()}
               />
-            </>
-          )}
-        </main>
-      </div>
+            ) : (
+              <div className="flex-1 flex flex-col gap-3 p-3.5 sm:p-4 min-w-0 min-h-0 overflow-hidden">
+                {updateState && updateState.info && !updateState.dismissed && (
+                  <UpdateBanner
+                    state={updateState}
+                    onInstall={async () => {
+                      const next = await invoke<UpdateState>('install_update', {
+                        pauseAll: false,
+                      });
+                      setUpdateState(next);
+                      if (next.phase === 'needsPause') setIsUpdateDialogOpen(true);
+                    }}
+                    onDismiss={() => {
+                      const v = updateState.info?.version;
+                      if (!v) return;
+                      setUpdateState((prev) => (prev ? { ...prev, dismissed: true } : prev));
+                      void invoke('dismiss_update', { version: v });
+                    }}
+                  />
+                )}
 
-      {/* Download File Info Modal (Specifically for browser downloads via extension) */}
-      <DownloadFileInfoModal
-        isOpen={isDownloadFileInfoOpen}
-        isQueueMode={isQueueAddMode}
-        defaultSegmentCount={settings.maxConnections}
-        defaultDownloadPath={settings.defaultDownloadPath}
-        categorySubfolders={settings.categorySubfolders}
-        connectionTimeoutSeconds={settings.connectionTimeoutSeconds}
-        openFolderOnFinishDefault={settings.openFolderOnFinishDefault}
-        initialData={downloadFileInfoData}
-        onClose={() => {
-          setIsDownloadFileInfoOpen(false);
-          setIsQueueAddMode(false);
-          setDownloadFileInfoData(null);
-        }}
-        onStartDownload={handleStartDownload}
-      />
+                {activeView === 'queues' ? (
+                  <QueuesView
+                    queues={queues}
+                    activeQueueId={activeQueueId}
+                    onSelectQueue={setActiveQueueId}
+                    onDeleteQueue={(qid) => {
+                      void invoke('delete_queue', { id: qid }).then(() => {
+                        void refreshQueues();
+                        void loadDownloads();
+                        setToastMessage('Queue removed; items moved to Main Queue');
+                      });
+                    }}
+                    onStartQueue={(qid) => void handleStartQueue(qid)}
+                    onPauseQueue={(qid) => void handlePauseQueue(qid)}
+                    onUpdateQueue={(qid, patch) => void handleUpdateQueue(qid, patch)}
+                    onAddToQueue={() => {
+                      setIsQueueAddMode(true);
+                      setIsAddUrlOpen(true);
+                    }}
+                    downloads={downloads}
+                    selectedId={selectedId}
+                    onSelectItem={(item) =>
+                      setSelectedId((prev) => (prev === item.id ? undefined : item.id))
+                    }
+                    onViewDetails={(item) => setSelectedId(item.id)}
+                    onPauseToggle={(id) => void handlePauseToggle(id)}
+                    onCancel={(id) => void handleCancel(id)}
+                    onOpenFolder={(p) => void invoke('open_folder', { path: p })}
+                    onOpenFile={(p) => void invoke('open_file', { path: p })}
+                    onDelete={handleDeleteRequest}
+                    onRedownload={(id) => void invoke('redownload', { id })}
+                    onRefreshLink={(item) => {
+                      setRefreshModalItem(item);
+                      setExpiredPromptItem(null);
+                    }}
+                    onLimitSpeed={(item) => {
+                      if (settings.speedLimiterMode === 'global') {
+                        setActiveView('settings');
+                      } else {
+                        setSpeedLimiterTarget(item);
+                        setIsSpeedLimiterOpen(true);
+                      }
+                    }}
+                    onCopyUrl={async (url) => {
+                      await navigator.clipboard.writeText(url);
+                      setToastMessage('Download link copied');
+                    }}
+                    onMoveToQueue={(ids, qid) => void handleMoveToQueue(ids, qid)}
+                    selectedIds={selectedIds}
+                    onToggleSelect={handleToggleSelect}
+                    onToggleSelectAll={() =>
+                      handleToggleSelectAll(
+                        downloads.filter(
+                          (d) =>
+                            (d.queueId || 'main') === activeQueueId &&
+                            (d.status === 'queued' ||
+                              d.status === 'downloading' ||
+                              d.status === 'paused')
+                        )
+                      )
+                    }
+                    sortField={sortField}
+                    sortDirection={sortDirection}
+                    onSortChange={(f, d) => {
+                      setSortField(f);
+                      setSortDirection(d);
+                    }}
+                  />
+                ) : activeView === 'scheduler' ? (
+                  <SchedulerView
+                    settings={schedulerSettings}
+                    queueDetails={queueDetails}
+                    queues={queues}
+                    queuedDownloads={downloads.filter((d) => d.status === 'queued')}
+                    onSaveSettings={handleSaveSchedulerSettings}
+                    onStartQueue={(qid) => void handleStartQueue(qid)}
+                    onPauseQueue={(qid) => void handlePauseQueue(qid)}
+                    onResumeDownload={(id) => void handlePauseToggle(id)}
+                    onCancelDownload={(id) => void handleCancel(id)}
+                    onOpenFolder={(p) => void invoke('open_folder', { path: p })}
+                    onOpenAddModal={() => {
+                      setIsQueueAddMode(true);
+                      setIsAddUrlOpen(true);
+                    }}
+                  />
+                ) : activeView === 'grabber' ? (
+                  <SiteGrabberView
+                    items={grabberItems}
+                    selectedIds={grabberSelectedIds}
+                    progress={grabberProgress}
+                    onStartScan={async (url, maxDepth, filter) => {
+                      setGrabberItems([]);
+                      setGrabberSelectedIds(new Set());
+                      await invoke('start_site_grab', { url, maxDepth, filter });
+                    }}
+                    onStopScan={async () => {
+                      await invoke('stop_site_grab');
+                    }}
+                    onToggleSelect={(id) => {
+                      setGrabberSelectedIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(id)) next.delete(id);
+                        else next.add(id);
+                        return next;
+                      });
+                    }}
+                    onToggleSelectAll={(visibleIds) => {
+                      setGrabberSelectedIds((prev) => {
+                        const all =
+                          visibleIds.length > 0 && visibleIds.every((id) => prev.has(id));
+                        const next = new Set(prev);
+                        visibleIds.forEach((id) => (all ? next.delete(id) : next.add(id)));
+                        return next;
+                      });
+                    }}
+                    onDownloadItem={handleDownloadGrabbedItem}
+                  />
+                ) : (
+                  <>
+                    {/* Expandable Hero Active Card */}
+                    <AnimatePresence initial={false}>
+                      {isHeroOpen && activeSelectedItem && (
+                        <motion.div
+                          key="hero-card"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={APPLE_GENTLE}
+                          className="overflow-hidden shrink-0"
+                        >
+                          <HeroActiveCard
+                            item={activeSelectedItem}
+                            maxConnections={settings.maxConnections}
+                            speedLimiterMode={settings.speedLimiterMode}
+                            globalSpeedLimitKb={settings.globalSpeedLimitKb}
+                            onPauseToggle={(id) => void handlePauseToggle(id)}
+                            onOpenFolder={(p) => void invoke('open_folder', { path: p })}
+                            onLimitSpeedClick={() => {
+                              if (settings.speedLimiterMode === 'global') {
+                                setActiveView('settings');
+                              } else {
+                                setSpeedLimiterTarget(activeSelectedItem);
+                                setIsSpeedLimiterOpen(true);
+                              }
+                            }}
+                            onClose={() => setSelectedId(undefined)}
+                            onRefreshLink={(item) => {
+                              setRefreshModalItem(item);
+                              setExpiredPromptItem(null);
+                            }}
+                            onCheckResumeSupport={handleCheckResumeSupport}
+                            onOpenFolderToggle={(_id, checked) => {
+                              if (activeSelectedItem.id) {
+                                setDownloads((prev) =>
+                                  prev.map((d) =>
+                                    d.id === activeSelectedItem.id
+                                      ? { ...d, openFolderOnFinish: checked }
+                                      : d
+                                  )
+                                );
+                              }
+                            }}
+                          />
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
 
-      {/* Add URL Modal (matching Pencil node B6trU) */}
-      <AddUrlModal
-        isOpen={isAddUrlOpen}
-        onClose={() => {
-          setIsAddUrlOpen(false);
-          setIsQueueAddMode(false);
-        }}
-        onSubmit={(params) => {
-          setIsAddUrlOpen(false);
-          setDownloadFileInfoData({
-            url: params.url,
-          });
-          setIsDownloadFileInfoOpen(true);
-        }}
-      />
+                    {/* Search / Sort / Bulk Selection Morph Bar */}
+                    <FilterToolbar
+                      searchQuery={searchQuery}
+                      onSearchChange={setSearchQuery}
+                      sortField={sortField}
+                      sortDirection={sortDirection}
+                      onSortChange={(f, d) => {
+                        setSortField(f);
+                        setSortDirection(d);
+                      }}
+                      selectionCount={selectedIds.size}
+                      allSelected={
+                        filteredDownloads.length > 0 &&
+                        filteredDownloads.every((d) => selectedIds.has(d.id))
+                      }
+                      someSelected={filteredDownloads.some((d) => selectedIds.has(d.id))}
+                      onToggleSelectAll={() => handleToggleSelectAll(filteredDownloads)}
+                      onClearSelection={() => setSelectedIds(new Set())}
+                      queues={queues}
+                      bulkActions={{
+                        pause: () => void handleBulkPause(),
+                        resume: () => void handleBulkResume(),
+                        delete: () => handleBulkDeleteRequest(),
+                        moveToQueue: (qid) =>
+                          void handleMoveToQueue(Array.from(selectedIds), qid),
+                        canPause: selectedDownloads.some(
+                          (d) => d.status === 'downloading' || d.status === 'queued'
+                        ),
+                        canResume: selectedDownloads.some(
+                          (d) =>
+                            d.status === 'paused' ||
+                            d.status === 'error' ||
+                            d.status === 'cancelled'
+                        ),
+                        canDelete: selectedDownloads.length > 0,
+                      }}
+                    />
 
-      {/* Batch Add Modal */}
-      <BatchAddModal
-        isOpen={isBatchAddOpen}
-        onClose={() => {
-          setIsBatchAddOpen(false);
-          setBatchInitialUrls([]);
-        }}
-        initialUrls={batchInitialUrls}
-        defaultDownloadPath={settings.defaultDownloadPath}
-        categorySubfolders={settings.categorySubfolders}
-        connectionTimeoutSeconds={settings.connectionTimeoutSeconds}
-        defaultSegmentCount={settings.maxConnections}
-        onConfirmBatch={handleConfirmBatch}
-      />
+                    {/* Main Downloads Table */}
+                    <DownloadTable
+                      items={filteredDownloads}
+                      selectedId={selectedId}
+                      onSelectItem={(item) =>
+                        setSelectedId((prev) => (prev === item.id ? undefined : item.id))
+                      }
+                      onViewDetails={(item) => setSelectedId(item.id)}
+                      onPauseToggle={(id) => void handlePauseToggle(id)}
+                      onCancel={(id) => void handleCancel(id)}
+                      onOpenFolder={(p) => void invoke('open_folder', { path: p })}
+                      onOpenFile={(p) => void invoke('open_file', { path: p })}
+                      onRedownload={(id) => void invoke('redownload', { id })}
+                      onRefreshLink={(item) => {
+                        setRefreshModalItem(item);
+                        setExpiredPromptItem(null);
+                      }}
+                      onLimitSpeed={(item) => {
+                        if (settings.speedLimiterMode === 'global') {
+                          setActiveView('settings');
+                        } else {
+                          setSpeedLimiterTarget(item);
+                          setIsSpeedLimiterOpen(true);
+                        }
+                      }}
+                      onCopyUrl={async (url) => {
+                        await navigator.clipboard.writeText(url);
+                        setToastMessage('Download link copied');
+                      }}
+                      onMoveToQueue={(ids, qid) => void handleMoveToQueue(ids, qid)}
+                      queues={queues}
+                      onDelete={handleDeleteRequest}
+                      selectedIds={selectedIds}
+                      onToggleSelect={handleToggleSelect}
+                      onToggleSelectAll={() => handleToggleSelectAll(filteredDownloads)}
+                      sortField={sortField}
+                      sortDirection={sortDirection}
+                      onSortChange={(f, d) => {
+                        setSortField(f);
+                        setSortDirection(d);
+                      }}
+                      emptyTitle={
+                        searchQuery.trim()
+                          ? 'No matching downloads'
+                          : statusFilter === 'all'
+                          ? 'No downloads yet'
+                          : `No ${statusFilter} downloads`
+                      }
+                      emptyActionLabel={searchQuery.trim() ? 'Clear Search' : 'Add URL'}
+                      onEmptyAction={
+                        searchQuery.trim()
+                          ? () => setSearchQuery('')
+                          : () => {
+                              setIsQueueAddMode(false);
+                              setIsAddUrlOpen(true);
+                            }
+                      }
+                    />
+                  </>
+                )}
+              </div>
+            )}
+          </main>
+        </div>
 
-      {/* Refresh Download Address Modal (IDM-style link update) */}
-      <RefreshLinkModal
-        isOpen={Boolean(refreshModalItem)}
-        item={refreshModalItem}
-        incomingBrowserAdd={incomingBrowserForRefresh}
-        onClearIncomingBrowserAdd={() => setIncomingBrowserForRefresh(null)}
-        onClose={() => {
-          setRefreshModalItem(null);
-          setIncomingBrowserForRefresh(null);
-        }}
-        onSuccess={handleRefreshSuccess}
-      />
+        {/* Modals */}
+        <DownloadFileInfoModal
+          isOpen={isDownloadFileInfoOpen}
+          isQueueMode={isQueueAddMode}
+          defaultSegmentCount={settings.maxConnections}
+          defaultDownloadPath={settings.defaultDownloadPath}
+          categorySubfolders={settings.categorySubfolders}
+          connectionTimeoutSeconds={settings.connectionTimeoutSeconds}
+          openFolderOnFinishDefault={settings.openFolderOnFinishDefault}
+          queues={queues}
+          defaultQueueId={activeView === 'queues' ? activeQueueId : 'main'}
+          initialData={downloadFileInfoData}
+          onClose={() => {
+            setIsDownloadFileInfoOpen(false);
+            setIsQueueAddMode(false);
+            setDownloadFileInfoData(null);
+          }}
+          onStartDownload={handleStartDownload}
+        />
 
-      {/* Link Expired Alert / Resume Failure Prompt Modal */}
-      <LinkExpiredPromptModal
-        isOpen={Boolean(expiredPromptItem)}
-        item={expiredPromptItem}
-        errorMessage={expiredPromptError}
-        onRefreshClick={(item) => {
-          setExpiredPromptItem(null);
-          setRefreshModalItem(item);
-        }}
-        onRetry={(id) => {
-          handlePauseToggle(id);
-          setExpiredPromptItem(null);
-        }}
-        onDismiss={() => {
-          setExpiredPromptItem(null);
-        }}
-      />
+        <AddUrlModal
+          isOpen={isAddUrlOpen}
+          onClose={() => {
+            setIsAddUrlOpen(false);
+            setIsQueueAddMode(false);
+          }}
+          onSubmit={(params) => {
+            setIsAddUrlOpen(false);
+            setDownloadFileInfoData({ url: params.url });
+            setIsDownloadFileInfoOpen(true);
+          }}
+        />
 
-      {/* Insufficient Disk Space Modal */}
-      <DiskFullModal
-        isOpen={Boolean(diskFullItem)}
-        item={diskFullItem}
-        onClose={() => setDiskFullItem(null)}
-        onResume={async (id) => {
-          try {
-            await invoke('resume_download', { id });
+        <BatchAddModal
+          isOpen={isBatchAddOpen}
+          onClose={() => {
+            setIsBatchAddOpen(false);
+            setBatchInitialUrls([]);
+          }}
+          initialUrls={batchInitialUrls}
+          defaultDownloadPath={settings.defaultDownloadPath}
+          categorySubfolders={settings.categorySubfolders}
+          connectionTimeoutSeconds={settings.connectionTimeoutSeconds}
+          defaultSegmentCount={settings.maxConnections}
+          queues={queues}
+          defaultQueueId={activeView === 'queues' ? activeQueueId : 'main'}
+          onConfirmBatch={handleConfirmBatch}
+        />
+
+        <NewQueueModal
+          isOpen={isNewQueueOpen}
+          onClose={() => setIsNewQueueOpen(false)}
+          onCreate={async (params) => {
+            const created = await invoke<QueueRecord>('create_queue', {
+              name: params.name,
+              maxConcurrent: params.maxConcurrent,
+              autoStart: params.autoStart,
+              downloadOrder: params.downloadOrder,
+            });
+            await refreshQueues();
+            setActiveQueueId(created.id);
+            setActiveView('queues');
+            setToastMessage(`Queue '${created.name}' created`);
+          }}
+        />
+
+        <RefreshLinkModal
+          isOpen={Boolean(refreshModalItem)}
+          item={refreshModalItem}
+          incomingBrowserAdd={incomingBrowserForRefresh}
+          onClearIncomingBrowserAdd={() => setIncomingBrowserForRefresh(null)}
+          onClose={() => {
+            setRefreshModalItem(null);
+            setIncomingBrowserForRefresh(null);
+          }}
+          onSuccess={(updatedItem) => {
             setDownloads((prev) =>
               prev.map((d) =>
-                d.id === id
+                d.id === updatedItem.id
                   ? {
                       ...d,
+                      url: updatedItem.url,
+                      cookie: updatedItem.cookie,
+                      referer: updatedItem.referer,
                       status: 'downloading',
-                      eta: '--:--:--',
                     }
                   : d
               )
             );
-          } catch (err) {
-            console.error('Failed to resume download after freeing space:', err);
+            setToastMessage(`Updated address for '${updatedItem.fileName}'`);
+          }}
+        />
+
+        <LinkExpiredPromptModal
+          isOpen={Boolean(expiredPromptItem)}
+          item={expiredPromptItem}
+          errorMessage={expiredPromptError}
+          onRefreshClick={(item) => {
+            setExpiredPromptItem(null);
+            setRefreshModalItem(item);
+          }}
+          onRetry={(id) => {
+            void handlePauseToggle(id);
+            setExpiredPromptItem(null);
+          }}
+          onDismiss={() => setExpiredPromptItem(null)}
+        />
+
+        <DiskFullModal
+          isOpen={Boolean(diskFullItem)}
+          item={diskFullItem}
+          onClose={() => setDiskFullItem(null)}
+          onResume={async (id) => {
+            await invoke('resume_download', { id });
+            setDownloads((prev) =>
+              prev.map((d) =>
+                d.id === id ? { ...d, status: 'downloading', eta: '--:--:--' } : d
+              )
+            );
+          }}
+        />
+
+        <ShutdownCountdownModal
+          isOpen={Boolean(shutdownCountdown)}
+          action={shutdownCountdown?.action ?? 'shutdown'}
+          initialSeconds={shutdownCountdown?.seconds ?? 60}
+          onCancel={async () => {
+            setShutdownCountdown(null);
+            await invoke('cancel_scheduled_action').catch(() => {});
+          }}
+          onExecuteNow={async () => {
+            const act = shutdownCountdown?.action ?? 'shutdown';
+            setShutdownCountdown(null);
+            await invoke('execute_scheduled_action_now', { action: act }).catch(() => {});
+          }}
+        />
+
+        <UpdateInstallDialog
+          isOpen={isUpdateDialogOpen}
+          state={updateState}
+          onClose={() => setIsUpdateDialogOpen(false)}
+          onConfirm={async () => {
+            setIsUpdateDialogOpen(false);
+            setUpdateState(await invoke<UpdateState>('install_update', { pauseAll: true }));
+          }}
+        />
+
+        {updateState?.phase === 'available' &&
+          updateState.info &&
+          !updateState.dismissed &&
+          activeView !== 'settings' &&
+          !isUpdateDialogOpen &&
+          !pendingNotes && (
+            <UpdateNotice
+              state={updateState}
+              onOpen={() => setActiveView('settings')}
+              onDismiss={() => {
+                const v = updateState.info?.version;
+                if (!v) return;
+                setUpdateState((prev) => (prev ? { ...prev, dismissed: true } : prev));
+                void invoke('dismiss_update', { version: v });
+              }}
+            />
+          )}
+
+        <UpdateNotesDialog
+          isOpen={Boolean(pendingNotes) || manualNotes !== null}
+          version={manualNotes?.version ?? updateState?.currentVersion ?? ''}
+          notes={manualNotes?.notes ?? pendingNotes}
+          onClose={handleCloseUpdateNotes}
+        />
+
+        <BrowserSetupModal isOpen={isBrowserSetupOpen} onClose={closeBrowserSetup} />
+
+        <SpeedLimiterModal
+          isOpen={isSpeedLimiterOpen}
+          initialSettings={
+            speedLimiterTarget?.speedLimitKb
+              ? {
+                  speedLimit:
+                    speedLimiterTarget.speedLimitKb >= 1024 &&
+                    speedLimiterTarget.speedLimitKb % 1024 === 0
+                      ? speedLimiterTarget.speedLimitKb / 1024
+                      : speedLimiterTarget.speedLimitKb,
+                  unit:
+                    speedLimiterTarget.speedLimitKb >= 1024 &&
+                    speedLimiterTarget.speedLimitKb % 1024 === 0
+                      ? 'MBytes/sec'
+                      : 'KBytes/sec',
+                  enabled: true,
+                }
+              : speedLimiterSettings
           }
-        }}
-      />
+          targetFileName={speedLimiterTarget?.fileName}
+          hasActiveLimit={Boolean(
+            speedLimiterTarget?.speedLimitKb && speedLimiterTarget.speedLimitKb > 0
+          )}
+          onClose={() => {
+            setIsSpeedLimiterOpen(false);
+            setSpeedLimiterTarget(null);
+          }}
+          onApply={async (newSettings, removeLimit) => {
+            setSpeedLimiterSettings(newSettings);
+            localStorage.setItem('rheow_speed_limiter', JSON.stringify(newSettings));
+            const targetId = speedLimiterTarget?.id || selectedId;
+            const limitKb = removeLimit
+              ? null
+              : newSettings.unit === 'MBytes/sec'
+              ? Math.round(newSettings.speedLimit * 1024)
+              : Math.round(newSettings.speedLimit);
 
-      {/* Settings Modal (IDM Connection Count & Engine Preferences) */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        settings={settings}
-        initialTab={settingsInitialTab}
-        onClose={() => setIsSettingsOpen(false)}
-        onOpenBrowserSetup={() => {
-          setIsSettingsOpen(false);
-          setIsBrowserSetupOpen(true);
-        }}
-        updateState={updateState}
-        onCheckUpdate={handleCheckUpdate}
-        onDownloadUpdate={handleDownloadUpdate}
-        onInstallUpdate={handleInstallUpdate}
-        onSaveUpdaterSettings={handleSaveUpdaterSettings}
-        onViewCurrentNotes={handleViewCurrentNotes}
-        onSave={async (newSettings) => {
-          try {
-            await invoke('save_settings', { settings: newSettings });
-          } catch (error) {
-            console.warn('Failed to save settings to engine:', error);
-            throw error;
-          }
-          setSettings(newSettings);
-          localStorage.setItem('rheow_app_settings', JSON.stringify(newSettings));
-          setToastMessage(
-            newSettings.speedLimiterMode === 'global'
-              ? `Settings saved. Global limit: ${newSettings.globalSpeedLimitKb || 0} KB/s`
-              : 'Settings saved (Hero Active mode)'
-          );
-        }}
-      />
-
-      {/* Shown when the user installs while downloads are still active. */}
-      <UpdateInstallDialog
-        isOpen={isUpdateDialogOpen}
-        state={updateState}
-        onClose={() => setIsUpdateDialogOpen(false)}
-        onConfirm={handleConfirmUpdateInstall}
-      />
-
-      {/* Bottom-right notice for an available release, with its notes. */}
-      {updateState?.phase === 'available' &&
-        updateState.info &&
-        !updateState.dismissed &&
-        !isSettingsOpen &&
-        !isUpdateDialogOpen &&
-        !pendingNotes && (
-          <UpdateNotice
-            state={updateState}
-            onOpen={() => {
-              setSettingsInitialTab('updates');
-              setIsSettingsOpen(true);
-            }}
-            onDismiss={handleDismissUpdate}
-          />
-        )}
-
-      {/* One-time changelog after Rheow restarts, or manually opened from Settings -> Updates */}
-      <UpdateNotesDialog
-        isOpen={Boolean(pendingNotes) || manualNotes !== null}
-        version={manualNotes?.version ?? updateState?.currentVersion ?? ''}
-        notes={manualNotes?.notes ?? pendingNotes}
-        onClose={handleCloseUpdateNotes}
-      />
-
-      {/* First-run browser extension onboarding */}
-      <BrowserSetupModal isOpen={isBrowserSetupOpen} onClose={closeBrowserSetup} />
-
-      {/* Speed Limiter Settings Modal (matching Pencil node VsOsl) */}
-      <SpeedLimiterModal
-        isOpen={isSpeedLimiterOpen}
-        initialSettings={
-          speedLimiterTarget?.speedLimitKb
-            ? {
-                speedLimit:
-                  speedLimiterTarget.speedLimitKb >= 1024 && speedLimiterTarget.speedLimitKb % 1024 === 0
-                    ? speedLimiterTarget.speedLimitKb / 1024
-                    : speedLimiterTarget.speedLimitKb,
-                unit:
-                  speedLimiterTarget.speedLimitKb >= 1024 && speedLimiterTarget.speedLimitKb % 1024 === 0
-                    ? 'MBytes/sec'
-                    : 'KBytes/sec',
-                enabled: true,
-              }
-            : speedLimiterSettings
-        }
-        targetFileName={speedLimiterTarget?.fileName}
-        hasActiveLimit={!!(speedLimiterTarget?.speedLimitKb && speedLimiterTarget.speedLimitKb > 0)}
-        onClose={() => {
-          setIsSpeedLimiterOpen(false);
-          setSpeedLimiterTarget(null);
-        }}
-        onApply={async (newSettings, removeLimit) => {
-          setSpeedLimiterSettings(newSettings);
-          localStorage.setItem('rheow_speed_limiter', JSON.stringify(newSettings));
-
-          const targetId = speedLimiterTarget?.id || selectedId;
-          const limitKb = removeLimit
-            ? null
-            : newSettings.unit === 'MBytes/sec'
-            ? Math.round(newSettings.speedLimit * 1024)
-            : Math.round(newSettings.speedLimit);
-
-          if (targetId) {
-            try {
+            if (targetId) {
               await invoke('set_download_speed_limit', {
                 id: targetId,
                 speedLimitKb: limitKb && limitKb > 0 ? limitKb : null,
               });
               setDownloads((prev) =>
                 prev.map((d) =>
-                  d.id === targetId ? { ...d, speedLimitKb: limitKb && limitKb > 0 ? limitKb : undefined } : d
+                  d.id === targetId
+                    ? { ...d, speedLimitKb: limitKb && limitKb > 0 ? limitKb : undefined }
+                    : d
                 )
               );
               setToastMessage(
@@ -1711,35 +1874,37 @@ export function App() {
                   ? 'Speed limit removed'
                   : `Speed limit set to ${newSettings.speedLimit} ${newSettings.unit}`
               );
-            } catch (err) {
-              console.error('Failed to set speed limit:', err);
             }
-          }
-        }}
-      />
+          }}
+        />
 
-      {/* Delete Confirmation Modal */}
-      <DeleteConfirmationModal
-        isOpen={!!deleteModalState}
-        item={deleteModalState?.item ?? null}
-        items={deleteModalState?.items}
-        defaultDeleteFile={deleteModalState?.initialDeleteFile ?? false}
-        onClose={() => setDeleteModalState(null)}
-        onConfirm={handleConfirmDeleteModal}
-      />
+        <DeleteConfirmationModal
+          isOpen={Boolean(deleteModalState)}
+          item={deleteModalState?.item ?? null}
+          items={deleteModalState?.items}
+          defaultDeleteFile={deleteModalState?.initialDeleteFile ?? false}
+          onClose={() => setDeleteModalState(null)}
+          onConfirm={handleConfirmDeleteModal}
+        />
 
-      {/* Floating Copy Feedback Toast */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-[#171717] text-white text-xs font-medium rounded-full shadow-lg flex items-center gap-2 select-none pointer-events-none"
-        >
-          <Check className="w-3.5 h-3.5 text-[#16a34a] stroke-[2.5]" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-    </div>
+        <AnimatePresence>
+          {toastMessage && (
+            <motion.div
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: 10, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={APPLE_SNAPPY}
+              className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-[#1F1F24] border border-[#3F3F46] text-[#F4F4F5] text-xs font-medium rounded-full shadow-2xl flex items-center gap-2 select-none pointer-events-none"
+            >
+              <Check className="w-3.5 h-3.5 text-[#34D399] stroke-[2.5]" />
+              <span>{toastMessage}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
   );
 }
 

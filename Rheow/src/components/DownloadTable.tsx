@@ -9,7 +9,6 @@ import {
   Pause,
   Play,
   FolderOpen,
-  Trash2,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -18,16 +17,14 @@ import {
   AlertCircle,
   XCircle,
   RotateCcw,
-  Minus,
-  X,
-  RefreshCw,
+  MoreHorizontal,
+  Plus,
 } from 'lucide-react';
 import type { DownloadItem, DownloadCategory } from '../types/download';
+import type { QueueRecord } from '../types/settings';
 import { truncateFileName, truncateUrl, formatBytes } from '../utils/format';
 import { DownloadContextMenu } from './DownloadContextMenu';
-
-export type SortField = 'name' | 'category' | 'size' | 'speed' | 'timeLeft' | 'status';
-export type SortDirection = 'asc' | 'desc';
+import type { ToolbarSortDirection, ToolbarSortField } from './FilterToolbar';
 
 const parseEtaToSeconds = (eta: string): number => {
   if (!eta || eta === '--:--:--') return 99999999;
@@ -55,15 +52,6 @@ const STATUS_ORDER: Record<string, number> = {
   cancelled: 6,
 };
 
-interface BulkActions {
-  pause: () => void;
-  resume: () => void;
-  delete: () => void;
-  canPause: boolean;
-  canResume: boolean;
-  canDelete: boolean;
-}
-
 interface DownloadTableProps {
   items: DownloadItem[];
   selectedId?: string;
@@ -78,12 +66,17 @@ interface DownloadTableProps {
   onRefreshLink?: (item: DownloadItem) => void;
   onLimitSpeed?: (item: DownloadItem) => void;
   onCopyUrl?: (url: string) => void;
-  onStatusClick?: (id: string) => void;
+  onMoveToQueue?: (ids: string[], queueId: string) => void;
+  queues?: QueueRecord[];
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
   onToggleSelectAll?: () => void;
-  onClearSelection?: () => void;
-  bulkActions?: BulkActions;
+  sortField: ToolbarSortField | null;
+  sortDirection: ToolbarSortDirection;
+  onSortChange: (field: ToolbarSortField | null, direction: ToolbarSortDirection) => void;
+  emptyTitle?: string;
+  emptyActionLabel?: string;
+  onEmptyAction?: () => void;
 }
 
 export const DownloadTable: React.FC<DownloadTableProps> = ({
@@ -100,57 +93,53 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   onRefreshLink,
   onLimitSpeed,
   onCopyUrl,
-  onStatusClick,
+  onMoveToQueue,
+  queues = [],
   selectedIds,
   onToggleSelect,
   onToggleSelectAll,
-  onClearSelection,
-  bulkActions,
+  sortField,
+  sortDirection,
+  onSortChange,
+  emptyTitle = 'No downloads yet',
+  emptyActionLabel,
+  onEmptyAction,
 }) => {
   const [contextMenu, setContextMenu] = useState<{
     item: DownloadItem;
     position: { x: number; y: number };
   } | null>(null);
 
-  const [sortField, setSortField] = useState<SortField | null>(null);
-  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
-
-  const handleSort = (field: SortField) => {
+  const handleSort = (field: ToolbarSortField) => {
     if (sortField !== field) {
-      setSortField(field);
-      // Sensible defaults: size & speed default to desc (users usually look for largest/fastest)
-      setSortDirection(field === 'size' || field === 'speed' ? 'desc' : 'asc');
+      onSortChange(field, field === 'size' || field === 'speed' ? 'desc' : 'asc');
     } else {
-      const defaultDir: SortDirection = field === 'size' || field === 'speed' ? 'desc' : 'asc';
+      const defaultDir: ToolbarSortDirection =
+        field === 'size' || field === 'speed' ? 'desc' : 'asc';
       if (sortDirection === defaultDir) {
-        // 2nd click: toggle direction
-        setSortDirection(defaultDir === 'asc' ? 'desc' : 'asc');
+        onSortChange(field, defaultDir === 'asc' ? 'desc' : 'asc');
       } else {
-        // 3rd click: reset to default natural creation order
-        setSortField(null);
+        onSortChange(null, 'desc');
       }
     }
   };
 
   const sortedItems = useMemo(() => {
-    if (!sortField) return items;
+    if (!sortField || sortField === 'createdAt') return items;
 
     return [...items].sort((a, b) => {
       let cmp = 0;
       switch (sortField) {
         case 'name':
-          cmp = a.fileName.localeCompare(b.fileName, undefined, { sensitivity: 'base', numeric: true });
-          break;
-        case 'category':
-          cmp = a.category.localeCompare(b.category);
+          cmp = a.fileName.localeCompare(b.fileName, undefined, {
+            sensitivity: 'base',
+            numeric: true,
+          });
           break;
         case 'size': {
           const sizeA = a.totalSize > 0 ? a.totalSize : 0;
           const sizeB = b.totalSize > 0 ? b.totalSize : 0;
-          cmp = sizeA - sizeB;
-          if (cmp === 0) {
-            cmp = a.downloadedSize - b.downloadedSize;
-          }
+          cmp = sizeA - sizeB || a.downloadedSize - b.downloadedSize;
           break;
         }
         case 'speed':
@@ -162,10 +151,7 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
         case 'status': {
           const orderA = STATUS_ORDER[a.status] ?? 99;
           const orderB = STATUS_ORDER[b.status] ?? 99;
-          cmp = orderA - orderB;
-          if (cmp === 0) {
-            cmp = a.fileName.localeCompare(b.fileName);
-          }
+          cmp = orderA - orderB || a.fileName.localeCompare(b.fileName);
           break;
         }
       }
@@ -175,19 +161,30 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
 
   if (items.length === 0) {
     return (
-      <div className="flex-1 min-h-[220px] flex items-center justify-center border border-[#e5e5e5] rounded-xl bg-white shadow-2xs text-[#737373] text-xs select-none">
-        No downloads found in this view.
+      <div className="flex-1 min-h-[220px] flex flex-col items-center justify-center gap-3 border border-[#27272A] rounded-[14px] bg-[#141416] text-center p-6 select-none">
+        <div className="w-11 h-11 rounded-2xl bg-[#1F1F24] border border-[#27272A] flex items-center justify-center text-[#71717A]">
+          <FolderArchive className="w-5 h-5 stroke-[1.8]" />
+        </div>
+        <p className="text-sm font-semibold text-[#F4F4F5]">{emptyTitle}</p>
+        {emptyActionLabel && onEmptyAction && (
+          <button
+            type="button"
+            onClick={onEmptyAction}
+            className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>{emptyActionLabel}</span>
+          </button>
+        )}
       </div>
     );
   }
 
-  const selectionCount = selectedIds?.size ?? 0;
-  const hasSelection = selectionCount > 0;
   const allVisibleSelected = sortedItems.every((item) => selectedIds?.has(item.id));
   const someVisibleSelected = sortedItems.some((item) => selectedIds?.has(item.id));
 
   const renderSortHeader = (
-    field: SortField,
+    field: ToolbarSortField,
     label: string,
     extraColClass: string = 'px-3',
     align: 'left' | 'right' = 'left'
@@ -199,27 +196,24 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
         onClick={() => handleSort(field)}
         className={`${extraColClass} py-0 font-semibold ${
           align === 'right' ? 'text-right' : 'text-left'
-        } whitespace-nowrap cursor-pointer group hover:bg-[#eaeaea]/80 transition-colors select-none ${
-          isActive ? 'text-[#171717]' : 'text-[#737373]'
+        } whitespace-nowrap cursor-pointer group hover:text-[#F4F4F5] transition-colors select-none ${
+          isActive ? 'text-[#F4F4F5]' : 'text-[#71717A]'
         }`}
-        title={`Sort by ${label} (${
-          isActive
-            ? sortDirection === 'asc'
-              ? 'Ascending (click to reverse)'
-              : 'Descending (click to reset)'
-            : 'click to sort'
-        })`}
       >
-        <div className={`flex items-center gap-1 min-w-0 ${align === 'right' ? 'justify-end' : 'justify-start'}`}>
+        <div
+          className={`flex items-center gap-1 min-w-0 ${
+            align === 'right' ? 'justify-end' : 'justify-start'
+          }`}
+        >
           <span className="truncate">{label}</span>
           {isActive ? (
             sortDirection === 'asc' ? (
-              <ArrowUp className="w-3 h-3 text-[#2563eb] stroke-[2.5] shrink-0" />
+              <ArrowUp className="w-3 h-3 text-[#60A5FA] stroke-[2.5] shrink-0" />
             ) : (
-              <ArrowDown className="w-3 h-3 text-[#2563eb] stroke-[2.5] shrink-0" />
+              <ArrowDown className="w-3 h-3 text-[#60A5FA] stroke-[2.5] shrink-0" />
             )
           ) : (
-            <ArrowUpDown className="w-2.5 h-2.5 text-[#a3a3a3] opacity-0 group-hover:opacity-60 transition-opacity shrink-0" />
+            <ArrowUpDown className="w-2.5 h-2.5 text-[#71717A] opacity-0 group-hover:opacity-70 transition-opacity shrink-0" />
           )}
         </div>
       </th>
@@ -227,148 +221,73 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   };
 
   return (
-    <div className="bg-white border border-[#e5e5e5] rounded-xl overflow-hidden shadow-[0_4px_7px_rgba(0,0,0,0.04)] select-none flex-1 min-h-[220px] flex flex-col">
-      {/* Table Header: Fixed at top with clean rounded-t-xl corners */}
-      <div className="w-full shrink-0 bg-[#f5f5f5] border-b border-[#e5e5e5]">
-        {hasSelection ? (
-          /* Bulk action bar replaces the column labels while a selection exists,
-             and uses a fluid flex layout so buttons never clip on narrow viewports. */
-          <div className="h-9 px-4 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 min-w-0">
-              <SelectionCheckbox
-                checked={allVisibleSelected && sortedItems.length > 0}
-                indeterminate={!allVisibleSelected && someVisibleSelected}
-                onClick={() => onToggleSelectAll?.()}
-                label="Select all visible downloads"
-              />
-              <span className="px-2 py-[2px] rounded-full bg-[#171717] text-white text-[10px] font-semibold tabular-nums leading-none shrink-0">
-                {selectionCount} selected
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <BulkButton
-                icon={<Pause className="w-3 h-3 stroke-[2.2]" />}
-                label="Pause"
-                onClick={bulkActions?.pause}
-                disabled={!bulkActions?.canPause}
-              />
-              <BulkButton
-                icon={<Play className="w-3 h-3 stroke-[2.2] fill-current" />}
-                label="Resume"
-                onClick={bulkActions?.resume}
-                disabled={!bulkActions?.canResume}
-              />
-              <BulkButton
-                icon={<Trash2 className="w-3 h-3 stroke-[2.2]" />}
-                label="Delete"
-                onClick={bulkActions?.delete}
-                disabled={!bulkActions?.canDelete}
-                tone="danger"
-              />
-              <button
-                type="button"
-                onClick={onClearSelection}
-                title="Clear selection"
-                aria-label="Clear selection"
-                className="ml-1 w-6 h-6 rounded-[6px] flex items-center justify-center text-[#737373] hover:text-[#171717] hover:bg-[#e5e5e5] transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5 stroke-[2]" />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <table className="w-full text-left border-collapse table-fixed">
-            <colgroup>
-              <col className="min-w-[180px]" />
-              <col className="w-[96px]" />
-              <col className="w-[146px]" />
-              <col className="w-[88px]" />
-              <col className="w-[80px]" />
-              <col className="w-[106px]" />
-              <col className="w-[134px]" />
-            </colgroup>
-            <thead>
-              <tr className="h-9 bg-[#f5f5f5] text-[11px] font-semibold text-[#737373] tracking-[0.5px]">
-                {/* Col 1: File Name & Origin */}
-                <th
-                  className={`pl-4 pr-3 py-0 font-semibold text-left select-none ${
-                    sortField === 'name' ? 'text-[#171717]' : 'text-[#737373]'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <SelectionCheckbox
-                      checked={allVisibleSelected && sortedItems.length > 0}
-                      indeterminate={!allVisibleSelected && someVisibleSelected}
-                      onClick={() => onToggleSelectAll?.()}
-                      label="Select all visible downloads"
-                    />
-                    <div
-                      onClick={() => handleSort('name')}
-                      className="flex items-center gap-1 min-w-0 cursor-pointer group hover:text-[#171717] transition-colors"
-                      title={`Sort by File Name (${
-                        sortField === 'name'
-                          ? sortDirection === 'asc'
-                            ? 'A-Z (click for Z-A)'
-                            : 'Z-A (click to reset)'
-                          : 'click to sort'
-                      })`}
-                    >
-                      <span className="truncate">FILE NAME & ORIGIN</span>
-                      {sortField === 'name' ? (
-                        sortDirection === 'asc' ? (
-                          <ArrowUp className="w-3 h-3 text-[#2563eb] stroke-[2.5] shrink-0" />
-                        ) : (
-                          <ArrowDown className="w-3 h-3 text-[#2563eb] stroke-[2.5] shrink-0" />
-                        )
+    <div className="bg-[#141416] border border-[#27272A] rounded-[14px] overflow-hidden select-none flex-1 min-h-[220px] flex flex-col">
+      {/* Header */}
+      <div className="w-full shrink-0 bg-[#18181B] border-b border-[#27272A]">
+        <table className="w-full text-left border-collapse table-fixed">
+          <colgroup>
+            <col className="min-w-[190px]" />
+            <col className="w-[144px]" />
+            <col className="w-[88px]" />
+            <col className="w-[78px]" />
+            <col className="w-[106px]" />
+            <col className="w-[84px]" />
+          </colgroup>
+          <thead>
+            <tr className="h-9 text-[11px] font-semibold tracking-[0.04em] uppercase text-[#71717A]">
+              <th className="pl-4 pr-3 py-0 text-left">
+                <div className="flex items-center gap-3 min-w-0">
+                  <SelectionCheckbox
+                    checked={allVisibleSelected && sortedItems.length > 0}
+                    indeterminate={!allVisibleSelected && someVisibleSelected}
+                    onClick={() => onToggleSelectAll?.()}
+                    label="Select all visible downloads"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSort('name')}
+                    className={`flex items-center gap-1 min-w-0 cursor-pointer group hover:text-[#F4F4F5] transition-colors ${
+                      sortField === 'name' ? 'text-[#F4F4F5]' : 'text-[#71717A]'
+                    }`}
+                  >
+                    <span className="truncate">FILE NAME</span>
+                    {sortField === 'name' &&
+                      (sortDirection === 'asc' ? (
+                        <ArrowUp className="w-3 h-3 text-[#60A5FA] stroke-[2.5] shrink-0" />
                       ) : (
-                        <ArrowUpDown className="w-2.5 h-2.5 text-[#a3a3a3] opacity-0 group-hover:opacity-60 transition-opacity shrink-0" />
-                      )}
-                    </div>
-                  </div>
-                </th>
-
-                {/* Col 2: Category */}
-                {renderSortHeader('category', 'CATEGORY')}
-
-                {/* Col 3: Size & Progress */}
-                {renderSortHeader('size', 'SIZE & PROGRESS')}
-
-                {/* Col 4: Speed */}
-                {renderSortHeader('speed', 'SPEED')}
-
-                {/* Col 5: Time Left */}
-                {renderSortHeader('timeLeft', 'TIME LEFT')}
-
-                {/* Col 6: Status */}
-                {renderSortHeader('status', 'STATUS')}
-
-                {/* Col 7: Actions */}
-                <th className="pr-4 pl-2 py-0 font-semibold text-right whitespace-nowrap text-[#737373]">
-                  ACTIONS
-                </th>
-              </tr>
-            </thead>
-          </table>
-        )}
+                        <ArrowDown className="w-3 h-3 text-[#60A5FA] stroke-[2.5] shrink-0" />
+                      ))}
+                  </button>
+                </div>
+              </th>
+              {renderSortHeader('size', 'PROGRESS')}
+              {renderSortHeader('speed', 'SPEED')}
+              {renderSortHeader('timeLeft', 'ETA')}
+              {renderSortHeader('status', 'STATUS')}
+              <th className="pr-4 pl-2 py-0 font-semibold text-right whitespace-nowrap text-[#71717A]">
+                ACTIONS
+              </th>
+            </tr>
+          </thead>
+        </table>
       </div>
 
-      {/* Table Scrollable Body: Scrolling strictly below the header divider */}
+      {/* Scrollable Body */}
       <div className="w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden rheow-scrollbar">
         <table className="w-full text-left border-collapse table-fixed">
           <colgroup>
-            <col className="min-w-[180px]" />
-            <col className="w-[96px]" />
-            <col className="w-[146px]" />
+            <col className="min-w-[190px]" />
+            <col className="w-[144px]" />
             <col className="w-[88px]" />
-            <col className="w-[80px]" />
+            <col className="w-[78px]" />
             <col className="w-[106px]" />
-            <col className="w-[134px]" />
+            <col className="w-[84px]" />
           </colgroup>
-          <tbody className="divide-y divide-[#e5e5e5] text-xs">
+          <tbody className="divide-y divide-[#27272A]/70 text-xs">
             {sortedItems.map((item) => {
               const isSelected = selectedId === item.id;
               const isChecked = selectedIds?.has(item.id) ?? false;
+              const isMenuOpen = contextMenu?.item.id === item.id;
               const progress = Math.round(item.progressPercentage);
 
               return (
@@ -396,7 +315,10 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
                       const rect = e.currentTarget.getBoundingClientRect();
                       setContextMenu({
                         item,
-                        position: { x: rect.left + 80, y: Math.min(rect.bottom, window.innerHeight - 360) },
+                        position: {
+                          x: rect.left + 80,
+                          y: Math.min(rect.bottom, window.innerHeight - 360),
+                        },
                       });
                     } else if (e.key === 'Enter') {
                       if (item.status === 'completed' && onOpenFile) {
@@ -406,86 +328,68 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
                       }
                     }
                   }}
-                  className={`h-12 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[#2563eb] focus-visible:ring-inset ${
-                    isSelected || isChecked ? 'bg-[#fafafa]' : 'bg-white hover:bg-[#fafafa]'
+                  className={`h-[52px] transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-[#2563EB] focus-visible:ring-inset ${
+                    isSelected || isChecked || isMenuOpen
+                      ? 'bg-[#1F1F24]'
+                      : 'bg-[#141416] hover:bg-[#19191D]'
                   }`}
                 >
-                  {/* Col 1: File Col */}
+                  {/* File */}
                   <td className="pl-4 pr-3 py-2">
                     <div className="flex items-center gap-3 min-w-0">
-                      {/* Selection checkbox — independent from the row that feeds the hero card */}
                       <SelectionCheckbox
                         checked={isChecked}
                         onClick={() => onToggleSelect?.(item.id)}
                         label={`Select ${item.fileName}`}
                       />
 
-                      {/* File Icon Box */}
-                      <div
-                        className={`w-[26px] h-[26px] rounded-[6px] flex items-center justify-center shrink-0 transition-colors ${
-                          isSelected || isChecked
-                            ? 'bg-white border border-[#e5e5e5] shadow-2xs'
-                            : 'bg-[#f5f5f5]'
-                        }`}
-                      >
+                      <div className="w-7 h-7 rounded-lg bg-[#1F1F24] border border-[#27272A] flex items-center justify-center shrink-0">
                         {getCategoryIcon(item.category)}
                       </div>
 
-                      {/* Name & Domain Group */}
                       <div className="flex flex-col gap-0.5 min-w-0 flex-1 overflow-hidden">
                         <span
-                          className="text-[13px] font-semibold text-[#171717] truncate block"
+                          className="text-[13px] font-semibold text-[#F4F4F5] truncate block"
                           title={item.fileName}
                         >
-                          {truncateFileName(item.fileName, 34)}
+                          {truncateFileName(item.fileName, 36)}
                         </span>
                         <span
-                          className="text-[11px] font-normal text-[#737373] truncate block"
+                          className="text-[11px] text-[#71717A] truncate block"
                           title={item.domain}
                         >
-                          {truncateUrl(item.domain, 26)}
+                          {truncateUrl(item.domain, 28)}
                         </span>
                       </div>
                     </div>
                   </td>
 
-                  {/* Col 2: Category */}
+                  {/* Size & Progress */}
                   <td className="px-3 py-2 whitespace-nowrap">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center ${getCategoryBadgeStyle(
-                        item.category
-                      )}`}
-                    >
-                      {item.category === 'Programs' ? 'Programs' : item.category}
-                    </span>
-                  </td>
-
-                  {/* Col 3: Size & Progress */}
-                  <td className="px-3 py-2 whitespace-nowrap">
-                    <div className="w-full max-w-[160px] flex flex-col gap-1">
-                      <div className="flex items-center justify-between text-[10px] font-mono">
-                        <span className="text-[#525252] truncate">
+                    <div className="w-full flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
+                        <span className="text-[#A1A1AA] truncate">
                           {formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}
                         </span>
                         <span
-                          className={`font-medium shrink-0 ml-1.5 ${
-                            progress === 100 ? 'text-[#16a34a]' : 'text-[#171717]'
+                          className={`font-semibold shrink-0 ml-1 ${
+                            progress === 100 ? 'text-[#34D399]' : 'text-[#F4F4F5]'
                           }`}
                         >
                           {progress}%
                         </span>
                       </div>
 
-                      <div className="w-full h-1 bg-[#e5e5e5] rounded-full overflow-hidden">
+                      <div className="w-full h-1 bg-[#686873] rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-300 ${
                             item.status === 'completed'
-                              ? 'bg-[#16a34a]'
-                              : item.status === 'error'
-                              ? 'bg-[#dc2626]'
+                              ? 'bg-[#10B981]'
+                              : item.status === 'error' || item.status === 'cancelled'
+                              ? 'bg-[#EF4444]'
                               : item.status === 'paused'
-                              ? 'bg-[#ea580c]'
-                              : 'bg-[#2563eb]'
+                              ? 'bg-[#F59E0B]'
+                              : 'bg-[#2563EB]'
                           }`}
                           style={{ width: `${progress}%` }}
                         />
@@ -493,73 +397,52 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
                     </div>
                   </td>
 
-                  {/* Col 4: Speed */}
-                  <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">
+                  {/* Speed */}
+                  <td className="px-3 py-2 whitespace-nowrap font-mono tabular-nums text-[11px]">
                     {item.status === 'downloading' ? (
-                      <span className="text-[#2563eb]">
+                      <span className="text-[#60A5FA]">
                         {formatBytes(item.speedBytesPerSecond)}/s
                       </span>
-                    ) : item.status === 'completed' ? (
-                      <span className="text-[#737373]">Avg 28.5 MB/s</span>
-                    ) : item.status === 'queued' ? (
-                      <span className="text-[#737373]">Queued</span>
-                    ) : item.status === 'cancelled' ? (
-                      <span className="text-[#dc2626]">Cancelled</span>
-                    ) : item.status === 'error' ? (
-                      <span className="text-[#dc2626]">—</span>
+                    ) : item.status === 'error' || item.status === 'cancelled' ? (
+                      <span className="text-[#71717A]">—</span>
                     ) : (
-                      <span className="text-[#737373]">0 KB/s</span>
+                      <span className="text-[#71717A]">0 KB/s</span>
                     )}
                   </td>
 
-                  {/* Col 5: Time Left */}
-                  <td className="px-3 py-2 whitespace-nowrap font-mono text-[11px]">
+                  {/* ETA */}
+                  <td className="px-3 py-2 whitespace-nowrap font-mono tabular-nums text-[11px]">
                     {item.status === 'downloading' ? (
-                      <span className="text-[#171717]">{item.eta}</span>
+                      <span className="text-[#F4F4F5]">{item.eta}</span>
                     ) : item.status === 'completed' ? (
-                      <span className="text-[#737373]">Finished</span>
-                    ) : item.status === 'queued' ? (
-                      <span className="text-[#737373]">Queue #1</span>
-                    ) : item.status === 'cancelled' ? (
-                      <span className="text-[#737373]">Stopped</span>
+                      <span className="text-[#71717A]">Done</span>
                     ) : item.status === 'error' ? (
-                      <span className="text-[#dc2626]">Failed</span>
+                      <span className="text-[#F87171]">Failed</span>
                     ) : (
-                      <span className="text-[#737373]">Paused</span>
+                      <span className="text-[#71717A]">{item.eta}</span>
                     )}
                   </td>
 
-                  {/* Col 6: Status */}
-                  <td
-                    className="px-3 py-2 whitespace-nowrap"
-                    onClick={(e) => {
-                      if (onStatusClick) {
-                        e.stopPropagation();
-                        onStatusClick(item.id);
-                      }
-                    }}
-                  >
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <StatusBadge status={item.status} />
-                    </div>
+                  {/* Status */}
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <StatusBadge status={item.status} />
                   </td>
 
-                  {/* Col 7: Actions */}
+                  {/* Actions */}
                   <td
                     className="pr-4 pl-2 py-2 text-right whitespace-nowrap"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="flex items-center justify-end gap-1.5">
-                      {/* Quick Action Button: FolderOpen or Play/Pause Toggle with Smooth Micro-Animation */}
+                    <div className="flex items-center justify-end gap-1">
                       {item.status === 'completed' ? (
                         <button
                           type="button"
                           onClick={() => onOpenFolder(item.destinationPath)}
-                          title="Open Folder"
-                          aria-label="Open containing folder"
-                          className="group w-[30px] h-[30px] shrink-0 bg-white border border-[#e5e5e5] rounded-lg flex items-center justify-center text-[#171717] hover:text-[#2563eb] hover:border-blue-200 hover:bg-blue-50/60 active:scale-95 transition-all duration-200 shadow-2xs cursor-pointer"
+                          title="Show in Folder"
+                          aria-label={`Show ${item.fileName} in folder`}
+                          className="w-7 h-7 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                         >
-                          <FolderOpen className="w-3.5 h-3.5 stroke-[2] transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:scale-110" />
+                          <FolderOpen className="w-3.5 h-3.5 stroke-[2]" />
                         </button>
                       ) : (
                         <button
@@ -567,80 +450,44 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
                           onClick={() => onPauseToggle(item.id)}
                           title={
                             item.status === 'downloading'
-                              ? 'Pause download'
+                              ? 'Pause'
                               : item.status === 'error'
-                              ? 'Retry download'
-                              : 'Resume download'
+                              ? 'Retry'
+                              : 'Resume'
                           }
                           aria-label={
                             item.status === 'downloading'
-                              ? 'Pause download'
+                              ? `Pause ${item.fileName}`
                               : item.status === 'error'
-                              ? 'Retry download'
-                              : 'Resume download'
+                              ? `Retry ${item.fileName}`
+                              : `Resume ${item.fileName}`
                           }
-                          className={`group relative w-[30px] h-[30px] shrink-0 bg-white border rounded-lg flex items-center justify-center transition-all duration-200 shadow-2xs cursor-pointer active:scale-95 overflow-hidden ${
-                            item.status === 'downloading'
-                              ? 'border-[#e5e5e5] text-[#171717] hover:text-[#ea580c] hover:border-orange-200 hover:bg-orange-50/60'
-                              : 'border-[#e5e5e5] text-[#171717] hover:text-[#2563eb] hover:border-blue-200 hover:bg-blue-50/60'
-                          }`}
+                          className="w-7 h-7 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                         >
-                          <div
-                            className={`w-3.5 h-3.5 flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                              item.status === 'downloading' || item.status === 'error'
-                                ? 'rotate-0'
-                                : 'rotate-180'
-                            }`}
-                          >
-                            {item.status === 'downloading' ? (
-                              <Pause className="w-3.5 h-3.5 stroke-[2.2] transition-transform duration-200 group-hover:scale-110" />
-                            ) : item.status === 'error' ? (
-                              <RotateCcw className="w-3.5 h-3.5 stroke-[2.2] transition-transform duration-300 group-hover:-rotate-90" />
-                            ) : (
-                              <Play className="w-3.5 h-3.5 stroke-[2] fill-current -rotate-180 transition-transform duration-200 group-hover:scale-110 group-hover:translate-x-0.5" />
-                            )}
-                          </div>
+                          {item.status === 'downloading' ? (
+                            <Pause className="w-3.5 h-3.5 stroke-[2.2]" />
+                          ) : item.status === 'error' ? (
+                            <RotateCcw className="w-3.5 h-3.5 stroke-[2.2]" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                          )}
                         </button>
                       )}
 
-                      {/* Refresh Link button on failed download */}
-                      {item.status === 'error' && onRefreshLink && (
-                        <button
-                          type="button"
-                          onClick={() => onRefreshLink(item)}
-                          title="Refresh Download Address"
-                          aria-label="Refresh Download Address"
-                          className="group w-[30px] h-[30px] shrink-0 bg-white border border-[#e5e5e5] rounded-lg flex items-center justify-center text-[#2563eb] hover:border-blue-200 hover:bg-blue-50/60 active:scale-95 transition-all duration-200 shadow-2xs cursor-pointer"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5 stroke-[2] transition-transform duration-300 group-hover:rotate-180" />
-                        </button>
-                      )}
-
-                      {/* Cancel Button (only meaningful while a download can still be stopped) */}
-                      {(item.status === 'downloading' ||
-                        item.status === 'queued' ||
-                        item.status === 'paused') &&
-                        onCancel && (
-                        <button
-                          type="button"
-                          onClick={() => onCancel(item.id)}
-                          title="Cancel Download"
-                          aria-label="Cancel Download"
-                          className="group w-[30px] h-[30px] shrink-0 bg-white border border-[#e5e5e5] rounded-lg flex items-center justify-center text-[#737373] hover:text-red-500 hover:border-red-200 hover:bg-red-50/60 active:scale-95 transition-all duration-200 shadow-2xs cursor-pointer"
-                        >
-                          <XCircle className="w-3.5 h-3.5 stroke-[2] transition-transform duration-200 ease-out group-hover:scale-110" />
-                        </button>
-                      )}
-
-                      {/* Delete Button with Playful Wiggle Micro-Interaction */}
                       <button
                         type="button"
-                        onClick={() => onDelete(item.id)}
-                        title="Delete download"
-                        aria-label="Delete download"
-                        className="group w-[30px] h-[30px] shrink-0 bg-white border border-[#e5e5e5] rounded-lg flex items-center justify-center text-[#737373] hover:text-red-600 hover:border-red-200 hover:bg-red-50/60 active:scale-95 active:rotate-12 transition-all duration-200 shadow-2xs cursor-pointer"
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setContextMenu({
+                            item,
+                            position: { x: rect.right - 220, y: rect.bottom + 4 },
+                          });
+                        }}
+                        title="More actions"
+                        aria-label={`Actions for ${item.fileName}`}
+                        className="w-7 h-7 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center active:scale-95 transition-all cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5 stroke-[2] transition-transform duration-200 ease-out group-hover:scale-110 group-hover:rotate-[-10deg]" />
+                        <MoreHorizontal className="w-3.5 h-3.5 stroke-[2.2]" />
                       </button>
                     </div>
                   </td>
@@ -666,6 +513,8 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
           onViewDetails={onViewDetails}
           onRefreshLink={onRefreshLink}
           onLimitSpeed={onLimitSpeed}
+          queues={queues}
+          onMoveToQueue={onMoveToQueue}
         />
       )}
     </div>
@@ -687,173 +536,84 @@ const SelectionCheckbox: React.FC<{
       e.stopPropagation();
       onClick?.();
     }}
-    className={`w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]/30 ${
+    className={`w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/40 ${
       checked || indeterminate
-        ? 'bg-[#171717] border-[#171717] text-white'
-        : 'bg-white border-[#d4d4d4] hover:border-[#a3a3a3]'
+        ? 'bg-[#2563EB] border-[#2563EB] text-white'
+        : 'bg-[#18181B] border-[#3F3F46] hover:border-[#71717A]'
     }`}
   >
     {indeterminate ? (
-      <Minus className="w-2.5 h-2.5 stroke-[3]" />
+      <span className="w-2 h-0.5 bg-white rounded-full" />
     ) : checked ? (
-      <Check className="w-2.5 h-2.5 stroke-[2.5]" />
+      <Check className="w-2.5 h-2.5 stroke-[2.8]" />
     ) : null}
-  </button>
-);
-
-const BulkButton: React.FC<{
-  icon: React.ReactNode;
-  label: string;
-  onClick?: () => void;
-  disabled?: boolean;
-  tone?: 'default' | 'danger';
-}> = ({ icon, label, onClick, disabled, tone = 'default' }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    disabled={disabled}
-    title={label}
-    className={`h-6 px-2 rounded-[6px] border border-[#e5e5e5] bg-white text-[11px] font-medium flex items-center gap-1 shadow-2xs transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default disabled:hover:bg-white disabled:hover:border-[#e5e5e5] ${
-      tone === 'danger'
-        ? 'text-[#525252] hover:text-red-600 hover:border-red-200 hover:bg-red-50/60'
-        : 'text-[#171717] hover:bg-[#f5f5f5]'
-    }`}
-  >
-    {icon}
-    <span>{label}</span>
   </button>
 );
 
 function getCategoryIcon(cat: DownloadCategory) {
   switch (cat) {
     case 'Compressed':
-      return <Archive className="w-3.5 h-3.5 text-[#7c3aed] stroke-[2]" />;
+      return <Archive className="w-3.5 h-3.5 text-[#A78BFA] stroke-[2]" />;
     case 'Programs':
-      return <Terminal className="w-3.5 h-3.5 text-[#2563eb] stroke-[2]" />;
+      return <Terminal className="w-3.5 h-3.5 text-[#60A5FA] stroke-[2]" />;
     case 'Video':
-      return <Film className="w-3.5 h-3.5 text-[#ea580c] stroke-[2]" />;
+      return <Film className="w-3.5 h-3.5 text-[#FB923C] stroke-[2]" />;
     case 'Documents':
-      return <FileText className="w-3.5 h-3.5 text-[#16a34a] stroke-[2]" />;
+      return <FileText className="w-3.5 h-3.5 text-[#34D399] stroke-[2]" />;
     case 'Music':
-      return <Music className="w-3.5 h-3.5 text-[#0891b2] stroke-[2]" />;
-    case 'All':
+      return <Music className="w-3.5 h-3.5 text-[#22D3EE] stroke-[2]" />;
     default:
-      return <FolderArchive className="w-3.5 h-3.5 text-[#171717] stroke-[2]" />;
+      return <FolderArchive className="w-3.5 h-3.5 text-[#A1A1AA] stroke-[2]" />;
   }
 }
 
-function getCategoryBadgeStyle(cat: DownloadCategory) {
-  switch (cat) {
-    case 'Compressed':
-      return 'bg-[#f3e8ff] text-[#7c3aed]';
-    case 'Programs':
-      return 'bg-[#dbeaff] text-[#2563eb]';
-    case 'Video':
-      return 'bg-[#ffedd5] text-[#ea580c]';
-    case 'Documents':
-      return 'bg-[#dcfce7] text-[#16a34a]';
-    case 'Music':
-      return 'bg-[#cffafe] text-[#0891b2]';
-    default:
-      return 'bg-[#f5f5f5] text-[#737373]';
-  }
-}
-
-interface StatusBadgeProps {
-  status: string;
-}
-
-export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
-  const [animating, setAnimating] = React.useState(false);
-  const prevStatusRef = React.useRef(status);
-
-  React.useEffect(() => {
-    if (prevStatusRef.current !== status) {
-      prevStatusRef.current = status;
-      setAnimating(true);
-      const timer = setTimeout(() => setAnimating(false), 900);
-      return () => clearTimeout(timer);
-    }
-  }, [status]);
-
+export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
   switch (status) {
     case 'downloading':
       return (
-        <span
-          className={`bg-[#dbeaff] border border-[#bfdbfe]/60 rounded-full px-[7px] py-[2px] inline-flex items-center gap-1 text-[10px] font-medium text-[#2563eb] transition-all duration-300 select-none ${
-            animating ? 'animate-status-pop' : ''
-          }`}
-        >
-          <ArrowDown className="w-2.5 h-2.5 text-[#2563eb] stroke-[2.5] animate-arrow-glide" />
+        <span className="bg-[#2563EB]/15 border border-[#2563EB]/30 rounded-full px-2 py-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#60A5FA] select-none">
+          <ArrowDown className="w-2.5 h-2.5 stroke-[2.5] animate-arrow-glide" />
           <span>Downloading</span>
         </span>
       );
     case 'completed':
       return (
-        <span
-          className={`bg-[#dcfce7] border border-[#bbf7d0]/60 rounded-full px-[7px] py-[2px] inline-flex items-center gap-1 text-[10px] font-medium text-[#16a34a] transition-all duration-300 select-none ${
-            animating ? 'animate-status-pop animate-completed-glow' : ''
-          }`}
-        >
-          <Check
-            className={`w-2.5 h-2.5 text-[#16a34a] stroke-[2.5] ${
-              animating ? 'animate-check-spring' : ''
-            }`}
-          />
+        <span className="bg-[#10B981]/15 border border-[#10B981]/30 rounded-full px-2 py-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#34D399] select-none">
+          <Check className="w-2.5 h-2.5 stroke-[2.5]" />
           <span>Completed</span>
         </span>
       );
     case 'paused':
       return (
-        <span
-          className={`bg-[#ffedd5] border border-[#fed7aa]/60 rounded-full px-[7px] py-[2px] inline-flex items-center gap-1 text-[10px] font-medium text-[#ea580c] transition-all duration-300 select-none ${
-            animating ? 'animate-status-pop' : ''
-          }`}
-        >
-          <Pause
-            className={`w-2.5 h-2.5 text-[#ea580c] stroke-[2.5] ${
-              animating ? 'animate-pause-pop' : ''
-            }`}
-          />
+        <span className="bg-[#F59E0B]/15 border border-[#F59E0B]/30 rounded-full px-2 py-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#FBBF24] select-none">
+          <Pause className="w-2.5 h-2.5 stroke-[2.5]" />
           <span>Paused</span>
         </span>
       );
     case 'queued':
       return (
-        <span
-          className={`bg-[#f3e8ff] border border-[#e9d5ff]/60 rounded-full px-[7px] py-[2px] inline-flex items-center gap-1 text-[10px] font-medium text-[#7c3aed] transition-all duration-300 select-none ${
-            animating ? 'animate-status-pop' : ''
-          }`}
-        >
-          <Timer className="w-2.5 h-2.5 text-[#7c3aed] stroke-[2.5] animate-spin-slow" />
+        <span className="bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 rounded-full px-2 py-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#A78BFA] select-none">
+          <Timer className="w-2.5 h-2.5 stroke-[2.5]" />
           <span>Queued</span>
         </span>
       );
     case 'cancelled':
       return (
-        <span
-          className={`bg-[#fef2f2] border border-[#fecaca]/80 rounded-full px-[7px] py-[2px] inline-flex items-center gap-1 text-[10px] font-medium text-[#dc2626] transition-all duration-300 select-none ${
-            animating ? 'animate-status-pop' : ''
-          }`}
-        >
-          <XCircle className="w-2.5 h-2.5 text-[#dc2626] stroke-[2.5]" />
+        <span className="bg-[#27272A]/80 border border-[#3F3F46] rounded-full px-2 py-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#A1A1AA] select-none">
+          <XCircle className="w-2.5 h-2.5 stroke-[2.5]" />
           <span>Cancelled</span>
         </span>
       );
     case 'error':
       return (
-        <span
-          className={`bg-[#fee2e2] border border-[#fecaca]/70 rounded-full px-[7px] py-[2px] inline-flex items-center gap-1 text-[10px] font-medium text-[#dc2626] transition-all duration-300 select-none ${
-            animating ? 'animate-status-pop' : ''
-          }`}
-        >
-          <AlertCircle className="w-2.5 h-2.5 text-[#dc2626] stroke-[2.5]" />
+        <span className="bg-[#EF4444]/15 border border-[#EF4444]/30 rounded-full px-2 py-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#F87171] select-none">
+          <AlertCircle className="w-2.5 h-2.5 stroke-[2.5]" />
           <span>Failed</span>
         </span>
       );
     default:
       return (
-        <span className="bg-[#f5f5f5] border border-[#e5e5e5] rounded-full px-[7px] py-[2px] inline-flex items-center gap-1 text-[10px] font-medium text-[#737373]">
+        <span className="bg-[#1F1F24] border border-[#27272A] rounded-full px-2 py-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#A1A1AA]">
           {status}
         </span>
       );

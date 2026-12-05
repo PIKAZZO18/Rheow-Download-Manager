@@ -1,13 +1,8 @@
 import React from 'react';
-import {
-  AlertTriangle,
-  RefreshCw,
-  RotateCcw,
-  X,
-  ShieldCheck,
-} from 'lucide-react';
+import { AlertTriangle, RefreshCw, RotateCcw, X, ShieldCheck } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import { formatBytes, truncateFileName } from '../utils/format';
+import { ModalDialog } from './ui/ModalDialog';
 
 export interface LinkExpiredPromptModalProps {
   isOpen: boolean;
@@ -31,120 +26,93 @@ export const LinkExpiredPromptModal: React.FC<LinkExpiredPromptModalProps> = ({
   const progressPercent = Math.round(item.progressPercentage || 0);
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4 select-none animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onDismiss();
-      }}
-    >
-      <div
-        className="bg-white border border-[#e5e5e5] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.15)] flex flex-col w-full max-w-[480px] overflow-hidden animate-in fade-in zoom-in-95 duration-150"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#e5e5e5] bg-[#fafafa]">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shadow-2xs">
-              <AlertTriangle className="w-4 h-4 stroke-[2.2]" />
-            </div>
-            <div>
-              <h2 className="text-[14px] font-semibold text-[#171717] tracking-tight">
-                Link Expired or Server Rejected
-              </h2>
-              <p className="text-[11px] text-[#737373]">
-                Download failed while attempting to resume
-              </p>
-            </div>
+    <ModalDialog isOpen={isOpen} onClose={onDismiss} titleId="link-expired-title" maxWidthClass="max-w-[460px]">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#FBBF24] shrink-0">
+            <AlertTriangle className="w-4 h-4 stroke-[2.2]" />
           </div>
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#737373] hover:text-[#171717] hover:bg-[#eaeaea] transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <h1 id="link-expired-title" className="text-sm font-semibold text-[#F4F4F5]">
+            Link Expired or Server Rejected
+          </h1>
         </div>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Close expired link dialog"
+          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
-        {/* Content */}
-        <div className="p-5 space-y-3.5">
-          {/* File Card */}
-          <div className="bg-[#fcfcfc] border border-[#e5e5e5] rounded-xl p-3 space-y-2 shadow-2xs">
-            <div className="text-[13px] font-semibold text-[#171717] truncate" title={item.fileName}>
-              {truncateFileName(item.fileName, 38)}
-            </div>
-            <div className="flex items-center justify-between text-[11px] font-mono text-[#525252]">
-              <span>
-                {formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}
-              </span>
-              <span className="font-semibold text-[#2563eb]">{progressPercent}% saved</span>
-            </div>
-            <div className="w-full h-1.5 bg-[#e5e5e5] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-amber-500 rounded-full"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
+      <div className="p-5 space-y-3.5">
+        <div className="bg-[#18181B] border border-[#27272A] rounded-xl p-3 space-y-2">
+          <div className="text-[13px] font-semibold text-[#F4F4F5] truncate" title={item.fileName}>
+            {truncateFileName(item.fileName, 40)}
           </div>
-
-          {/* Error explanation */}
-          {errorMessage && (
-            <div className="bg-red-50/70 border border-red-200/70 rounded-lg p-2.5 text-[11px] text-red-800 font-mono">
-              <span className="font-semibold font-sans">Error message: </span>
-              {errorMessage}
-            </div>
-          )}
-
-          {/* Explanation */}
-          <p className="text-[12px] text-[#525252] leading-relaxed">
-            File hosting services such as Google Drive often provide temporary download links
-            that expire after a few hours.
-          </p>
-
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50/70 border border-blue-200/60 text-blue-900 text-[11px]">
-            <ShieldCheck className="w-4 h-4 text-[#2563eb] shrink-0" />
+          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#A1A1AA]">
             <span>
-              You can refresh the download address without losing existing progress ({progressPercent}% preserved).
+              {formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}
             </span>
+            <span className="font-semibold text-[#60A5FA]">{progressPercent}% saved</span>
+          </div>
+          <div className="w-full h-1.5 bg-[#686873] rounded-full overflow-hidden">
+            <div
+              className="h-full bg-[#F59E0B] rounded-full"
+              style={{ width: `${progressPercent}%` }}
+            />
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-t border-[#e5e5e5] bg-[#fafafa]">
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="px-3.5 py-1.5 rounded-lg border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#525252] text-xs font-medium cursor-pointer shadow-2xs transition-colors"
-          >
-            Close
-          </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                onRetry(item.id);
-                onDismiss();
-              }}
-              className="px-3 py-1.5 rounded-lg border border-[#e5e5e5] bg-white hover:bg-[#f5f5f5] text-[#171717] text-xs font-medium flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Retry Download</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onRefreshClick(item);
-                onDismiss();
-              }}
-              className="px-3.5 py-1.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-medium flex items-center gap-1.5 shadow-xs transition-all active:scale-95 cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Refresh Address...</span>
-            </button>
+        {errorMessage && (
+          <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg p-2.5 text-[11px] text-[#F87171] font-mono">
+            {errorMessage}
           </div>
+        )}
+
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#2563EB]/10 border border-[#2563EB]/30 text-[#93C5FD] text-xs">
+          <ShieldCheck className="w-4 h-4 text-[#60A5FA] shrink-0" />
+          <span>Refresh the download address while keeping {progressPercent}% progress.</span>
         </div>
       </div>
-    </div>
+
+      <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+        >
+          Close
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onRetry(item.id);
+              onDismiss();
+            }}
+            className="h-8 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[#F4F4F5] text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+
+          <button
+            type="button"
+            autoFocus
+            onClick={() => {
+              onRefreshClick(item);
+              onDismiss();
+            }}
+            className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Refresh Address…</span>
+          </button>
+        </div>
+      </div>
+    </ModalDialog>
   );
 };

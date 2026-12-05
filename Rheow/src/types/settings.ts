@@ -21,6 +21,7 @@ export const DEFAULT_CATEGORY_SUBFOLDERS: Record<CategorySubfolderKey, string> =
 };
 
 export type SpeedLimiterMode = 'per_download' | 'global';
+export type SegmentationMode = 'dynamic' | 'fixed';
 
 export interface RheowSettings {
   maxConnections: number; // 1, 2, 4, 8, 16, 24, 32
@@ -37,10 +38,14 @@ export interface RheowSettings {
   startMinimized: boolean;
   /** Category -> subfolder name (relative) or absolute folder path. Empty means no subfolder. */
   categorySubfolders: Record<string, string>;
-  /** Speed limiter mode: 'per_download' (Hero Active / individual) or 'global' (all downloads). */
+  /** Speed limiter mode: 'per_download' or 'global'. */
   speedLimiterMode: SpeedLimiterMode;
   /** Global speed limit in KB/s when speedLimiterMode === 'global'. */
   globalSpeedLimitKb?: number | null;
+  enableSpeedLimiterOnStartup: boolean;
+  notifyOnCompletion: boolean;
+  segmentationMode: SegmentationMode;
+  validateResumeHeaders: boolean;
 }
 
 export type SchedulerActionOnFinish = 'none' | 'shutdown' | 'sleep' | 'quit';
@@ -52,6 +57,7 @@ export interface SchedulerSettings {
   days: number[]; // 1 = Mon ... 7 = Sun, empty = everyday
   actionOnFinish: SchedulerActionOnFinish;
   maxConcurrentQueue: number; // 1 to 10
+  targetQueueId: string;
 }
 
 export const DEFAULT_SCHEDULER_SETTINGS: SchedulerSettings = {
@@ -61,7 +67,18 @@ export const DEFAULT_SCHEDULER_SETTINGS: SchedulerSettings = {
   days: [],
   actionOnFinish: 'none',
   maxConcurrentQueue: 2,
+  targetQueueId: 'main',
 };
+
+export interface QueueRecord {
+  id: string;
+  name: string;
+  maxConcurrent: number;
+  autoStart: boolean;
+  downloadOrder: 'fifo' | 'smallest';
+  isRunning: boolean;
+  createdAt: string;
+}
 
 export interface QueueDetails {
   isRunning: boolean;
@@ -86,6 +103,10 @@ export const DEFAULT_SETTINGS: RheowSettings = {
   categorySubfolders: { ...DEFAULT_CATEGORY_SUBFOLDERS },
   speedLimiterMode: 'per_download',
   globalSpeedLimitKb: null,
+  enableSpeedLimiterOnStartup: false,
+  notifyOnCompletion: true,
+  segmentationMode: 'dynamic',
+  validateResumeHeaders: true,
 };
 
 export const CONNECTION_COUNT_OPTIONS = [1, 2, 4, 8, 16, 24, 32] as const;
@@ -104,12 +125,20 @@ export function withSettingsDefaults(
     ...(partial ?? {}),
     defaultDownloadPath,
     confirmDeletePrompt: partial?.confirmDeletePrompt ?? DEFAULT_SETTINGS.confirmDeletePrompt,
-    deleteFileFromDiskDefault: partial?.deleteFileFromDiskDefault ?? DEFAULT_SETTINGS.deleteFileFromDiskDefault,
+    deleteFileFromDiskDefault:
+      partial?.deleteFileFromDiskDefault ?? DEFAULT_SETTINGS.deleteFileFromDiskDefault,
     autostartEnabled: partial?.autostartEnabled ?? DEFAULT_SETTINGS.autostartEnabled,
     closeToTray: partial?.closeToTray ?? DEFAULT_SETTINGS.closeToTray,
     startMinimized: partial?.startMinimized ?? DEFAULT_SETTINGS.startMinimized,
     speedLimiterMode: partial?.speedLimiterMode ?? DEFAULT_SETTINGS.speedLimiterMode,
     globalSpeedLimitKb: partial?.globalSpeedLimitKb ?? DEFAULT_SETTINGS.globalSpeedLimitKb,
+    enableSpeedLimiterOnStartup:
+      partial?.enableSpeedLimiterOnStartup ?? DEFAULT_SETTINGS.enableSpeedLimiterOnStartup,
+    notifyOnCompletion: partial?.notifyOnCompletion ?? DEFAULT_SETTINGS.notifyOnCompletion,
+    segmentationMode:
+      partial?.segmentationMode === 'fixed' ? 'fixed' : DEFAULT_SETTINGS.segmentationMode,
+    validateResumeHeaders:
+      partial?.validateResumeHeaders ?? DEFAULT_SETTINGS.validateResumeHeaders,
     categorySubfolders: {
       ...DEFAULT_CATEGORY_SUBFOLDERS,
       ...(partial?.categorySubfolders ?? {}),

@@ -1,15 +1,22 @@
 import React, { useState, useEffect } from 'react';
+import { motion } from 'motion/react';
 import {
-  FolderArchive,
-  Archive,
-  Terminal,
-  Film,
-  FileText,
-  Music,
+  Inbox,
+  ArrowDownCircle,
+  CheckCircle2,
+  PauseCircle,
+  Clock,
+  ListOrdered,
+  CalendarClock,
+  Globe,
+  Settings,
   HardDrive,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import type { DownloadCategory } from '../types/download';
+import { RheowLogo } from './brand/RheowLogo';
+import { APPLE_SPRING } from '../utils/motion';
 
 export interface PartitionInfo {
   letter: string;
@@ -22,17 +29,37 @@ export interface PartitionInfo {
   usage_percentage: number;
 }
 
+export type ActiveView = 'downloads' | 'queues' | 'scheduler' | 'grabber' | 'settings';
+export type StatusViewFilter = 'all' | 'downloading' | 'completed' | 'paused' | 'queued';
+
 interface SidebarProps {
-  selectedCategory: DownloadCategory;
-  onSelectCategory: (category: DownloadCategory) => void;
-  counts: Record<string, number>;
-  activeConnections?: number;
+  activeView: ActiveView;
+  statusFilter: StatusViewFilter;
+  onSelectDownloadsStatus: (status: StatusViewFilter) => void;
+  onSelectView: (view: ActiveView) => void;
+  statusCounts: {
+    all: number;
+    downloading: number;
+    completed: number;
+    paused: number;
+    queued: number;
+  };
+  queueCount: number;
+  schedulerEnabled: boolean;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
-  selectedCategory,
-  onSelectCategory,
-  counts,
+  activeView,
+  statusFilter,
+  onSelectDownloadsStatus,
+  onSelectView,
+  statusCounts,
+  queueCount,
+  schedulerEnabled,
+  collapsed,
+  onToggleCollapse,
 }) => {
   const [partitions, setPartitions] = useState<PartitionInfo[]>([]);
 
@@ -53,148 +80,313 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => clearInterval(interval);
   }, []);
 
-  const categories = [
+  const statusItems: Array<{
+    id: StatusViewFilter;
+    label: string;
+    icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+    iconColor: string;
+    count: number;
+  }> = [
     {
-      id: 'All' as DownloadCategory,
+      id: 'all',
       label: 'All Downloads',
-      icon: FolderArchive,
-      iconColor: '#171717',
-      count: counts.All ?? 28,
+      icon: Inbox,
+      iconColor: '#F4F4F5',
+      count: statusCounts.all,
     },
     {
-      id: 'Compressed' as DownloadCategory,
-      label: 'Compressed',
-      icon: Archive,
-      iconColor: '#7c3aed',
-      count: counts.Compressed ?? 8,
+      id: 'downloading',
+      label: 'Downloading',
+      icon: ArrowDownCircle,
+      iconColor: '#60A5FA',
+      count: statusCounts.downloading,
     },
     {
-      id: 'Programs' as DownloadCategory,
-      label: 'Programs & Apps',
-      icon: Terminal,
-      iconColor: '#2563eb',
-      count: counts.Programs ?? 6,
+      id: 'completed',
+      label: 'Completed',
+      icon: CheckCircle2,
+      iconColor: '#34D399',
+      count: statusCounts.completed,
     },
     {
-      id: 'Video' as DownloadCategory,
-      label: 'Video & Media',
-      icon: Film,
-      iconColor: '#ea580c',
-      count: counts.Video ?? 7,
+      id: 'paused',
+      label: 'Paused',
+      icon: PauseCircle,
+      iconColor: '#FBBF24',
+      count: statusCounts.paused,
     },
     {
-      id: 'Documents' as DownloadCategory,
-      label: 'Documents',
-      icon: FileText,
-      iconColor: '#16a34a',
-      count: counts.Documents ?? 4,
+      id: 'queued',
+      label: 'Queued',
+      icon: Clock,
+      iconColor: '#A78BFA',
+      count: statusCounts.queued,
+    },
+  ];
+
+  const toolItems: Array<{
+    id: ActiveView;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+    dot?: boolean;
+  }> = [
+    {
+      id: 'queues',
+      label: 'Queues',
+      icon: ListOrdered,
+      badge: queueCount,
     },
     {
-      id: 'Music' as DownloadCategory,
-      label: 'Music & Audio',
-      icon: Music,
-      iconColor: '#0891b2',
-      count: counts.Music ?? 3,
+      id: 'scheduler',
+      label: 'Scheduler',
+      icon: CalendarClock,
+      dot: schedulerEnabled,
+    },
+    {
+      id: 'grabber',
+      label: 'Site Grabber',
+      icon: Globe,
     },
   ];
 
   return (
-    <aside className="w-[215px] lg:w-[250px] shrink-0 border-r border-[#e5e5e5] bg-white flex flex-col justify-between py-4 px-2.5 sm:px-3 select-none h-full overflow-hidden transition-[width] duration-200">
-      {/* Top Nav Content */}
-      <div className="flex flex-col gap-3 sm:gap-4 overflow-y-auto min-h-0">
-        <div className="flex flex-col gap-1">
-          <div className="px-2 text-[11px] font-semibold text-[#737373] tracking-[0.5px] uppercase">
-            CATEGORIES
-          </div>
-
-          <div className="flex flex-col gap-1 mt-1">
-            {categories.map((cat) => {
-              const Icon = cat.icon;
-              const isSelected = selectedCategory === cat.id;
-
-              return (
-                <button
-                  key={cat.id}
-                  onClick={() => onSelectCategory(cat.id)}
-                  className={`w-full h-[36px] px-2 rounded-lg flex items-center justify-between text-xs lg:text-[13px] transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#f5f5f5] text-[#171717] font-semibold'
-                      : 'text-[#262626] hover:bg-[#f5f5f5]/80 font-medium'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`w-[26px] h-[26px] rounded-[6px] flex items-center justify-center shrink-0 transition-colors ${
-                        isSelected
-                          ? 'bg-white border border-[#e5e5e5] shadow-2xs'
-                          : 'bg-[#f5f5f5]'
-                      }`}
-                    >
-                      <Icon
-                        className="w-3.5 h-3.5 shrink-0 stroke-[2]"
-                        style={{ color: cat.iconColor }}
-                      />
-                    </div>
-                    <span className="truncate">{cat.label}</span>
-                  </div>
-
-                  <span
-                    className={`px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-full border border-[#e5e5e5] shrink-0 ${
-                      isSelected
-                        ? 'bg-white text-[#171717]'
-                        : 'bg-[#f5f5f5] text-[#737373]'
-                    }`}
-                  >
-                    {cat.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Sidebar Divider */}
-        <div className="h-[1px] w-full bg-[#e5e5e5]" />
-      </div>
-
-      {/* Auto-detected Partition Cards at the Bottom (Protected from vertical overflow) */}
-      <div className="flex flex-col gap-2.5 pt-2.5 shrink-0 max-h-[50vh] overflow-y-auto pr-0.5">
-        {partitions.map((part) => (
-          <div
-            key={part.letter}
-            className="p-2.5 lg:p-3 bg-[#f5f5f5] border border-[#e5e5e5] rounded-xl flex flex-col gap-2 shrink-0"
-          >
-            {/* Header: Drive Name & Free Space */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <HardDrive className="w-[13px] h-[13px] text-[#171717] stroke-[2] shrink-0" />
-                <span
-                  className="text-[11px] lg:text-xs font-semibold text-[#171717] truncate"
-                  title={part.name}
-                >
-                  {part.name}
-                </span>
-              </div>
-              <span className="text-[10px] lg:text-[11px] font-mono text-[#737373] shrink-0">
-                {part.free_display}
+    <motion.aside
+      animate={{ width: collapsed ? 64 : 240 }}
+      transition={APPLE_SPRING}
+      className="shrink-0 border-r border-[#27272A] bg-[#141416] flex flex-col justify-between py-3 px-2.5 select-none h-full overflow-hidden"
+    >
+      {/* Top section: Brand + Status Views + Tools */}
+      <div className="flex flex-col gap-4 overflow-y-auto no-scrollbar min-h-0">
+        {/* Brand Row */}
+        <div
+          className={`flex items-center ${
+            collapsed ? 'justify-center' : 'justify-between px-1.5'
+          } h-8 shrink-0`}
+        >
+          {!collapsed && (
+            <div className="group flex items-center gap-2.5 min-w-0">
+              <RheowLogo variant="tile-dark" className="w-6 h-6 shrink-0" title="Rheow" />
+              <span className="text-[15px] font-semibold tracking-tight text-[#F4F4F5] truncate">
+                Rheow
               </span>
             </div>
+          )}
 
-            {/* Storage Progress Bar */}
-            <div className="w-full h-1.5 bg-[#e5e5e5] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#171717] rounded-full transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(0, part.usage_percentage))}%` }}
-              />
-            </div>
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] active:scale-95 transition-colors cursor-pointer shrink-0"
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="w-4 h-4 stroke-[2]" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4 stroke-[2]" />
+            )}
+          </button>
+        </div>
 
-            {/* Footer Capacity Info */}
-            <div className="flex items-center justify-between text-[9px] lg:text-[10px] text-[#525252]">
-              <span>{part.used_display}</span>
+        {/* Downloads Status Views */}
+        <div className="flex flex-col gap-1">
+          {!collapsed && (
+            <div className="px-2 pb-1 text-[11px] font-semibold text-[#71717A] tracking-[0.06em] uppercase">
+              Downloads
             </div>
-          </div>
-        ))}
+          )}
+
+          {statusItems.map((item) => {
+            const Icon = item.icon;
+            const isSelected = activeView === 'downloads' && statusFilter === item.id;
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectDownloadsStatus(item.id)}
+                title={collapsed ? `${item.label} (${item.count})` : undefined}
+                className={`relative w-full h-[34px] ${
+                  collapsed ? 'justify-center px-0' : 'justify-between px-2.5'
+                } rounded-lg flex items-center text-[13px] transition-colors cursor-pointer active:scale-[0.98] ${
+                  isSelected
+                    ? 'text-[#F4F4F5] font-semibold'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24]/60 font-medium'
+                }`}
+              >
+                {isSelected && (
+                  <motion.span
+                    layoutId="sidebar-nav-pill"
+                    transition={APPLE_SPRING}
+                    className="absolute inset-0 rounded-lg bg-[#1F1F24] border border-[#27272A]"
+                  />
+                )}
+
+                <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className="w-4 h-4 shrink-0 stroke-[2]"
+                    style={{ color: isSelected ? item.iconColor : undefined }}
+                  />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </div>
+
+                {!collapsed && (
+                  <span
+                    className={`relative z-10 px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded-full shrink-0 ${
+                      isSelected
+                        ? 'bg-[#27272D] text-[#F4F4F5]'
+                        : 'bg-[#1A1A1F] text-[#71717A]'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Divider */}
+        <div className="h-[1px] w-full bg-[#27272A]" />
+
+        {/* Tools */}
+        <div className="flex flex-col gap-1">
+          {!collapsed && (
+            <div className="px-2 pb-1 text-[11px] font-semibold text-[#71717A] tracking-[0.06em] uppercase">
+              Tools
+            </div>
+          )}
+
+          {toolItems.map((tool) => {
+            const Icon = tool.icon;
+            const isSelected = activeView === tool.id;
+
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => onSelectView(tool.id)}
+                title={collapsed ? tool.label : undefined}
+                className={`relative w-full h-[34px] ${
+                  collapsed ? 'justify-center px-0' : 'justify-between px-2.5'
+                } rounded-lg flex items-center text-[13px] transition-colors cursor-pointer active:scale-[0.98] ${
+                  isSelected
+                    ? 'text-[#F4F4F5] font-semibold'
+                    : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24]/60 font-medium'
+                }`}
+              >
+                {isSelected && (
+                  <motion.span
+                    layoutId="sidebar-nav-pill"
+                    transition={APPLE_SPRING}
+                    className="absolute inset-0 rounded-lg bg-[#1F1F24] border border-[#27272A]"
+                  />
+                )}
+
+                <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 stroke-[2] ${
+                      isSelected ? 'text-[#60A5FA]' : ''
+                    }`}
+                  />
+                  {!collapsed && <span className="truncate">{tool.label}</span>}
+                </div>
+
+                {!collapsed && tool.badge !== undefined && (
+                  <span
+                    className={`relative z-10 px-1.5 py-0.5 text-[11px] font-mono tabular-nums rounded-full shrink-0 ${
+                      isSelected
+                        ? 'bg-[#27272D] text-[#F4F4F5]'
+                        : 'bg-[#1A1A1F] text-[#71717A]'
+                    }`}
+                  >
+                    {tool.badge}
+                  </span>
+                )}
+
+                {!collapsed && tool.dot && (
+                  <span
+                    className="relative z-10 w-2 h-2 rounded-full bg-[#10B981] shrink-0"
+                    title="Scheduler enabled"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
-    </aside>
+
+      {/* Bottom section: Storage drives + Settings */}
+      <div className="flex flex-col gap-2.5 pt-2 shrink-0">
+        {!collapsed && partitions.length > 0 && (
+          <div className="flex flex-col gap-2 max-h-[28vh] overflow-y-auto rheow-scrollbar">
+            <div className="px-2 text-[11px] font-semibold text-[#71717A] tracking-[0.06em] uppercase">
+              Storage
+            </div>
+            {partitions.map((part) => (
+              <div
+                key={part.letter}
+                className="p-2.5 bg-[#18181B] border border-[#27272A] rounded-xl flex flex-col gap-1.5 shrink-0"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <HardDrive className="w-3.5 h-3.5 text-[#A1A1AA] stroke-[2] shrink-0" />
+                    <span
+                      className="text-xs font-semibold text-[#F4F4F5] truncate"
+                      title={part.name}
+                    >
+                      {part.name}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-[#A1A1AA] shrink-0">
+                    {part.free_display}
+                  </span>
+                </div>
+
+                <div className="w-full h-1.5 bg-[#686873] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#2563EB] rounded-full transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(0, part.usage_percentage))}%` }}
+                  />
+                </div>
+
+                <div className="text-[10px] text-[#71717A] font-mono tabular-nums">
+                  {part.used_display}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="h-[1px] w-full bg-[#27272A]" />
+
+        <button
+          type="button"
+          onClick={() => onSelectView('settings')}
+          title={collapsed ? 'Settings' : undefined}
+          className={`relative w-full h-[36px] ${
+            collapsed ? 'justify-center px-0' : 'justify-start px-2.5'
+          } rounded-lg flex items-center gap-2.5 text-[13px] transition-colors cursor-pointer active:scale-[0.98] ${
+            activeView === 'settings'
+              ? 'text-[#F4F4F5] font-semibold'
+              : 'text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24]/60 font-medium'
+          }`}
+        >
+          {activeView === 'settings' && (
+            <motion.span
+              layoutId="sidebar-nav-pill"
+              transition={APPLE_SPRING}
+              className="absolute inset-0 rounded-lg bg-[#1F1F24] border border-[#27272A]"
+            />
+          )}
+          <Settings
+            className={`relative z-10 w-4 h-4 shrink-0 stroke-[2] ${
+              activeView === 'settings' ? 'text-[#60A5FA]' : ''
+            }`}
+          />
+          {!collapsed && <span className="relative z-10 truncate">Settings</span>}
+        </button>
+      </div>
+    </motion.aside>
   );
 };

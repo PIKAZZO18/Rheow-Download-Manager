@@ -1,238 +1,267 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Pause, Play, Plus, ListPlus } from 'lucide-react';
-import { RheowLogo } from './brand/RheowLogo';
+import React from 'react';
+import {
+  Pause,
+  Play,
+  Plus,
+  ListPlus,
+  Square,
+  FolderOpen,
+  RotateCcw,
+  Trash2,
+  Download,
+} from 'lucide-react';
+import { Switch } from './ui/Switch';
+import type { ActiveView, StatusViewFilter } from './Sidebar';
 
 interface HeaderProps {
-  activeTab: string;
-  onTabChange: (tab: string) => void;
-  onAddClick: () => void;
-  onAddBatchClick?: () => void;
+  activeView: ActiveView;
+  statusFilter: StatusViewFilter;
+  visibleCount: number;
   isAllPaused: boolean;
   onTogglePauseResumeAll: () => void;
-  queueCount?: number;
+  onAddClick: () => void;
+  onAddBatchClick: () => void;
+  onAddToQueueClick: () => void;
+  onNewQueueClick: () => void;
+  onStopAllQueuesClick: () => void;
+  hasActiveQueues: boolean;
+  schedulerEnabled: boolean;
+  onToggleScheduler: (enabled: boolean) => void;
+  grabberCount: number;
+  grabberSelectedCount: number;
+  onClearGrabber: () => void;
+  onDownloadGrabberSelected: () => void;
+  onOpenAppDataFolder: () => void;
+  onResetSettingsDefaults: () => void;
 }
 
+const STATUS_LABELS: Record<StatusViewFilter, string> = {
+  all: 'All Downloads',
+  downloading: 'Downloading',
+  completed: 'Completed',
+  paused: 'Paused',
+  queued: 'Queued',
+};
+
+const secondaryBtn =
+  'h-8 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] hover:border-[#3F3F46] text-xs sm:text-[13px] font-medium text-[#F4F4F5] flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer whitespace-nowrap';
+
+const primaryBtn =
+  'h-8 px-3 sm:px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-xs sm:text-[13px] font-semibold text-white flex items-center gap-1.5 shadow-xs transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap';
+
 export const Header: React.FC<HeaderProps> = ({
-  activeTab,
-  onTabChange,
-  onAddClick,
-  onAddBatchClick,
+  activeView,
+  statusFilter,
+  visibleCount,
   isAllPaused,
   onTogglePauseResumeAll,
-  queueCount = 3,
+  onAddClick,
+  onAddBatchClick,
+  onAddToQueueClick,
+  onNewQueueClick,
+  onStopAllQueuesClick,
+  hasActiveQueues,
+  schedulerEnabled,
+  onToggleScheduler,
+  grabberCount,
+  grabberSelectedCount,
+  onClearGrabber,
+  onDownloadGrabberSelected,
+  onOpenAppDataFolder,
+  onResetSettingsDefaults,
 }) => {
-  const tabs = [
-    { id: 'downloads', label: 'Downloads' },
-    { id: 'queues', label: 'Queues', badge: queueCount },
-    { id: 'scheduler', label: 'Scheduler' },
-    { id: 'grabber', label: 'Site Grabber' },
-    { id: 'settings', label: 'Settings' },
-  ];
+  const renderTitleCluster = () => {
+    switch (activeView) {
+      case 'downloads':
+        return (
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="text-[15px] sm:text-base font-semibold tracking-tight text-[#F4F4F5] truncate">
+              {STATUS_LABELS[statusFilter]}
+            </h1>
+            <span className="px-2 py-0.5 rounded-full bg-[#1F1F24] border border-[#27272A] text-[11px] font-mono tabular-nums text-[#A1A1AA]">
+              {visibleCount}
+            </span>
+          </div>
+        );
 
-  const [activeRect, setActiveRect] = useState<{ left: number; width: number; height: number; top: number } | null>(null);
-  const [hoverRect, setHoverRect] = useState<{ left: number; width: number; height: number; top: number } | null>(null);
-  const [hoveredTab, setHoveredTab] = useState<string | null>(null);
+      case 'queues':
+        return (
+          <h1 className="text-[15px] sm:text-base font-semibold tracking-tight text-[#F4F4F5]">
+            Queues
+          </h1>
+        );
 
-  const navRef = useRef<HTMLElement>(null);
-  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-
-  // Measure and position active sliding pill
-  useEffect(() => {
-    const updateActiveRect = () => {
-      const activeEl = tabRefs.current.get(activeTab);
-      const navEl = navRef.current;
-      if (activeEl && navEl) {
-        const navRect = navEl.getBoundingClientRect();
-        const elRect = activeEl.getBoundingClientRect();
-        setActiveRect({
-          left: elRect.left - navRect.left + navEl.scrollLeft,
-          width: elRect.width,
-          height: elRect.height,
-          top: elRect.top - navRect.top,
-        });
-      }
-    };
-
-    updateActiveRect();
-    window.addEventListener('resize', updateActiveRect);
-    return () => window.removeEventListener('resize', updateActiveRect);
-  }, [activeTab]);
-
-  // Measure and position hover sliding indicator
-  useEffect(() => {
-    if (!hoveredTab || hoveredTab === activeTab) {
-      setHoverRect(null);
-      return;
-    }
-    const hoverEl = tabRefs.current.get(hoveredTab);
-    const navEl = navRef.current;
-    if (hoverEl && navEl) {
-      const navRect = navEl.getBoundingClientRect();
-      const elRect = hoverEl.getBoundingClientRect();
-      setHoverRect({
-        left: elRect.left - navRect.left + navEl.scrollLeft,
-        width: elRect.width,
-        height: elRect.height,
-        top: elRect.top - navRect.top,
-      });
-    }
-  }, [hoveredTab, activeTab]);
-
-  return (
-    <header className="h-14 border-b border-[#e5e5e5] bg-white flex items-center justify-between px-4 sm:px-6 select-none shrink-0 gap-3">
-      {/* Brand Cluster with smooth interactive micro-bounce */}
-      <div className="group flex items-center gap-2.5 sm:gap-3 shrink-0 cursor-default">
-        <RheowLogo
-          variant="tile-light"
-          className="w-7 h-7 group-hover:scale-105 group-hover:-translate-y-0.5 group-active:scale-95 group-active:translate-y-0 transition-all duration-200"
-          title="Rheow Download Manager"
-        />
-        <span className="text-[15px] sm:text-base font-semibold text-[#171717] tracking-tight">
-          Rheow
-        </span>
-      </div>
-
-      {/* Nav Links with High-End Fluid Sliding Pill & Magnetic Hover Feedback */}
-      <nav
-        ref={navRef}
-        onMouseLeave={() => setHoveredTab(null)}
-        className="relative flex items-center gap-0.5 sm:gap-1 py-1 px-1 shrink-0"
-      >
-        {/* Soft Hover Indicator (Glides between hovered inactive tabs) */}
-        {hoverRect && (
-          <span
-            className="absolute rounded-full bg-neutral-100/80 border border-neutral-200/40 pointer-events-none transition-all duration-200 ease-out"
-            style={{
-              left: `${hoverRect.left}px`,
-              top: `${hoverRect.top}px`,
-              width: `${hoverRect.width}px`,
-              height: `${hoverRect.height}px`,
-            }}
-          />
-        )}
-
-        {/* Active Sliding Pill (Glides with physical spring curve between active tabs) */}
-        {activeRect && (
-          <span
-            className="absolute rounded-full bg-[#f5f5f5] border border-neutral-200/50 shadow-2xs pointer-events-none transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
-            style={{
-              left: `${activeRect.left}px`,
-              top: `${activeRect.top}px`,
-              width: `${activeRect.width}px`,
-              height: `${activeRect.height}px`,
-            }}
-          />
-        )}
-
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              ref={(el) => {
-                if (el) tabRefs.current.set(tab.id, el);
-                else tabRefs.current.delete(tab.id);
-              }}
-              onClick={() => onTabChange(tab.id)}
-              onMouseEnter={() => setHoveredTab(tab.id)}
-              className={`group relative z-10 flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs sm:text-[13px] whitespace-nowrap transition-transform duration-150 active:scale-95 cursor-pointer ${
-                isActive
-                  ? 'text-[#171717] font-semibold'
-                  : 'text-[#525252] hover:text-[#171717] font-medium'
+      case 'scheduler':
+        return (
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[15px] sm:text-base font-semibold tracking-tight text-[#F4F4F5]">
+              Scheduler
+            </h1>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                schedulerEnabled
+                  ? 'bg-[#10B981]/15 text-[#34D399] border-[#10B981]/30'
+                  : 'bg-[#1F1F24] text-[#71717A] border-[#27272A]'
               }`}
             >
-              <span className="transition-colors duration-150">{tab.label}</span>
-              {tab.badge !== undefined && (
-                <span
-                  className={`px-[5px] py-[1px] text-[10px] rounded-full font-mono transition-all duration-200 group-hover:scale-105 group-active:scale-95 ${
-                    isActive
-                      ? 'bg-[#e5e5e5] text-[#171717] font-semibold'
-                      : 'bg-neutral-200/70 text-[#525252]'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
+              {schedulerEnabled ? 'Active' : 'Off'}
+            </span>
+          </div>
+        );
+
+      case 'grabber':
+        return (
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[15px] sm:text-base font-semibold tracking-tight text-[#F4F4F5]">
+              Site Grabber
+            </h1>
+            {grabberCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-[#1F1F24] border border-[#27272A] text-[11px] font-mono tabular-nums text-[#A1A1AA]">
+                {grabberCount}
+              </span>
+            )}
+          </div>
+        );
+
+      case 'settings':
+        return (
+          <h1 className="text-[15px] sm:text-base font-semibold tracking-tight text-[#F4F4F5]">
+            Settings
+          </h1>
+        );
+    }
+  };
+
+  const renderRightActions = () => {
+    switch (activeView) {
+      case 'downloads':
+        return (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onTogglePauseResumeAll}
+              title={isAllPaused ? 'Resume all downloads' : 'Pause all active downloads'}
+              className={`h-8 px-3 rounded-lg border text-xs sm:text-[13px] font-medium flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
+                isAllPaused
+                  ? 'bg-[#2563EB]/15 border-[#2563EB]/40 text-[#60A5FA] hover:bg-[#2563EB]/25'
+                  : 'bg-[#1F1F24] hover:bg-[#27272D] border-[#27272A] hover:border-[#3F3F46] text-[#F4F4F5]'
+              }`}
+            >
+              {isAllPaused ? (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Resume All</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="w-3.5 h-3.5 stroke-[2.2]" />
+                  <span>Pause All</span>
+                </>
               )}
             </button>
-          );
-        })}
-      </nav>
 
-      {/* Header Right Actions */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        {/* Pause All / Resume All Toggle Button with Smooth Animation & Symmetrical Layout */}
-        <button
-          onClick={onTogglePauseResumeAll}
-          title={isAllPaused ? 'Resume all downloads' : 'Pause all active downloads'}
-          className={`group relative overflow-hidden flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs sm:text-[13px] font-medium rounded-lg border transition-all duration-200 active:scale-95 cursor-pointer shadow-2xs hover:shadow-xs ${
-            isAllPaused
-              ? 'bg-blue-50/80 hover:bg-blue-50 border-blue-200 hover:border-blue-300 text-[#2563eb]'
-              : 'bg-white hover:bg-[#f5f5f5] border-[#e5e5e5] hover:border-neutral-300 text-[#171717]'
-          }`}
-        >
-          {/* Animated Icon Swap */}
-          <div className="relative w-3.5 h-3.5 flex items-center justify-center shrink-0">
-            <Pause
-              className={`w-3.5 h-3.5 absolute inset-0 m-auto transition-all duration-300 ease-out transform stroke-[2.2] ${
-                isAllPaused
-                  ? 'opacity-0 scale-50 rotate-90 pointer-events-none'
-                  : 'opacity-100 scale-100 rotate-0 text-[#171717]'
-              }`}
-            />
-            <Play
-              className={`w-3.5 h-3.5 absolute inset-0 m-auto transition-all duration-300 ease-out transform fill-current ${
-                isAllPaused
-                  ? 'opacity-100 scale-100 rotate-0 text-[#2563eb]'
-                  : 'opacity-0 scale-50 -rotate-90 pointer-events-none'
-              }`}
+            <button
+              type="button"
+              onClick={onAddBatchClick}
+              title="Import Multiple URLs"
+              className={secondaryBtn}
+            >
+              <ListPlus className="w-3.5 h-3.5 stroke-[2] text-[#60A5FA]" />
+              <span>Batch URLs</span>
+            </button>
+
+            <button type="button" onClick={onAddClick} className={primaryBtn}>
+              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Add URL</span>
+            </button>
+          </div>
+        );
+
+      case 'queues':
+        return (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onStopAllQueuesClick}
+              disabled={!hasActiveQueues}
+              className={`${secondaryBtn} disabled:opacity-40 disabled:cursor-not-allowed`}
+            >
+              <Square className="w-3 h-3 fill-current text-[#F87171]" />
+              <span>Stop All Queues</span>
+            </button>
+
+            <button type="button" onClick={onNewQueueClick} className={secondaryBtn}>
+              <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+              <span>New Queue</span>
+            </button>
+
+            <button type="button" onClick={onAddToQueueClick} className={primaryBtn}>
+              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Add to Queue</span>
+            </button>
+          </div>
+        );
+
+      case 'scheduler':
+        return (
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="text-xs sm:text-[13px] font-medium text-[#A1A1AA]">
+              Enable Scheduler
+            </span>
+            <Switch
+              checked={schedulerEnabled}
+              onChange={onToggleScheduler}
+              tone="emerald"
+              ariaLabel="Enable Scheduler"
             />
           </div>
+        );
 
-          {/* Animated Text Swap (Mathematically Symmetrical & Centered) */}
-          <div className="relative h-4 overflow-hidden w-[68px] sm:w-[74px] select-none flex items-center justify-center">
-            <span
-              className={`absolute inset-0 flex items-center justify-center text-center transition-all duration-300 ease-out transform ${
-                isAllPaused
-                  ? '-translate-y-full opacity-0 pointer-events-none'
-                  : 'translate-y-0 opacity-100'
-              }`}
+      case 'grabber':
+        return (
+          <div className="flex items-center gap-2 shrink-0">
+            {grabberCount > 0 && (
+              <button type="button" onClick={onClearGrabber} className={secondaryBtn}>
+                <Trash2 className="w-3.5 h-3.5 stroke-[2]" />
+                <span>Clear List</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onDownloadGrabberSelected}
+              disabled={grabberSelectedCount === 0}
+              className={primaryBtn}
             >
-              Pause All
-            </span>
-            <span
-              className={`absolute inset-0 flex items-center justify-center text-center transition-all duration-300 ease-out transform ${
-                isAllPaused
-                  ? 'translate-y-0 opacity-100'
-                  : 'translate-y-full opacity-0 pointer-events-none'
-              }`}
-            >
-              Resume All
-            </span>
+              <Download className="w-3.5 h-3.5 stroke-[2.2]" />
+              <span>
+                {grabberSelectedCount > 0
+                  ? `Download Selected (${grabberSelectedCount})`
+                  : 'Download Selected'}
+              </span>
+            </button>
           </div>
-        </button>
+        );
 
-        {/* Add Batch Button */}
-        {onAddBatchClick && (
-          <button
-            type="button"
-            onClick={onAddBatchClick}
-            title="Import Multiple URLs (Batch)"
-            className="group flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-[13px] font-medium text-[#171717] bg-white hover:bg-[#f5f5f5] border border-[#e5e5e5] hover:border-neutral-300 rounded-lg shadow-2xs hover:shadow-xs active:scale-95 transition-all duration-200 cursor-pointer whitespace-nowrap"
-          >
-            <ListPlus className="w-3.5 h-3.5 stroke-[2] text-[#2563eb]" />
-            <span>Add Batch</span>
-          </button>
-        )}
+      case 'settings':
+        return (
+          <div className="flex items-center gap-2 shrink-0">
+            <button type="button" onClick={onOpenAppDataFolder} className={secondaryBtn}>
+              <FolderOpen className="w-3.5 h-3.5 stroke-[2]" />
+              <span>Open App Folder</span>
+            </button>
+            <button type="button" onClick={onResetSettingsDefaults} className={secondaryBtn}>
+              <RotateCcw className="w-3.5 h-3.5 stroke-[2]" />
+              <span>Reset Defaults</span>
+            </button>
+          </div>
+        );
+    }
+  };
 
-        {/* Add URL Button with Delightful Micro-Spin on Hover & Spring Press */}
-        <button
-          onClick={onAddClick}
-          className="group flex items-center gap-1.5 px-3 sm:px-3.5 py-[7px] text-xs sm:text-[13px] font-medium text-white bg-black hover:bg-neutral-800 active:scale-95 rounded-lg shadow-xs hover:shadow-md hover:shadow-black/15 transition-all duration-200 cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-3.5 h-3.5 stroke-[2.5] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:rotate-90 group-active:scale-90" />
-          <span>Add URL</span>
-        </button>
-      </div>
+  return (
+    <header className="h-14 shrink-0 border-b border-[#27272A] bg-[#09090B]/85 backdrop-blur-md flex items-center justify-between px-4 sm:px-5 select-none gap-3 z-20">
+      {renderTitleCluster()}
+      {renderRightActions()}
     </header>
   );
 };
