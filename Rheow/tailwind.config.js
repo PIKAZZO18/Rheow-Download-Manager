@@ -31,7 +31,7 @@ export default {
       },
       fontFamily: {
         sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "sans-serif"],
-        mono: ["Geist Mono", "JetBrains Mono", "Consolas", "monospace"],
+        mono: ["JetBrains Mono", "Geist Mono", "Consolas", "monospace"],
       },
       borderRadius: {
         pill: "9999px",
