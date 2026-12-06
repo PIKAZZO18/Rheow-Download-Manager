@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Globe, X, Link2, Check, User, KeyRound, ClipboardPaste, Eye, EyeOff } from 'lucide-react';
+import { Globe, X, Link2, User, KeyRound, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { ModalDialog } from './ui/ModalDialog';
-import { Switch } from './ui/Switch';
 
 interface AddUrlModalProps {
   isOpen: boolean;
@@ -10,211 +9,185 @@ interface AddUrlModalProps {
   onSubmit: (params: { url: string; username?: string; password?: string }) => void;
 }
 
+/**
+ * `AddUrlModal` matching FigCraft `06A` & `06L` (`R06A_Modals_Add_Setup.png` & `M03_Modals_Extra1.png`).
+ */
 export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSubmit }) => {
-  const [url, setUrl] = useState('https://releases.ubuntu.com/24.04/ubuntu-24.04-desktop-amd64.iso');
+  const [url, setUrl] = useState('');
   const [useAuth, setUseAuth] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
-  const [pastedFeedback, setPastedFeedback] = useState(false);
-
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
-    setUrlError(null);
-    setPastedFeedback(false);
-    setShowPassword(false);
-
-    setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 40);
-
-    (async () => {
+    let active = true;
+    const tryClipboard = async () => {
       try {
-        const nativeText = await invoke<string>('read_clipboard_text');
-        if (
-          nativeText &&
-          (nativeText.startsWith('http://') ||
-            nativeText.startsWith('https://') ||
-            nativeText.startsWith('ftp://'))
-        ) {
-          setUrl(nativeText.trim());
-          return;
+        const clip = await invoke<string>('read_clipboard_text');
+        if (active && clip && /^(https?|ftp):\/\//i.test(clip.trim())) {
+          setUrl(clip.trim());
         }
-      } catch {}
-
-      try {
-        if (navigator.clipboard?.readText) {
-          const text = await navigator.clipboard.readText();
-          if (
-            text &&
-            (text.startsWith('http://') ||
-              text.startsWith('https://') ||
-              text.startsWith('ftp://'))
-          ) {
-            setUrl(text.trim());
-          }
-        }
-      } catch {}
-    })();
+      } catch {
+        // Fallback when not in Tauri
+      }
+      if (active) {
+        window.setTimeout(() => inputRef.current?.focus(), 40);
+      }
+    };
+    void tryClipboard();
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
 
-  const handlePasteClipboard = async () => {
-    let pastedText = '';
+  const handlePaste = async () => {
     try {
-      const nativeText = await invoke<string>('read_clipboard_text');
-      if (nativeText?.trim()) pastedText = nativeText.trim();
-    } catch {}
-
-    if (!pastedText && navigator.clipboard?.readText) {
+      let text = '';
       try {
-        const text = await navigator.clipboard.readText();
-        if (text?.trim()) pastedText = text.trim();
-      } catch {}
-    }
-
-    if (pastedText) {
-      setUrl(pastedText);
-      setUrlError(null);
-      setPastedFeedback(true);
-      setTimeout(() => setPastedFeedback(false), 1800);
+        text = await invoke<string>('read_clipboard_text');
+      } catch {
+        text = await navigator.clipboard.readText();
+      }
+      if (text && text.trim()) {
+        setUrl(text.trim());
+        setUrlError(null);
+      }
+    } catch {
       inputRef.current?.focus();
     }
   };
 
-  const handleSubmit = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const trimmed = url.trim();
-    if (!trimmed) {
-      setUrlError('Please enter a download URL');
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = url.trim();
+    if (!cleaned || !/^(https?|ftp):\/\/.+/i.test(cleaned)) {
+      setUrlError('Enter a valid HTTP, HTTPS, or FTP URL.');
       return;
     }
     try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'ftp:') {
-        setUrlError('Only http://, https://, and ftp:// URLs are supported');
-        return;
-      }
+      new URL(cleaned);
     } catch {
-      setUrlError('Please enter a valid URL starting with https:// or http://');
+      setUrlError('Enter a valid HTTP, HTTPS, or FTP URL.');
       return;
     }
-
+    setUrlError(null);
     onSubmit({
-      url: trimmed,
+      url: cleaned,
       username: useAuth && username.trim() ? username.trim() : undefined,
       password: useAuth && password ? password : undefined,
     });
   };
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="add-url-title" maxWidthClass="max-w-[500px]">
-      <form onSubmit={handleSubmit}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#2563EB]/15 border border-[#2563EB]/30 flex items-center justify-center text-[#60A5FA] shrink-0">
-              <Globe className="w-4 h-4 stroke-[2]" />
-            </div>
-            <h1 id="add-url-title" className="text-sm font-semibold text-[#F4F4F5]">
-              Add New Download URL
-            </h1>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Add URL modal"
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
-          >
-            <X className="w-4 h-4 stroke-[2]" />
-          </button>
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="add-url-title" maxWidthClass="w-[460px]">
+      {/* Header */}
+      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <span className="w-6 h-6 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 flex items-center justify-center text-[#60A5FA]">
+            <Globe size={13} strokeWidth={1.8} />
+          </span>
+          <h1 id="add-url-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+            Add New Download
+          </h1>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+        >
+          <X size={14} />
+        </button>
+      </div>
 
-        <div className="p-5 space-y-4">
-          <div className="space-y-1.5">
-            <label htmlFor="add-url-input" className="block text-xs font-medium text-[#A1A1AA]">
-              Download Address
-            </label>
-            <div className="flex items-center gap-2">
-              <div
-                className={`flex-1 h-9 px-3 rounded-lg bg-[#09090B] border flex items-center gap-2 transition-all ${
-                  urlError
-                    ? 'border-[#EF4444]'
-                    : 'border-[#3F3F46] hover:border-[#52525B] focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/25'
-                }`}
-              >
-                <Link2 className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
-                <input
-                  id="add-url-input"
-                  ref={inputRef}
-                  type="text"
-                  autoFocus
-                  value={url}
-                  onChange={(e) => {
-                    setUrl(e.target.value);
-                    if (urlError) setUrlError(null);
-                  }}
-                  placeholder="https://example.com/file.zip"
-                  className="w-full text-xs font-mono text-[#F4F4F5] placeholder-[#71717A] bg-transparent focus:outline-none select-text"
-                />
-              </div>
+      {/* Form Body */}
+      <form onSubmit={handleSubmit}>
+        <div className="p-5 flex flex-col gap-3.5">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <label htmlFor="add-url-input" className="text-[12px] font-medium text-[#A1A1AA]">
+                Download URL
+              </label>
               <button
                 type="button"
-                onClick={handlePasteClipboard}
-                className="h-9 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#F4F4F5] flex items-center gap-1.5 cursor-pointer shrink-0"
+                onClick={() => void handlePaste()}
+                className="text-[11.5px] font-medium text-[#60A5FA] hover:text-[#93C5FD] transition-colors"
               >
-                {pastedFeedback ? (
-                  <Check className="w-3.5 h-3.5 text-[#34D399]" />
-                ) : (
-                  <ClipboardPaste className="w-3.5 h-3.5 text-[#60A5FA]" />
-                )}
-                <span>{pastedFeedback ? 'Pasted' : 'Paste'}</span>
+                Paste from clipboard
               </button>
             </div>
-            {urlError && <p className="text-[11px] text-[#F87171]">{urlError}</p>}
-          </div>
 
-          <div className="p-3.5 rounded-xl bg-[#18181B] border border-[#27272A] space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#F4F4F5]">HTTP Authentication</span>
-              <Switch
-                checked={useAuth}
-                onChange={setUseAuth}
-                ariaLabel="Enable HTTP Authentication"
+            <div
+              className={`h-9 rounded-[8px] bg-[#141416] border px-3 flex items-center gap-2 transition-colors ${
+                urlError
+                  ? 'border-[#DC2626] focus-within:border-[#EF4444]'
+                  : 'border-[#34343D] focus-within:border-[#3B82F6]'
+              }`}
+            >
+              <Link2 size={13} className="text-[#8B8B94] shrink-0" />
+              <input
+                ref={inputRef}
+                id="add-url-input"
+                type="text"
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  if (urlError) setUrlError(null);
+                }}
+                placeholder="https://releases.ubuntu.com/24.04/ubuntu-24.04-desktop-amd64.iso"
+                className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
               />
             </div>
 
+            {urlError && (
+              <p className="text-[12px] text-[#F87171]">{urlError}</p>
+            )}
+          </div>
+
+          {/* HTTP Auth Block */}
+          <div className="rounded-[10px] bg-[#18181B] border border-[#242429] p-3 flex flex-col gap-3">
+            <label className="flex items-center gap-2.5 text-[12.5px] font-medium text-[#F4F4F5] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={useAuth}
+                onChange={(e) => setUseAuth(e.target.checked)}
+                className="w-4 h-4 rounded accent-[#2563EB]"
+              />
+              <span>Use HTTP authentication</span>
+            </label>
+
             {useAuth && (
-              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#27272A]">
-                <div className="h-8 px-2.5 rounded-lg bg-[#09090B] border border-[#3F3F46] flex items-center gap-2">
-                  <User className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="h-8 rounded-[7px] bg-[#141416] border border-[#34343D] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
+                  <User size={12} className="text-[#8B8B94] shrink-0" />
                   <input
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Username"
-                    className="w-full text-xs text-[#F4F4F5] placeholder-[#71717A] bg-transparent focus:outline-none select-text"
+                    className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
                   />
                 </div>
-                <div className="h-8 px-2.5 rounded-lg bg-[#09090B] border border-[#3F3F46] flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-[#71717A] shrink-0" />
+
+                <div className="h-8 rounded-[7px] bg-[#141416] border border-[#34343D] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
+                  <KeyRound size={12} className="text-[#8B8B94] shrink-0" />
                   <input
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    className="w-full text-xs text-[#F4F4F5] placeholder-[#71717A] bg-transparent focus:outline-none select-text"
+                    className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword((p) => !p)}
-                    className="text-[#71717A] hover:text-[#F4F4F5] cursor-pointer"
+                    onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="text-[#8B8B94] hover:text-[#F4F4F5]"
                   >
-                    {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    {showPassword ? <EyeOff size={12} /> : <Eye size={12} />}
                   </button>
                 </div>
               </div>
@@ -222,19 +195,21 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
           </div>
         </div>
 
-        <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-end gap-2">
+        {/* Footer */}
+        <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+            className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold active:scale-95 transition-all cursor-pointer"
+            className="rheow-btn-primary h-8 px-4 text-[12px] font-medium flex items-center gap-1.5"
           >
-            Continue
+            <ArrowRight size={13} />
+            <span>Continue</span>
           </button>
         </div>
       </form>

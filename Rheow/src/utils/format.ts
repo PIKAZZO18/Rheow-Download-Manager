@@ -32,7 +32,7 @@ export function truncateFileName(name: string, maxLen: number = 35): string {
 
   const basePart = name.slice(0, availableBaseLen).trimEnd();
   // Strip any trailing dots or punctuation so we don't end up with '....mkv'
-  const cleanBase = basePart.replace(/[\s\._-]+$/, '');
+  const cleanBase = basePart.replace(/[\s._-]+$/, '');
 
   return `${cleanBase}${dots}${ext}`;
 }
@@ -63,4 +63,19 @@ export function formatBytes(bytes: number): string {
     i++;
   }
   return `${val.toFixed(i > 1 ? 2 : 1)} ${units[i]}`;
+}
+
+/**
+ * Formats transfer speed in bytes/sec into a concise string (e.g., "604.5 KB/s", "14.2 MB/s").
+ */
+export function formatSpeed(bytesPerSec: number): string {
+  if (!bytesPerSec || bytesPerSec <= 0) return '0 B/s';
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+  let i = 0;
+  let val = bytesPerSec;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i++;
+  }
+  return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }

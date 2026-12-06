@@ -1243,7 +1243,7 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-screen w-screen overflow-hidden bg-[#09090B] text-[#F4F4F5] font-sans antialiased">
+      <div className="flex h-screen w-screen overflow-hidden bg-[#141416] text-[#F4F4F5] font-sans antialiased">
         {/* Left Navigation Sidebar */}
         <Sidebar
           activeView={activeView}
@@ -1257,6 +1257,11 @@ export function App() {
           queueCount={queueCount}
           schedulerEnabled={schedulerSettings.enabled}
           collapsed={sidebarCollapsed}
+          onOpenDownloadsFolder={() => {
+            if (settings.defaultDownloadPath) {
+              void invoke('open_folder', { path: settings.defaultDownloadPath });
+            }
+          }}
           onToggleCollapse={() => {
             setSidebarCollapsed((prev) => {
               const next = !prev;
@@ -1266,8 +1271,8 @@ export function App() {
           }}
         />
 
-        {/* Right Workspace Column */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#09090B]">
+        {/* Right Workspace Column — Floating 54px Translucent Header over #141416 */}
+        <div className="relative flex-1 flex flex-col min-w-0 min-h-0 bg-[#141416]">
           <Header
             activeView={activeView}
             statusFilter={statusFilter}
@@ -1275,7 +1280,7 @@ export function App() {
             isAllPaused={isAllPaused}
             onTogglePauseResumeAll={handleTogglePauseResumeAll}
             onAddClick={() => {
-              setIsQueueAddMode(false);
+              setIsQueueAddMode(activeView === 'scheduler' || activeView === 'queues');
               setIsAddUrlOpen(true);
             }}
             onAddBatchClick={() => {
@@ -1302,9 +1307,16 @@ export function App() {
                 true
               );
             }}
+            onRunSchedulerNow={() => {
+              void handleStartQueue(schedulerSettings.targetQueueId || 'main');
+            }}
             grabberCount={grabberItems.length}
             grabberSelectedCount={grabberSelectedIds.size}
             onClearGrabber={() => {
+              setGrabberItems([]);
+              setGrabberSelectedIds(new Set());
+            }}
+            onNewGrabClick={() => {
               setGrabberItems([]);
               setGrabberSelectedIds(new Set());
             }}
@@ -1315,48 +1327,50 @@ export function App() {
 
           <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             {activeView === 'settings' ? (
-              <SettingsView
-                settings={settings}
-                onSave={handleSaveSettings}
-                onOpenBrowserSetup={() => setIsBrowserSetupOpen(true)}
-                updateState={updateState}
-                onCheckUpdate={async () => {
-                  try {
-                    setUpdateState(
-                      await invoke<UpdateState>('check_for_update', { manual: true })
-                    );
-                  } catch {
-                    setToastMessage('Failed to check for updates');
-                  }
-                }}
-                onDownloadUpdate={async () => {
-                  try {
-                    setUpdateState(await invoke<UpdateState>('download_update'));
-                  } catch {
-                    setToastMessage('Failed to download update');
-                  }
-                }}
-                onInstallUpdate={async () => {
-                  try {
-                    const next = await invoke<UpdateState>('install_update', {
-                      pauseAll: false,
+              <div className="flex-1 flex flex-col min-w-0 min-h-0 px-6 overflow-hidden">
+                <SettingsView
+                  settings={settings}
+                  onSave={handleSaveSettings}
+                  onOpenBrowserSetup={() => setIsBrowserSetupOpen(true)}
+                  updateState={updateState}
+                  onCheckUpdate={async () => {
+                    try {
+                      setUpdateState(
+                        await invoke<UpdateState>('check_for_update', { manual: true })
+                      );
+                    } catch {
+                      setToastMessage('Failed to check for updates');
+                    }
+                  }}
+                  onDownloadUpdate={async () => {
+                    try {
+                      setUpdateState(await invoke<UpdateState>('download_update'));
+                    } catch {
+                      setToastMessage('Failed to download update');
+                    }
+                  }}
+                  onInstallUpdate={async () => {
+                    try {
+                      const next = await invoke<UpdateState>('install_update', {
+                        pauseAll: false,
+                      });
+                      setUpdateState(next);
+                      if (next.phase === 'needsPause') setIsUpdateDialogOpen(true);
+                    } catch {
+                      setToastMessage('Failed to start installer');
+                    }
+                  }}
+                  onSaveUpdaterSettings={async (next: UpdaterSettings) => {
+                    const saved = await invoke<UpdaterSettings>('save_updater_settings', {
+                      settings: next,
                     });
-                    setUpdateState(next);
-                    if (next.phase === 'needsPause') setIsUpdateDialogOpen(true);
-                  } catch {
-                    setToastMessage('Failed to start installer');
-                  }
-                }}
-                onSaveUpdaterSettings={async (next: UpdaterSettings) => {
-                  const saved = await invoke<UpdaterSettings>('save_updater_settings', {
-                    settings: next,
-                  });
-                  setUpdateState((prev) => (prev ? { ...prev, settings: saved } : prev));
-                }}
-                onViewCurrentNotes={() => void handleViewCurrentNotes()}
-              />
+                    setUpdateState((prev) => (prev ? { ...prev, settings: saved } : prev));
+                  }}
+                  onViewCurrentNotes={() => void handleViewCurrentNotes()}
+                />
+              </div>
             ) : (
-              <div className="flex-1 flex flex-col gap-3 p-3.5 sm:p-4 min-w-0 min-h-0 overflow-hidden">
+              <div className="flex-1 flex flex-col gap-4 px-6 pt-[70px] pb-6 min-w-0 min-h-0 overflow-hidden">
                 {updateState && updateState.info && !updateState.dismissed && (
                   <UpdateBanner
                     state={updateState}
@@ -1429,14 +1443,27 @@ export function App() {
                     onToggleSelectAll={() =>
                       handleToggleSelectAll(
                         downloads.filter(
-                          (d) =>
-                            (d.queueId || 'main') === activeQueueId &&
-                            (d.status === 'queued' ||
-                              d.status === 'downloading' ||
-                              d.status === 'paused')
+                          (d) => (d.queueId || 'main') === activeQueueId
                         )
                       )
                     }
+                    bulkActions={{
+                      pause: () => void handleBulkPause(),
+                      resume: () => void handleBulkResume(),
+                      delete: () => handleBulkDeleteRequest(),
+                      canPause: selectedDownloads.some(
+                        (d) => d.status === 'downloading' || d.status === 'queued'
+                      ),
+                      canResume: selectedDownloads.some(
+                        (d) =>
+                          d.status === 'paused' ||
+                          d.status === 'error' ||
+                          d.status === 'cancelled'
+                      ),
+                      canDelete: selectedDownloads.length > 0,
+                    }}
+                    searchQuery={searchQuery}
+                    onSearchChange={setSearchQuery}
                     sortField={sortField}
                     sortDirection={sortDirection}
                     onSortChange={(f, d) => {
@@ -1492,6 +1519,8 @@ export function App() {
                       });
                     }}
                     onDownloadItem={handleDownloadGrabbedItem}
+                    onDownloadSelected={handleDownloadGrabberSelected}
+                    onQueueSelected={handleDownloadGrabberSelected}
                   />
                 ) : (
                   <>
@@ -1616,6 +1645,23 @@ export function App() {
                       selectedIds={selectedIds}
                       onToggleSelect={handleToggleSelect}
                       onToggleSelectAll={() => handleToggleSelectAll(filteredDownloads)}
+                      bulkActions={{
+                        pause: () => void handleBulkPause(),
+                        resume: () => void handleBulkResume(),
+                        delete: () => handleBulkDeleteRequest(),
+                        canPause: selectedDownloads.some(
+                          (d) => d.status === 'downloading' || d.status === 'queued'
+                        ),
+                        canResume: selectedDownloads.some(
+                          (d) =>
+                            d.status === 'paused' ||
+                            d.status === 'error' ||
+                            d.status === 'cancelled'
+                        ),
+                        canDelete: selectedDownloads.length > 0,
+                      }}
+                      searchQuery={searchQuery}
+                      onClearSearch={() => setSearchQuery('')}
                       sortField={sortField}
                       sortDirection={sortDirection}
                       onSortChange={(f, d) => {
@@ -1623,21 +1669,15 @@ export function App() {
                         setSortDirection(d);
                       }}
                       emptyTitle={
-                        searchQuery.trim()
-                          ? 'No matching downloads'
-                          : statusFilter === 'all'
+                        statusFilter === 'all'
                           ? 'No downloads yet'
                           : `No ${statusFilter} downloads`
                       }
-                      emptyActionLabel={searchQuery.trim() ? 'Clear Search' : 'Add URL'}
-                      onEmptyAction={
-                        searchQuery.trim()
-                          ? () => setSearchQuery('')
-                          : () => {
-                              setIsQueueAddMode(false);
-                              setIsAddUrlOpen(true);
-                            }
-                      }
+                      emptyActionLabel="Add Download"
+                      onEmptyAction={() => {
+                        setIsQueueAddMode(false);
+                        setIsAddUrlOpen(true);
+                      }}
                     />
                   </>
                 )}

@@ -3,7 +3,6 @@ import {
   RefreshCw,
   ExternalLink,
   Radio,
-  ClipboardPaste,
   AlertTriangle,
   Loader2,
   X,
@@ -12,17 +11,15 @@ import {
   Copy,
   Check,
   Layers,
-  FileText,
-  Archive,
-  Terminal,
-  Film,
-  Music,
   CheckCircle2,
+  Globe,
+  XCircle,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
-import type { DownloadItem, DownloadCategory } from '../types/download';
-import { formatBytes, truncateFileName, truncateUrl } from '../utils/format';
+import type { DownloadItem } from '../types/download';
+import { formatBytes, truncateFileName } from '../utils/format';
 import { ModalDialog } from './ui/ModalDialog';
+import { FileTypeBadge } from './ui/FileTypeBadge';
 
 export interface RefreshLinkModalProps {
   isOpen: boolean;
@@ -44,35 +41,16 @@ interface ProbeResult {
   category: string;
   total_size: number;
   supports_range: boolean;
-  etag?: string | null;
-  last_modified?: string | null;
-}
-
-function getCategoryIcon(cat: DownloadCategory) {
-  switch (cat) {
-    case 'Compressed':
-      return <Archive className="w-4 h-4 text-[#A78BFA] stroke-[2]" />;
-    case 'Programs':
-      return <Terminal className="w-4 h-4 text-[#60A5FA] stroke-[2]" />;
-    case 'Video':
-      return <Film className="w-4 h-4 text-[#FB923C] stroke-[2]" />;
-    case 'Documents':
-      return <FileText className="w-4 h-4 text-[#34D399] stroke-[2]" />;
-    case 'Music':
-      return <Music className="w-4 h-4 text-[#22D3EE] stroke-[2]" />;
-    default:
-      return <FileText className="w-4 h-4 text-[#A1A1AA] stroke-[2]" />;
-  }
+  etag?: string;
+  last_modified?: string;
 }
 
 /**
- * Refresh Download Address Modal (06F, 06U, 06P, 06V).
- * Decluttered layout strictly following FigCraft Comments #1-#4 & #10-#13:
- * - Two visual groups: FileOverview card + unified LinkCaptureCard.
- * - Zero header status badges.
- * - Inline [icon + text] capture status omitted when probeError is displayed (06V).
- * - Never shows "File size matches"; shows mismatch warning only if probed size differs (06P).
- * - Single colored line for multi-segment resume support or non-support with nothing on right.
+ * `RefreshLinkModal` matching FigCraft `06F`, `06P`, `06U`, and `06V` (`Comments_06_RefreshLink.png`):
+ * - Two visual groups (`FileOverview` + unified `LinkCaptureCard` with hairline divider)
+ * - Zero header status badges
+ * - Inline Source Page capture status omitted on `probeError`
+ * - Never displays `"File size matches"`; single colored resume support line only.
  */
 export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
   isOpen,
@@ -82,82 +60,96 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
   incomingBrowserAdd,
   onClearIncomingBrowserAdd,
 }) => {
-  const [newUrl, setNewUrl] = useState('');
-  const [newCookie, setNewCookie] = useState('');
-  const [newReferer, setNewReferer] = useState('');
+  const [freshUrl, setFreshUrl] = useState('');
+  const [capturedFromBrowser, setCapturedFromBrowser] = useState(false);
+  const [capturedCookie, setCapturedCookie] = useState<string | undefined>();
+  const [capturedReferer, setCapturedReferer] = useState<string | undefined>();
   const [isProbing, setIsProbing] = useState(false);
   const [probeResult, setProbeResult] = useState<ProbeResult | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [isApplying, setIsApplying] = useState(false);
-  const [hasOpenedBrowser, setHasOpenedBrowser] = useState(false);
-  const [copiedOriginal, setCopiedOriginal] = useState(false);
+  const [copiedSource, setCopiedSource] = useState(false);
 
-  const runProbe = useCallback(
-    async (urlToProbe: string, cookieToUse?: string, refererToUse?: string) => {
-      if (!urlToProbe.trim()) return;
+  useEffect(() => {
+    if (!isOpen) return;
+    setFreshUrl('');
+    setCapturedFromBrowser(false);
+    setCapturedCookie(undefined);
+    setCapturedReferer(undefined);
+    setProbeResult(null);
+    setProbeError(null);
+    setIsProbing(false);
+    setIsApplying(false);
+  }, [isOpen, item?.id]);
+
+  const verifyUrl = useCallback(
+    async (targetUrl: string, cookie?: string, referer?: string) => {
+      const trimmed = targetUrl.trim();
+      if (!trimmed) return;
       setIsProbing(true);
       setProbeError(null);
       setProbeResult(null);
-
       try {
-        const res = await invoke<ProbeResult>('probe_download', {
-          url: urlToProbe.trim(),
-          cookie: cookieToUse || newCookie.trim() || null,
-          referer: refererToUse || newReferer.trim() || null,
-          timeoutSeconds: 15,
+        const res = await invoke<ProbeResult>('probe_url', {
+          url: trimmed,
+          cookie: cookie ?? null,
+          referer: referer ?? null,
+          timeoutSeconds: 20,
         });
         setProbeResult(res);
-      } catch (err: any) {
+      } catch (err) {
         setProbeError(
-          typeof err === 'string' ? err : err?.message || 'Failed to contact server'
+          typeof err === 'string'
+            ? err
+            : 'Server rejected the link. Open source page or paste another URL.'
         );
       } finally {
         setIsProbing(false);
       }
     },
-    [newCookie, newReferer]
+    []
   );
 
+  // Auto-capture link intercepted from browser while modal is open
   useEffect(() => {
-    if (isOpen && item) {
-      setNewUrl('');
-      setNewCookie(item.cookie || '');
-      setNewReferer(item.referer || '');
-      setProbeResult(null);
-      setProbeError(null);
-      setIsProbing(false);
-      setIsApplying(false);
-      setHasOpenedBrowser(false);
-      setCopiedOriginal(false);
-    }
-  }, [isOpen, item]);
-
-  useEffect(() => {
-    if (isOpen && incomingBrowserAdd && incomingBrowserAdd.url) {
-      const capturedUrl = incomingBrowserAdd.url.trim();
-      setNewUrl(capturedUrl);
-      if (incomingBrowserAdd.cookie) setNewCookie(incomingBrowserAdd.cookie);
-      if (incomingBrowserAdd.referer) setNewReferer(incomingBrowserAdd.referer);
-      void runProbe(capturedUrl, incomingBrowserAdd.cookie, incomingBrowserAdd.referer);
-      onClearIncomingBrowserAdd?.();
-    }
-  }, [isOpen, incomingBrowserAdd, onClearIncomingBrowserAdd, runProbe]);
+    if (!isOpen || !incomingBrowserAdd?.url) return;
+    setFreshUrl(incomingBrowserAdd.url);
+    setCapturedFromBrowser(true);
+    setCapturedCookie(incomingBrowserAdd.cookie);
+    setCapturedReferer(incomingBrowserAdd.referer);
+    void verifyUrl(
+      incomingBrowserAdd.url,
+      incomingBrowserAdd.cookie,
+      incomingBrowserAdd.referer
+    );
+    onClearIncomingBrowserAdd?.();
+  }, [isOpen, incomingBrowserAdd, onClearIncomingBrowserAdd, verifyUrl]);
 
   if (!isOpen || !item) return null;
 
-  const progressPercent = Math.round(item.progressPercentage || 0);
-  const sourceWebpage = item.referer || item.url;
+  const pct = Math.min(100, Math.max(0, Math.round(item.progressPercentage || 0)));
+  const sourcePageUrl = item.referer || item.url;
+  const hasSizeMismatch =
+    probeResult !== null &&
+    item.totalSize > 0 &&
+    probeResult.total_size > 0 &&
+    probeResult.total_size !== item.totalSize;
 
-  const handleOpenBrowser = async () => {
+  const handleOpenSourcePage = () => {
+    invoke('open_url_in_browser', { url: sourcePageUrl }).catch(() => {});
+  };
+
+  const handleCopySource = async () => {
     try {
-      setHasOpenedBrowser(true);
-      await invoke('open_browser_url', { url: sourceWebpage });
+      await navigator.clipboard.writeText(sourcePageUrl);
+      setCopiedSource(true);
+      window.setTimeout(() => setCopiedSource(false), 1600);
     } catch {
-      window.open(sourceWebpage, '_blank');
+      // Ignore
     }
   };
 
-  const handlePasteFromClipboard = async () => {
+  const handlePasteClipboard = async () => {
     try {
       let text = '';
       try {
@@ -165,219 +157,137 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
       } catch {
         text = await navigator.clipboard.readText();
       }
-      if (text && text.trim().startsWith('http')) {
-        const clean = text.trim();
-        setNewUrl(clean);
-        void runProbe(clean);
+      if (text && text.trim()) {
+        setFreshUrl(text.trim());
+        setCapturedFromBrowser(false);
+        void verifyUrl(text.trim());
       }
-    } catch {}
+    } catch {
+      // Ignore
+    }
   };
 
-  const handleApplyAndUpdate = async (restartFromZero = false) => {
-    if (!newUrl.trim() || isApplying) return;
-
+  const handleApply = async (restartFromBeginning = false) => {
+    const trimmed = freshUrl.trim();
+    if (!trimmed) return;
     setIsApplying(true);
     try {
-      await invoke('update_download_url', {
+      const updated = await invoke<DownloadItem>('refresh_download_link', {
         id: item.id,
-        url: newUrl.trim(),
-        cookie: newCookie.trim() || null,
-        referer: newReferer.trim() || null,
-        etag: probeResult?.etag || null,
-        lastModified: probeResult?.last_modified || null,
-        autoResume: !restartFromZero,
+        newUrl: trimmed,
+        newCookie: capturedCookie ?? null,
+        newReferer: capturedReferer ?? null,
+        restartFromBeginning,
       });
-
-      if (restartFromZero) {
-        await invoke('redownload', { id: item.id });
-      }
-
-      onSuccess({
-        ...item,
-        url: newUrl.trim(),
-        cookie: newCookie.trim() || item.cookie,
-        referer: newReferer.trim() || item.referer,
-        status: 'downloading',
-      });
+      onSuccess(updated);
       onClose();
-    } catch (err: any) {
-      setProbeError(typeof err === 'string' ? err : 'Failed to refresh download link');
+    } catch (err) {
+      setProbeError(String(err));
+    } finally {
       setIsApplying(false);
     }
   };
 
-  const isSizeMismatch =
-    probeResult !== null &&
-    item.totalSize > 0 &&
-    probeResult.total_size > 0 &&
-    item.totalSize !== probeResult.total_size;
-
-  const showDividerSection = Boolean(probeError || probeResult);
+  const headerIconTone = probeError
+    ? 'bg-[#2C0B0E] border-[#DC2626]/65 text-[#F87171]'
+    : hasSizeMismatch
+    ? 'bg-[#2E1A00] border-[#D97706]/65 text-[#FBBF24]'
+    : 'bg-[#00185F] border-[#3B82F6]/60 text-[#60A5FA]';
 
   return (
-    <ModalDialog
-      isOpen={isOpen}
-      onClose={() => {
-        if (!isApplying) onClose();
-      }}
-      titleId="refresh-link-title"
-      maxWidthClass="max-w-[540px]"
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="refresh-link-title" maxWidthClass="w-[520px]">
+      {/* Header — ZERO status badges */}
+      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[#2563EB]/15 border border-[#2563EB]/30 flex items-center justify-center text-[#60A5FA] shrink-0">
-            <RefreshCw className="w-4 h-4 stroke-[2.2]" />
-          </div>
-          <h1 id="refresh-link-title" className="text-sm font-semibold text-[#F4F4F5]">
-            Refresh Download Address
+          <span className={`w-6 h-6 rounded-[6px] border flex items-center justify-center ${headerIconTone}`}>
+            <RefreshCw size={13} strokeWidth={1.8} />
+          </span>
+          <h1 id="refresh-link-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+            Refresh Download Link
           </h1>
         </div>
         <button
           type="button"
           onClick={onClose}
-          disabled={isApplying}
-          aria-label="Close refresh link dialog"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
+          aria-label="Close"
+          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X className="w-4 h-4" />
+          <X size={14} />
         </button>
       </div>
 
-      {/* Body */}
-      <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto rheow-scrollbar">
-        {/* Card 1: FileOverview */}
-        <div className="bg-[#18181B] border border-[#27272A] rounded-xl p-3.5 space-y-2.5">
-          <div className="flex items-start gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#1F1F24] border border-[#27272A] flex items-center justify-center shrink-0">
-              {getCategoryIcon(item.category)}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div
-                className="text-[13px] font-semibold text-[#F4F4F5] truncate leading-tight"
-                title={item.fileName}
-              >
-                {truncateFileName(item.fileName, 44)}
-              </div>
-              <div className="flex items-center gap-2 mt-1 text-[11px] font-mono tabular-nums text-[#A1A1AA]">
-                <span>
-                  {formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}
-                </span>
-                <span className="text-[#3F3F46]">•</span>
-                <span className="font-semibold text-[#60A5FA]">{progressPercent}% saved</span>
+      <div className="p-5 flex flex-col gap-3.5">
+        {/* Group 1: FileOverview */}
+        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <FileTypeBadge category={item.category} size="row" />
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-[#F4F4F5] truncate">
+                  {truncateFileName(item.fileName, 38)}
+                </div>
+                <div className="font-mono text-[11px] text-[#8B8B94]">
+                  {formatBytes(item.downloadedSize)} /{' '}
+                  {item.totalSize > 0 ? formatBytes(item.totalSize) : 'Unknown'}
+                </div>
               </div>
             </div>
+            <span className="font-mono text-[11.5px] text-[#60A5FA] shrink-0">
+              {pct}% preserved
+            </span>
           </div>
-
-          <div className="w-full h-1.5 bg-[#686873] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-[#2563EB] rounded-full transition-all duration-300"
-              style={{ width: `${progressPercent}%` }}
-            />
+          <div className="w-full h-1 rounded-full bg-[#686873] overflow-hidden">
+            <div className="h-full rounded-full bg-[#3B82F6]" style={{ width: `${pct}%` }} />
           </div>
         </div>
 
-        {/* Card 2: Unified LinkCaptureCard (no header badge) */}
-        <div className="bg-[#18181B] border border-[#27272A] rounded-xl overflow-hidden">
-          <div className="p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-medium text-[#F4F4F5] flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5 text-[#60A5FA]" />
-                <span>Automatic Capture from Browser</span>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(sourceWebpage);
-                    setCopiedOriginal(true);
-                    setTimeout(() => setCopiedOriginal(false), 1500);
-                  }}
-                  className="h-7 px-2 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[11px] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center gap-1 cursor-pointer"
-                >
-                  {copiedOriginal ? (
-                    <Check className="w-3 h-3 text-[#34D399]" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
-                  <span>{copiedOriginal ? 'Copied' : 'Copy Page'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenBrowser()}
-                  className="h-7 px-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  <span>Open in Browser</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="text-[11px] font-mono text-[#71717A] truncate" title={sourceWebpage}>
-              {truncateUrl(sourceWebpage, 56)}
-            </div>
-
-            {/* New Download URL Input */}
+        {/* Group 2: Unified LinkCaptureCard */}
+        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-3">
+          {/* Source Page */}
+          <div className="flex flex-col gap-2">
+            <span className="text-[11.5px] font-medium text-[#A1A1AA]">Source Page</span>
             <div className="flex items-center gap-2">
-              <input
-                type="url"
-                value={newUrl}
-                onChange={(e) => {
-                  setNewUrl(e.target.value);
-                  if (probeError) setProbeError(null);
-                  if (probeResult) setProbeResult(null);
-                }}
-                placeholder="Paste refreshed download link…"
-                className="flex-1 h-9 px-3 rounded-lg bg-[#09090B] border border-[#3F3F46] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/25 focus:outline-none text-xs font-mono text-[#F4F4F5] placeholder-[#71717A] select-text"
-              />
+              <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#18181B] border border-[#242429] px-2.5 flex items-center gap-2">
+                <Globe size={12} className="text-[#8B8B94] shrink-0" />
+                <span className="font-mono text-[11.5px] text-[#A1A1AA] truncate">
+                  {sourcePageUrl}
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => void handlePasteFromClipboard()}
-                className="h-9 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#F4F4F5] flex items-center gap-1.5 cursor-pointer shrink-0"
+                onClick={() => void handleCopySource()}
+                className="rheow-btn-ghost h-8 px-2.5 text-[11.5px] font-medium flex items-center gap-1 shrink-0"
               >
-                <ClipboardPaste className="w-3.5 h-3.5 text-[#60A5FA]" />
-                <span>Paste</span>
+                {copiedSource ? <Check size={12} className="text-[#34D399]" /> : <Copy size={12} />}
+                <span>Copy</span>
               </button>
               <button
                 type="button"
-                disabled={!newUrl.trim() || isProbing}
-                onClick={() => void runProbe(newUrl.trim())}
-                className="h-9 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] disabled:opacity-45 text-xs font-semibold text-[#F4F4F5] flex items-center gap-1.5 cursor-pointer shrink-0"
+                onClick={handleOpenSourcePage}
+                className={`${
+                  !probeResult || probeError ? 'rheow-btn-primary' : 'rheow-btn-ghost'
+                } h-8 px-3 text-[11.5px] font-medium flex items-center gap-1.5 shrink-0`}
               >
-                {isProbing ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#60A5FA]" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-                <span>Verify</span>
+                <ExternalLink size={12} />
+                <span>Open Page</span>
               </button>
             </div>
 
-            {/* Plain inline status below input — hidden on probeError (06V) */}
+            {/* Inline status line — omitted on probeError */}
             {!probeError && (
-              <div className="flex items-center gap-1.5 text-[11px] text-[#A1A1AA]">
-                {isProbing ? (
+              <div className="flex items-center gap-1.5 text-[11.5px]">
+                {capturedFromBrowser ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#60A5FA] shrink-0" />
-                    <span>Verifying new download address…</span>
-                  </>
-                ) : probeResult ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                    <span className="text-[#34D399]">Link verified and ready to resume</span>
+                    <CheckCircle2 size={12} className="text-[#34D399] shrink-0" />
+                    <span className="text-[#34D399]">
+                      New download link captured from browser
+                    </span>
                   </>
                 ) : (
                   <>
-                    <Radio
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        hasOpenedBrowser ? 'text-[#60A5FA] animate-pulse' : 'text-[#71717A]'
-                      }`}
-                    />
-                    <span>
-                      {hasOpenedBrowser
-                        ? 'Listening for browser download capture…'
-                        : 'Waiting for new download address from browser or clipboard'}
+                    <Radio size={12} className="text-[#60A5FA] shrink-0" />
+                    <span className="text-[#60A5FA]">
+                      Listening for new download link from browser...
                     </span>
                   </>
                 )}
@@ -385,83 +295,163 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
             )}
           </div>
 
-          {/* Unified Card Result Footer below hairline divider */}
-          {showDividerSection && (
-            <div className="px-4 py-3 border-t border-[#27272A] space-y-2 bg-[#141416]/60">
-              {probeError && (
-                <div className="flex items-center gap-2 text-xs text-[#F87171]">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{probeError}</span>
-                </div>
-              )}
+          <div className="h-px bg-[#242429]" />
 
-              {probeResult && isSizeMismatch && (
-                <div className="flex items-center gap-2 text-xs text-[#FBBF24]">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span className="font-mono tabular-nums">
-                    File size differs ({formatBytes(probeResult.total_size)} vs{' '}
-                    {formatBytes(item.totalSize)}) — restarting from beginning is safer
-                  </span>
-                </div>
-              )}
-
-              {probeResult && (
-                <div
-                  className={`flex items-center gap-2 text-xs font-medium ${
-                    probeResult.supports_range ? 'text-[#34D399]' : 'text-[#F87171]'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {probeResult.supports_range
-                      ? 'Multi-Segment Resume Support'
-                      : 'Multi-Segment Resume Not Supported'}
-                  </span>
-                </div>
-              )}
+          {/* Fresh Download URL */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <label htmlFor="refresh-fresh-url" className="text-[11.5px] font-medium text-[#A1A1AA]">
+                Fresh Download URL
+              </label>
+              <button
+                type="button"
+                onClick={() => void handlePasteClipboard()}
+                className="text-[11.5px] font-medium text-[#60A5FA] hover:text-[#93C5FD]"
+              >
+                Paste Clipboard
+              </button>
             </div>
-          )}
+
+            <div className="flex items-center gap-2">
+              <input
+                id="refresh-fresh-url"
+                type="text"
+                value={freshUrl}
+                onChange={(e) => {
+                  setFreshUrl(e.target.value);
+                  setProbeError(null);
+                }}
+                placeholder="https:// ..."
+                className={`flex-1 min-w-0 h-8 rounded-[8px] bg-[#18181B] border px-2.5 font-mono text-[11.5px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none ${
+                  probeError
+                    ? 'border-[#DC2626]'
+                    : hasSizeMismatch
+                    ? 'border-[#D97706]'
+                    : 'border-[#34343D] focus:border-[#3B82F6]'
+                }`}
+              />
+              <button
+                type="button"
+                disabled={!freshUrl.trim() || isProbing}
+                onClick={() => void verifyUrl(freshUrl, capturedCookie, capturedReferer)}
+                className="rheow-btn-ghost h-8 px-3 text-[11.5px] font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+              >
+                {isProbing ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : probeError ? (
+                  <RotateCw size={12} />
+                ) : probeResult ? (
+                  <RotateCw size={12} />
+                ) : (
+                  <Check size={12} />
+                )}
+                <span>
+                  {isProbing
+                    ? 'Checking...'
+                    : probeError
+                    ? 'Retry Check'
+                    : probeResult
+                    ? 'Re-check'
+                    : 'Verify'}
+                </span>
+              </button>
+            </div>
+
+            {/* Size Mismatch Warning (`06P`) */}
+            {hasSizeMismatch && probeResult && (
+              <div className="rounded-[8px] bg-[#2E1A00]/70 border border-[#D97706]/70 px-3 py-2 flex flex-col gap-0.5 text-[11.5px]">
+                <div className="flex items-center gap-1.5 font-semibold text-[#FBBF24]">
+                  <AlertTriangle size={12} className="shrink-0" />
+                  <span>
+                    File Size Differs ({formatBytes(item.totalSize)} vs{' '}
+                    {formatBytes(probeResult.total_size)})
+                  </span>
+                </div>
+                <span className="text-[#FDE68A]/85">
+                  Resuming may corrupt partial bytes if the target is a newer release.
+                </span>
+              </div>
+            )}
+
+            {/* Probe Error Inline Line (`06V`) */}
+            {probeError && (
+              <div className="flex items-center gap-1.5 text-[11.5px] text-[#F87171]">
+                <XCircle size={12} className="shrink-0" />
+                <span className="truncate">{probeError}</span>
+              </div>
+            )}
+
+            {/* Single Resume Capability Line (`06P` / `06U` / `06V`) */}
+            {(probeResult || probeError) && (
+              <div
+                className={`flex items-center gap-1.5 text-[11.5px] font-medium ${
+                  probeResult?.supports_range ? 'text-[#34D399]' : 'text-[#F87171]'
+                }`}
+              >
+                <Layers size={12} className="shrink-0" />
+                <span>
+                  {probeResult?.supports_range
+                    ? 'Multi-Segment Resume Support'
+                    : 'Multi-Segment Resume Not Supported'}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Footer */}
-      <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-between gap-2">
+      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={onClose}
-          disabled={isApplying}
-          className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+          className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium"
         >
           Cancel
         </button>
 
-        <div className="flex items-center gap-2">
-          {isSizeMismatch && (
+        {hasSizeMismatch ? (
+          <>
             <button
               type="button"
-              disabled={!newUrl.trim() || isApplying}
-              onClick={() => void handleApplyAndUpdate(true)}
-              className="h-8 px-3.5 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-45 text-[#09090B] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              disabled={isApplying}
+              onClick={() => void handleApply(true)}
+              className="rheow-btn-secondary h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
             >
-              <RotateCw className="w-3.5 h-3.5" />
-              <span>Restart from Beginning</span>
+              <RotateCw size={12} />
+              <span>Download from Beginning</span>
             </button>
-          )}
-
+            <button
+              type="button"
+              disabled={isApplying}
+              onClick={() => void handleApply(false)}
+              className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
+            >
+              <Play size={12} />
+              <span>Force Resume Anyway</span>
+            </button>
+          </>
+        ) : probeError ? (
           <button
             type="button"
-            disabled={!newUrl.trim() || isApplying || isProbing}
-            onClick={() => void handleApplyAndUpdate(false)}
-            className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+            disabled={!freshUrl.trim() || isApplying}
+            onClick={() => void handleApply(false)}
+            className="rheow-btn-secondary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
           >
-            {isApplying ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Play className="w-3.5 h-3.5 fill-current" />
-            )}
+            <Play size={12} />
+            <span>Force Apply Anyway</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={!freshUrl.trim() || isApplying || isProbing}
+            onClick={() => void handleApply(false)}
+            className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
+          >
+            <Play size={12} />
             <span>Resume Download</span>
           </button>
-        </div>
+        )}
       </div>
     </ModalDialog>
   );

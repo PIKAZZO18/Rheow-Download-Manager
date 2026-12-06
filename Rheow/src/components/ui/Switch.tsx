@@ -1,54 +1,44 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { APPLE_SNAPPY } from '../../utils/motion';
+import { springSwitch } from '../../utils/motion';
 
 interface SwitchProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
-  id?: string;
   ariaLabel?: string;
-  tone?: 'blue' | 'emerald';
 }
 
+/**
+ * 36x20px Mintify Bites Switch with Apple spring thumb physics.
+ */
 export const Switch: React.FC<SwitchProps> = ({
   checked,
   onChange,
   disabled = false,
-  id,
   ariaLabel,
-  tone = 'blue',
 }) => {
-  const activeBg = tone === 'emerald' ? 'bg-[#10B981]' : 'bg-[#2563EB]';
-
   return (
-    <label
-      className={`relative inline-flex items-center justify-center w-[38px] h-[22px] shrink-0 ${
-        disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
-      }`}
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={() => !disabled && onChange(!checked)}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 ${
+        checked
+          ? 'bg-[#2563EB] border-[#3B82F6]'
+          : 'bg-[#27272A] border-[#3F3F46]'
+      } ${disabled ? 'opacity-50' : ''}`}
     >
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        onChange={(e) => onChange(e.target.checked)}
-        className="sr-only peer"
-      />
-      <span
-        className={`w-[36px] h-[20px] rounded-full transition-colors duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-[#2563EB]/50 flex items-center px-[2px] ${
-          checked ? activeBg : 'bg-[#3F3F46]'
+      <motion.span
+        layout
+        transition={springSwitch}
+        className={`pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow-sm ${
+          checked ? 'ml-auto' : 'mr-auto'
         }`}
-      >
-        <motion.span
-          layout
-          transition={APPLE_SNAPPY}
-          className={`block w-4 h-4 rounded-full bg-white shadow-xs ${
-            checked ? 'translate-x-4' : 'translate-x-0'
-          }`}
-        />
-      </span>
-    </label>
+      />
+    </button>
   );
 };

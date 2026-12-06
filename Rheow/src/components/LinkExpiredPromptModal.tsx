@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, RefreshCw, RotateCcw, X, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, RefreshCw, RotateCcw, X, AlertCircle } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import { formatBytes, truncateFileName } from '../utils/format';
 import { ModalDialog } from './ui/ModalDialog';
@@ -13,6 +13,9 @@ export interface LinkExpiredPromptModalProps {
   onDismiss: () => void;
 }
 
+/**
+ * `LinkExpiredPromptModal` matching FigCraft `06G` (`R06B_Modals_Alert_Update.png`).
+ */
 export const LinkExpiredPromptModal: React.FC<LinkExpiredPromptModalProps> = ({
   isOpen,
   item,
@@ -23,95 +26,83 @@ export const LinkExpiredPromptModal: React.FC<LinkExpiredPromptModalProps> = ({
 }) => {
   if (!isOpen || !item) return null;
 
-  const progressPercent = Math.round(item.progressPercentage || 0);
+  const pct = Math.min(100, Math.max(0, Math.round(item.progressPercentage || 0)));
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onDismiss} titleId="link-expired-title" maxWidthClass="max-w-[460px]">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
+    <ModalDialog isOpen={isOpen} onClose={onDismiss} titleId="link-expired-title" maxWidthClass="w-[460px]">
+      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#FBBF24] shrink-0">
-            <AlertTriangle className="w-4 h-4 stroke-[2.2]" />
-          </div>
-          <h1 id="link-expired-title" className="text-sm font-semibold text-[#F4F4F5]">
-            Link Expired or Server Rejected
+          <span className="w-6 h-6 rounded-[6px] bg-[#2E1A00] border border-[#D97706]/65 flex items-center justify-center text-[#FBBF24]">
+            <AlertTriangle size={13} strokeWidth={1.8} />
+          </span>
+          <h1 id="link-expired-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+            Link Expired or Rejected
           </h1>
         </div>
         <button
           type="button"
           onClick={onDismiss}
-          aria-label="Close expired link dialog"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
+          aria-label="Close"
+          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X className="w-4 h-4" />
+          <X size={14} />
         </button>
       </div>
 
-      <div className="p-5 space-y-3.5">
-        <div className="bg-[#18181B] border border-[#27272A] rounded-xl p-3 space-y-2">
-          <div className="text-[13px] font-semibold text-[#F4F4F5] truncate" title={item.fileName}>
-            {truncateFileName(item.fileName, 40)}
+      <div className="p-5 flex flex-col gap-3">
+        {/* Saved Progress Card */}
+        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-2">
+          <div className="text-[13px] font-medium text-[#F4F4F5] truncate" title={item.fileName}>
+            {truncateFileName(item.fileName, 46)}
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#A1A1AA]">
-            <span>
-              {formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}
+          <div className="flex items-center justify-between font-mono text-[11.5px]">
+            <span className="text-[#A1A1AA]">
+              {formatBytes(item.downloadedSize)} /{' '}
+              {item.totalSize > 0 ? formatBytes(item.totalSize) : 'Unknown'}
             </span>
-            <span className="font-semibold text-[#60A5FA]">{progressPercent}% saved</span>
+            <span className="text-[#FBBF24]">{pct}% saved</span>
           </div>
-          <div className="w-full h-1.5 bg-[#686873] rounded-full overflow-hidden">
-            <div
-              className="h-full bg-[#F59E0B] rounded-full"
-              style={{ width: `${progressPercent}%` }}
-            />
+          <div className="w-full h-1 rounded-full bg-[#686873] overflow-hidden">
+            <div className="h-full rounded-full bg-[#F59E0B]" style={{ width: `${pct}%` }} />
           </div>
         </div>
 
-        {errorMessage && (
-          <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg p-2.5 text-[11px] text-[#F87171] font-mono">
-            {errorMessage}
-          </div>
-        )}
-
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#2563EB]/10 border border-[#2563EB]/30 text-[#93C5FD] text-xs">
-          <ShieldCheck className="w-4 h-4 text-[#60A5FA] shrink-0" />
-          <span>Refresh the download address while keeping {progressPercent}% progress.</span>
+        {/* Error Strip */}
+        <div className="rounded-[8px] bg-[#2C0B0E] border border-[#DC2626]/70 px-3 py-2 flex items-center gap-2 font-mono text-[11.5px] text-[#F87171]">
+          <AlertCircle size={13} className="shrink-0" />
+          <span className="truncate">
+            {errorMessage || 'HTTP 403 Forbidden · Temporary link token expired'}
+          </span>
         </div>
       </div>
 
-      <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-between">
+      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={onDismiss}
-          className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+          className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium"
         >
           Close
         </button>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              onRetry(item.id);
-              onDismiss();
-            }}
-            className="h-8 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[#F4F4F5] text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Retry</span>
-          </button>
-
-          <button
-            type="button"
-            autoFocus
-            onClick={() => {
-              onRefreshClick(item);
-              onDismiss();
-            }}
-            className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh Address…</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onRetry(item.id);
+            onDismiss();
+          }}
+          className="rheow-btn-secondary h-8 px-3 text-[12px] font-medium flex items-center gap-1.5"
+        >
+          <RotateCcw size={12} />
+          <span>Retry</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onRefreshClick(item)}
+          className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5"
+        >
+          <RefreshCw size={12} />
+          <span>Refresh Address...</span>
+        </button>
       </div>
     </ModalDialog>
   );

@@ -8,19 +8,16 @@ import {
   Pause,
   Play,
   RotateCcw,
-  RotateCw,
-  XCircle,
   Trash2,
-  FileX,
   Info,
   RefreshCw,
   Gauge,
   FolderInput,
+  XCircle,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import type { QueueRecord } from '../types/settings';
-import { truncateFileName, formatBytes } from '../utils/format';
-import { APPLE_SNAPPY, POPOVER_VARIANTS } from '../utils/motion';
+import { springSnappy, POPOVER_VARIANTS } from '../utils/motion';
 
 export interface ContextMenuPosition {
   x: number;
@@ -45,6 +42,10 @@ interface DownloadContextMenuProps {
   onMoveToQueue?: (ids: string[], queueId: string) => void;
 }
 
+/**
+ * Floating Row Context Menu matching FigCraft `01B` (`WC_01B_Hero_Synced.png`):
+ * `bg-[#1F1F24]/96 backdrop-blur-xl border-[#52525B] rounded-[12px] p-1.5 shadow-2xl`.
+ */
 export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   item,
   position,
@@ -64,323 +65,267 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
-
-  const MENU_WIDTH = 236;
-  const MENU_HEIGHT = 390;
-  const padding = 8;
-  const coords = {
-    x:
-      typeof window !== 'undefined'
-        ? Math.max(padding, Math.min(position.x, window.innerWidth - MENU_WIDTH - padding))
-        : position.x,
-    y:
-      typeof window !== 'undefined'
-        ? Math.max(padding, Math.min(position.y, window.innerHeight - MENU_HEIGHT - padding))
-        : position.y,
-  };
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-
-    const handleDismissScroll = () => {
-      onClose();
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-
-      if (menuRef.current && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        event.preventDefault();
-        const focusableButtons = Array.from(
-          menuRef.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
-        );
-        if (focusableButtons.length === 0) return;
-
-        const currentIndex = focusableButtons.indexOf(document.activeElement as HTMLButtonElement);
-        let nextIndex = 0;
-
-        if (event.key === 'ArrowDown') {
-          nextIndex =
-            currentIndex >= 0 && currentIndex < focusableButtons.length - 1 ? currentIndex + 1 : 0;
-        } else {
-          nextIndex = currentIndex > 0 ? currentIndex - 1 : focusableButtons.length - 1;
-        }
-
-        focusableButtons[nextIndex]?.focus();
-      }
-    };
-
-    window.addEventListener('pointerdown', handleClickOutside);
-    window.addEventListener('scroll', handleDismissScroll, true);
-    window.addEventListener('resize', handleDismissScroll);
-    window.addEventListener('keydown', handleKeyDown);
-
-    const firstBtn = menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
-    firstBtn?.focus();
-
-    return () => {
-      window.removeEventListener('pointerdown', handleClickOutside);
-      window.removeEventListener('scroll', handleDismissScroll, true);
-      window.removeEventListener('resize', handleDismissScroll);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [onClose]);
-
-  const handleCopyLink = () => {
-    onCopyUrl(item.url);
-    setCopied(true);
-    setTimeout(() => {
-      setCopied(false);
-      onClose();
-    }, 450);
-  };
+  const [showQueuePicker, setShowQueuePicker] = useState(false);
 
   const isCompleted = item.status === 'completed';
   const isDownloading = item.status === 'downloading';
-  const isQueued = item.status === 'queued';
   const isPaused = item.status === 'paused';
   const isError = item.status === 'error';
-  const canCancel = isDownloading || isQueued || isPaused;
+  const isCancelled = item.status === 'cancelled';
+  const isQueued = item.status === 'queued';
 
-  const otherQueues = queues.filter((q) => q.id !== (item.queueId || 'main'));
+  const menuWidth = 224;
+  const estHeight = 310;
+  const clampedX = Math.max(8, Math.min(position.x, window.innerWidth - menuWidth - 8));
+  const clampedY = Math.max(8, Math.min(position.y, window.innerHeight - estHeight - 8));
+
+  useEffect(() => {
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClose]);
+
+  const itemCls =
+    'w-full h-8 px-2.5 rounded-[6px] text-[12.5px] font-medium text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2.5 transition-colors text-left';
 
   return (
     <motion.div
       ref={menuRef}
       role="menu"
-      aria-label={`Actions for ${item.fileName}`}
-      tabIndex={-1}
       variants={POPOVER_VARIANTS}
       initial="initial"
       animate="animate"
-      transition={APPLE_SNAPPY}
-      style={{ left: `${coords.x}px`, top: `${coords.y}px` }}
-      className="fixed z-50 w-[236px] bg-[#18181B] border border-[#3F3F46] rounded-xl shadow-[0_18px_40px_rgba(0,0,0,0.65)] p-1 text-xs select-none focus:outline-none"
-      onClick={(e) => e.stopPropagation()}
+      exit="exit"
+      transition={springSnappy}
+      style={{
+        position: 'fixed',
+        left: clampedX,
+        top: clampedY,
+        width: menuWidth,
+        transformOrigin: 'top left',
+      }}
+      className="z-50 rounded-[12px] bg-[#1F1F24]/96 backdrop-blur-xl border border-[#52525B] p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.08)] select-none"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="px-2.5 py-1.5 border-b border-[#27272A] mb-1">
-        <div className="text-[12px] font-semibold text-[#F4F4F5] truncate" title={item.fileName}>
-          {truncateFileName(item.fileName, 26)}
-        </div>
-        <div className="text-[10px] text-[#71717A] flex items-center gap-1.5 font-mono tabular-nums mt-0.5">
-          <span>
-            {formatBytes(item.downloadedSize)} / {formatBytes(item.totalSize)}
-          </span>
-          <span>•</span>
-          <span className="capitalize">{item.status}</span>
-        </div>
-      </div>
-
-      {onViewDetails && (
-        <MenuItem
-          icon={<Info className="w-3.5 h-3.5 stroke-[2] text-[#60A5FA]" />}
-          label="Show Details Panel"
-          onClick={() => {
-            onViewDetails(item);
-            onClose();
-          }}
-        />
-      )}
-
-      <MenuItem
-        icon={<FileText className="w-3.5 h-3.5 stroke-[2]" />}
-        label="Open File"
-        disabled={!isCompleted}
-        onClick={() => {
-          onOpenFile(item.destinationPath);
-          onClose();
-        }}
-      />
-
-      <MenuItem
-        icon={<FolderOpen className="w-3.5 h-3.5 stroke-[2]" />}
-        label="Show in Folder"
-        onClick={() => {
-          onOpenFolder(item.destinationPath);
-          onClose();
-        }}
-      />
-
-      <MenuItem
-        icon={
-          copied ? (
-            <Check className="w-3.5 h-3.5 stroke-[2.2] text-[#34D399]" />
-          ) : (
-            <Copy className="w-3.5 h-3.5 stroke-[2]" />
-          )
-        }
-        label={copied ? 'Copied!' : 'Copy Download Link'}
-        onClick={handleCopyLink}
-      />
-
-      <div className="h-[1px] bg-[#27272A] my-1" role="separator" />
-
-      {isDownloading ? (
-        <MenuItem
-          icon={<Pause className="w-3.5 h-3.5 stroke-[2.2]" />}
-          label="Pause Download"
-          onClick={() => {
-            onPauseToggle(item.id);
-            onClose();
-          }}
-        />
-      ) : isError ? (
-        <MenuItem
-          icon={<RotateCcw className="w-3.5 h-3.5 stroke-[2.2] text-[#FBBF24]" />}
-          label="Retry Download"
-          onClick={() => {
-            onPauseToggle(item.id);
-            onClose();
-          }}
-        />
-      ) : isCompleted ? (
-        <MenuItem
-          icon={<Play className="w-3.5 h-3.5 stroke-[2.2]" />}
-          label="Resume Download"
-          disabled={true}
-          onClick={() => {}}
-        />
-      ) : (
-        <MenuItem
-          icon={<Play className="w-3.5 h-3.5 stroke-[2.2] text-[#60A5FA]" />}
-          label="Resume Download"
-          onClick={() => {
-            onPauseToggle(item.id);
-            onClose();
-          }}
-        />
-      )}
-
-      <MenuItem
-        icon={<RotateCw className="w-3.5 h-3.5 stroke-[2]" />}
-        label="Redownload from Beginning"
-        onClick={() => {
-          onRedownload(item.id);
-          onClose();
-        }}
-      />
-
-      {!isCompleted && onLimitSpeed && (
-        <MenuItem
-          icon={<Gauge className="w-3.5 h-3.5 stroke-[2] text-[#FBBF24]" />}
-          label={
-            item.speedLimitKb && item.speedLimitKb > 0
-              ? `Speed Limit (${item.speedLimitKb} KB/s)...`
-              : 'Set Speed Limit...'
-          }
-          onClick={() => {
-            onLimitSpeed(item);
-            onClose();
-          }}
-        />
-      )}
-
+      {/* Refresh Download Link — highlighted blue when error/paused/expired */}
       {onRefreshLink && !isCompleted && (
-        <MenuItem
-          icon={<RefreshCw className="w-3.5 h-3.5 stroke-[2] text-[#60A5FA]" />}
-          label="Refresh Download Address..."
+        <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             onRefreshLink(item);
             onClose();
           }}
-        />
+          className={`w-full h-8 px-2.5 rounded-[6px] text-[12.5px] font-medium hover:bg-[#27272D] flex items-center gap-2.5 transition-colors text-left ${
+            isError ? 'text-[#60A5FA]' : 'text-[#F4F4F5]'
+          }`}
+        >
+          <RefreshCw size={13} className={isError ? 'text-[#60A5FA]' : 'text-[#A1A1AA]'} />
+          <span>Refresh Download Link...</span>
+        </button>
       )}
 
-      {onMoveToQueue && otherQueues.length > 0 && !isCompleted && (
-        <>
-          <div className="h-[1px] bg-[#27272A] my-1" role="separator" />
-          {otherQueues.slice(0, 3).map((q) => (
-            <MenuItem
-              key={q.id}
-              icon={<FolderInput className="w-3.5 h-3.5 stroke-[2] text-[#A78BFA]" />}
-              label={`Move to ${q.name}`}
-              onClick={() => {
-                onMoveToQueue([item.id], q.id);
-                onClose();
-              }}
-            />
-          ))}
-        </>
+      {/* Primary Pause / Resume / Redownload */}
+      {isDownloading && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onPauseToggle(item.id);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <Pause size={13} className="text-[#A1A1AA]" />
+          <span>Pause Download</span>
+        </button>
       )}
 
-      {canCancel && (
-        <MenuItem
-          icon={<XCircle className="w-3.5 h-3.5 stroke-[2] text-[#FBBF24]" />}
-          label="Cancel Download"
+      {(isPaused || isQueued || isError) && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onPauseToggle(item.id);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <Play size={13} className="text-[#A1A1AA]" />
+          <span>Resume Download</span>
+        </button>
+      )}
+
+      {(isCompleted || isCancelled) && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onRedownload(item.id);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <RotateCcw size={13} className="text-[#A1A1AA]" />
+          <span>Download Again</span>
+        </button>
+      )}
+
+      {onLimitSpeed && !isCompleted && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onLimitSpeed(item);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <Gauge size={13} className="text-[#A1A1AA]" />
+          <span>Limit Speed...</span>
+        </button>
+      )}
+
+      {isCompleted && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onOpenFile(item.destinationPath);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <FileText size={13} className="text-[#A1A1AA]" />
+          <span>Open File</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onOpenFolder(item.destinationPath);
+          onClose();
+        }}
+        className={itemCls}
+      >
+        <FolderOpen size={13} className="text-[#A1A1AA]" />
+        <span>Open Containing Folder</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onCopyUrl(item.url);
+          setCopied(true);
+          window.setTimeout(() => onClose(), 180);
+        }}
+        className={itemCls}
+      >
+        {copied ? (
+          <Check size={13} className="text-[#34D399]" />
+        ) : (
+          <Copy size={13} className="text-[#A1A1AA]" />
+        )}
+        <span>{copied ? 'Copied URL' : 'Copy Source URL'}</span>
+      </button>
+
+      {onMoveToQueue && queues.length > 1 && (
+        <div className="relative">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => setShowQueuePicker((v) => !v)}
+            className={`${itemCls} justify-between`}
+          >
+            <span className="flex items-center gap-2.5">
+              <FolderInput size={13} className="text-[#A1A1AA]" />
+              <span>Move to Queue</span>
+            </span>
+            <span className="text-[11px] text-[#8B8B94]">▸</span>
+          </button>
+          {showQueuePicker && (
+            <div className="mt-1 ml-2 pl-2 border-l border-[#34343D] flex flex-col gap-0.5">
+              {queues.map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => {
+                    onMoveToQueue([item.id], q.id);
+                    onClose();
+                  }}
+                  className={`h-7 px-2 rounded-[5px] text-[12px] flex items-center justify-between hover:bg-[#27272D] ${
+                    (item.queueId || 'main') === q.id
+                      ? 'text-[#60A5FA] font-medium'
+                      : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                  }`}
+                >
+                  <span className="truncate">{q.name}</span>
+                  {(item.queueId || 'main') === q.id && <Check size={11} />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {onViewDetails && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onViewDetails(item);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <Info size={13} className="text-[#A1A1AA]" />
+          <span>Properties & Segments</span>
+        </button>
+      )}
+
+      {(isDownloading || isPaused || isQueued) && (
+        <button
+          type="button"
+          role="menuitem"
           onClick={() => {
             onCancel(item.id);
             onClose();
           }}
-        />
+          className={itemCls}
+        >
+          <XCircle size={13} className="text-[#A1A1AA]" />
+          <span>Cancel Transfer</span>
+        </button>
       )}
 
-      <div className="h-[1px] bg-[#27272A] my-1" role="separator" />
+      <div className="h-px bg-[#242429] my-1.5" />
 
-      <MenuItem
-        icon={<Trash2 className="w-3.5 h-3.5 stroke-[2]" />}
-        label="Remove from List"
-        tone="danger"
+      <button
+        type="button"
+        role="menuitem"
         onClick={() => {
           onDelete(item.id, false);
           onClose();
         }}
-      />
-
-      <MenuItem
-        icon={<FileX className="w-3.5 h-3.5 stroke-[2]" />}
-        label="Delete File from Disk"
-        tone="danger"
-        onClick={() => {
-          onDelete(item.id, true);
-          onClose();
-        }}
-      />
+        className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] font-medium text-[#F87171] hover:bg-[#2C0B0E] flex items-center gap-2.5 transition-colors text-left"
+      >
+        <Trash2 size={13} className="text-[#F87171]" />
+        <span>Delete Download...</span>
+      </button>
     </motion.div>
-  );
-};
-
-interface MenuItemProps {
-  icon: React.ReactNode;
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  tone?: 'normal' | 'danger';
-}
-
-const MenuItem: React.FC<MenuItemProps> = ({
-  icon,
-  label,
-  onClick,
-  disabled = false,
-  tone = 'normal',
-}) => {
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      disabled={disabled}
-      onClick={onClick}
-      className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[7px] text-left text-[12px] font-medium transition-colors cursor-pointer select-none focus:outline-none ${
-        disabled
-          ? 'text-[#71717A] cursor-not-allowed opacity-45'
-          : tone === 'danger'
-          ? 'text-[#A1A1AA] hover:text-[#F87171] hover:bg-[#EF4444]/15 focus:bg-[#EF4444]/15 focus:text-[#F87171]'
-          : 'text-[#F4F4F5] hover:bg-[#27272D] focus:bg-[#27272D]'
-      }`}
-    >
-      <span className="w-4 h-4 flex items-center justify-center shrink-0 text-[#A1A1AA]">
-        {icon}
-      </span>
-      <span className="truncate">{label}</span>
-    </button>
   );
 };

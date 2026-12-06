@@ -1,315 +1,280 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
-
-/* Self-hosted fonts: the app must render correctly offline, and the production
-   Content Security Policy forbids loading stylesheets from fonts.googleapis.com. */
+/* Self-hosted fonts (CSP compliant: no external CDNs) */
 @font-face {
   font-family: 'Inter';
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
   src: url('/fonts/inter-latin-var.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono-latin-var.woff2') format('woff2');
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
 }
 
 @font-face {
   font-family: 'Geist Mono';
-  font-style: normal;
-  font-weight: 400 600;
-  font-display: swap;
   src: url('/fonts/geist-mono-latin-var.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
 }
 
-@theme {
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-  --color-canvas: #09090b;
-  --color-paper: #141416;
-  --color-elevated: #1f1f24;
-  --color-ash: #27272a;
-  --color-smoke: #3f3f46;
-  --color-track: #686873;
-  --color-ink: #f4f4f5;
-  --color-ink-secondary: #a1a1aa;
-  --color-ink-muted: #71717a;
-  --color-electric-blue: #2563eb;
-
-  --radius-pill: 9999px;
-  --radius-card: 14px;
-  --radius-btn: 8px;
-  --radius-input: 8px;
-}
-
+/* Mintify Bites Design System — Semantic Dark Tokens (FigCraft 1:1) */
 :root {
-  --bg-canvas: #09090b;
-  --bg-card: #141416;
-  --bg-elevated: #1f1f24;
-  --border-subtle: #27272a;
-  --border-input: #3f3f46;
-  --progress-track: #686873;
+  color-scheme: dark;
+  accent-color: #3b82f6;
+  scrollbar-color: #52525b #141416;
+  scrollbar-width: thin;
+
+  --bg-canvas: #141416;
+  --bg-sidebar: #111113;
+  --bg-card: #18181b;
+  --bg-popover: #1f1f24;
+  --bg-secondary: #1f1f24;
+  --bg-hover: #27272d;
+
+  --border-default: #242429;
+  --border-divider: #1e1e22;
+  --border-hover: #34343d;
+  --border-control: #52525b;
+  --border-input: #71717a;
+
   --text-primary: #f4f4f5;
   --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
-  --accent-blue: #2563eb;
+  --text-muted: #8b8b94;
 
-  color-scheme: dark;
-  accent-color: #2563eb;
-  scrollbar-color: #3f3f46 #141416;
+  --accent-primary: #3b82f6;
+  --accent-cta-top: #2563eb;
+  --accent-cta-bot: #1d4ed8;
+  --accent-text: #60a5fa;
+
+  --track: #686873;
+  --track-elevated: #71717a;
+
+  --status-success: #10b981;
+  --status-warning: #f59e0b;
+  --status-danger: #ef4444;
+
+  --radius-lg: 12px;
+  --radius-md: 8px;
+  --radius-sm: 6px;
 }
 
-html, body, #root {
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  background-color: #09090b;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-optical-sizing: auto;
+  }
+
+  .font-mono,
+  code,
+  pre {
+    font-family: 'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  [role="button"],
+  select,
+  input[type="checkbox"] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Apple Design §1: instant press feedback on pointer-down */
+  button:not(:disabled):active {
+    transform: scale(0.975);
+    transition: transform 90ms ease-out;
+  }
+
+  :focus-visible {
+    outline: 2px solid #3b82f6;
+    outline-offset: 1px;
+  }
+}
+
+/* Mintify Bites Surface & Control Primitives */
+.rheow-header-glass {
+  background-color: rgba(20, 20, 22, 0.82);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid #1e1e22;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.rheow-card {
+  background-color: #18181b;
+  border: 1px solid #242429;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.rheow-card-elevated {
+  background-color: #18181b;
+  border: 1px solid #34343d;
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+}
+
+.rheow-btn-primary {
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  border: 1px solid rgba(96, 165, 250, 0.25);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.31), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: filter 120ms ease, transform 90ms ease-out;
+}
+.rheow-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.rheow-btn-secondary {
+  background-color: #1f1f24;
   color: #f4f4f5;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  overflow: hidden;
-  user-select: none;
-  -webkit-font-smoothing: antialiased;
+  border: 1px solid #52525b;
+  border-radius: 8px;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease-out;
+}
+.rheow-btn-secondary:hover:not(:disabled) {
+  background-color: #27272d;
+  border-color: #71717a;
 }
 
-/* Top-layer <dialog> scroll containment and backdrop styling */
-dialog.rheow-dialog {
-  margin: auto;
+.rheow-btn-ghost {
+  background-color: #18181b;
+  color: #a1a1aa;
+  border: 1px solid #52525b;
+  border-radius: 8px;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease-out;
+}
+.rheow-btn-ghost:hover:not(:disabled) {
+  background-color: #1f1f24;
+  color: #f4f4f5;
+  border-color: #71717a;
+}
+
+.rheow-btn-danger-soft {
+  background-color: rgba(220, 38, 38, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  border-radius: 8px;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease-out;
+}
+.rheow-btn-danger-soft:hover:not(:disabled) {
+  background-color: rgba(220, 38, 38, 0.28);
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.rheow-pill-active {
+  background-color: rgba(37, 99, 235, 0.18);
+  color: #93c5fd;
+  border: 1px solid #3b82f6;
+}
+
+.rheow-input {
+  background-color: #18181b;
+  border: 1px solid #34343d;
+  border-radius: 8px;
+  color: #f4f4f5;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.rheow-input:hover:not(:disabled) {
+  border-color: #52525b;
+}
+.rheow-input:focus {
+  outline: none;
+  border-color: #3b82f6;
+}
+
+.rheow-dialog-glass {
+  background-color: rgba(31, 31, 36, 0.96);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid #52525b;
+  border-radius: 16px;
+  box-shadow: 0 24px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Native <dialog> modal styling & scroll containment */
+dialog.rheow-modal {
   padding: 0;
   border: none;
   background: transparent;
-  color: inherit;
-  max-width: calc(100vw - 24px);
-  max-height: calc(100vh - 24px);
+  color: var(--text-primary);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  margin: auto;
   overflow: visible;
 }
 
-dialog:modal {
-  overscroll-behavior: contain;
+dialog.rheow-modal::backdrop {
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
-dialog::backdrop {
+html:has(dialog:modal) {
   overflow: hidden;
-  overscroll-behavior: contain;
-  background: rgba(0, 0, 0, 0.68);
-  backdrop-filter: blur(6px);
 }
 
-/* Progressive enhancement for CSS Anchor Positioning popovers */
+/* Viewport-aware popover progressive enhancement */
 @supports (position-area: block-end) {
-  [popover].rheow-anchored-popover {
-    inset: auto;
-    margin: 0;
-    position-area: block-end span-inline-end;
-    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  .rheow-anchor-popover {
+    position-try-fallbacks: flip-block, flip-inline;
   }
 }
 
-/* Disable Microsoft Edge & WebView2 native password reveal button (removes duplicate eye icon) */
-input::-ms-reveal,
-input::-ms-clear,
-::-ms-reveal,
-::-ms-clear {
-  display: none !important;
-  width: 0 !important;
-  height: 0 !important;
-  pointer-events: none !important;
+/* Custom dark scrollbars (scoped WebKit fallback for older engines) */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #52525b transparent;
 }
 
-/* Disable native Chromium / WebView2 date & time picker indicators and popups */
-input[type="time"]::-webkit-calendar-picker-indicator,
-input[type="date"]::-webkit-calendar-picker-indicator,
-input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-  display: none !important;
-  -webkit-appearance: none !important;
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-/* Legacy fallback scrollbars only when scrollbar-color is unsupported */
 @supports not (scrollbar-color: auto) {
-  .rheow-scrollbar,
-  * {
-    scrollbar-width: auto;
-  }
-
-  ::-webkit-scrollbar,
-  .rheow-scrollbar::-webkit-scrollbar {
+  .custom-scrollbar::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
-
-  ::-webkit-scrollbar-track,
-  .rheow-scrollbar::-webkit-scrollbar-track {
-    background: #141416;
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
   }
-
-  ::-webkit-scrollbar-thumb,
-  .rheow-scrollbar::-webkit-scrollbar-thumb {
-    background: #3f3f46;
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: #52525b;
     border-radius: 9999px;
   }
-
-  ::-webkit-scrollbar-thumb:hover,
-  .rheow-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: #52525b;
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: #71717a;
   }
 }
 
-/* Dedicated Rheow Custom Scrollbar Class */
-.rheow-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: #3f3f46 transparent;
+/* Tabular numeric enforcement */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
-/* Utility to hide scrollbars while maintaining scroll functionality */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-/* Bottom-right update notice entrance */
-@keyframes updateNoticeIn {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-/* Custom status & action micro-animations for Download Table */
-@keyframes arrowGlide {
-  0%, 100% {
-    transform: translateY(-1.5px);
-  }
-  50% {
-    transform: translateY(1.5px);
-  }
-}
-
-@keyframes statusBadgePop {
-  0% {
-    transform: scale(0.9);
-  }
-  50% {
-    transform: scale(1.08);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-@keyframes checkSpring {
-  0% {
-    transform: scale(0.4) rotate(-25deg);
-    opacity: 0;
-  }
-  65% {
-    transform: scale(1.35) rotate(6deg);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(1) rotate(0deg);
-    opacity: 1;
-  }
-}
-
-@keyframes pausePop {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.5;
-  }
-  65% {
-    transform: scale(1.25);
-    opacity: 1;
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-@keyframes spinSlow {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes completedGlow {
-  0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35);
-  }
-  70% {
-    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
-  }
-}
-
-@keyframes trashWiggle {
-  0%, 100% {
-    transform: rotate(0deg) scale(1.15);
-  }
-  25% {
-    transform: rotate(-14deg) scale(1.18);
-  }
-  75% {
-    transform: rotate(12deg) scale(1.18);
-  }
-}
-
-.animate-arrow-glide {
-  animation: arrowGlide 1.2s ease-in-out infinite;
-}
-
-.animate-status-pop {
-  animation: statusBadgePop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-check-spring {
-  animation: checkSpring 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-pause-pop {
-  animation: pausePop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-spin-slow {
-  animation: spinSlow 6s linear infinite;
-}
-
-.animate-completed-glow {
-  animation: completedGlow 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.animate-trash-wiggle {
-  animation: trashWiggle 0.4s ease-in-out infinite;
-}
-
-.animate-update-notice-in {
-  animation: updateNoticeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-/* Rheow Brand Logo Tile - tactile dark elevation */
-.rheow-logo-tile {
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
-  transition: filter 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.group:hover .rheow-logo-tile,
-.rheow-logo-tile:hover {
-  filter: drop-shadow(0 4px 12px rgba(37, 99, 235, 0.22));
-}
-
+/* Apple Design §14: Reduced Motion, Reduced Transparency, High Contrast */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -317,5 +282,35 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  button:not(:disabled):active {
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .rheow-header-glass {
+    background-color: #141416;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .rheow-dialog-glass {
+    background-color: #1f1f24;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  dialog.rheow-modal::backdrop {
+    background: rgba(0, 0, 0, 0.8);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border-default: #52525b;
+    --border-divider: #3f3f46;
+    --border-hover: #71717a;
   }
 }

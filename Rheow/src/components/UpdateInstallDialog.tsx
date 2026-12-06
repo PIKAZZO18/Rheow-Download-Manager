@@ -1,6 +1,7 @@
 import React from 'react';
-import { AlertTriangle, DownloadCloud, Pause, X } from 'lucide-react';
+import { AlertTriangle, Sparkles, Pause, X } from 'lucide-react';
 import type { UpdateState } from '../types/updater';
+import { plainReleaseNotes } from '../utils/releaseNotes';
 import { ModalDialog } from './ui/ModalDialog';
 
 interface UpdateInstallDialogProps {
@@ -10,6 +11,9 @@ interface UpdateInstallDialogProps {
   onConfirm: () => void;
 }
 
+/**
+ * `UpdateInstallDialog` matching FigCraft `06J` (`R06B_Modals_Alert_Update.png`).
+ */
 export const UpdateInstallDialog: React.FC<UpdateInstallDialogProps> = ({
   isOpen,
   state,
@@ -19,61 +23,77 @@ export const UpdateInstallDialog: React.FC<UpdateInstallDialogProps> = ({
   if (!isOpen || !state?.info) return null;
 
   const active = state.activeDownloads;
-  const countLabel = `${active} active download${active === 1 ? '' : 's'}`;
+  const noteLines = plainReleaseNotes(state.info.notes)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 4);
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="update-install-title" maxWidthClass="max-w-[440px]">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="update-install-title" maxWidthClass="w-[460px]">
+      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#FBBF24] shrink-0">
-            <AlertTriangle className="w-4 h-4 stroke-[2.2]" />
-          </div>
-          <div>
-            <h1 id="update-install-title" className="text-sm font-semibold text-[#F4F4F5]">
-              Downloads are still active
-            </h1>
-            <p className="text-[11px] text-[#71717A]">
-              Rheow {state.info.version} is ready to install
-            </p>
-          </div>
+          <span className="w-6 h-6 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 flex items-center justify-center text-[#60A5FA]">
+            <Sparkles size={13} strokeWidth={1.8} />
+          </span>
+          <h1 id="update-install-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+            Install Rheow {state.info.version}
+          </h1>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close update dialog"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
+          aria-label="Close"
+          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X className="w-4 h-4 stroke-[2.2]" />
+          <X size={14} />
         </button>
       </div>
 
-      <div className="px-5 py-4 space-y-3">
-        <p className="text-xs text-[#A1A1AA] leading-relaxed">
-          {countLabel} will be paused so Windows can replace Rheow&apos;s files.
-        </p>
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#27272A] bg-[#18181B] px-3.5 py-3">
-          <Pause className="w-4 h-4 text-[#60A5FA] stroke-[2.2] shrink-0 mt-0.5" />
-          <p className="text-[11px] text-[#A1A1AA] leading-relaxed">
-            A database backup is created first, and paused downloads can be resumed after Rheow restarts.
-          </p>
+      <div className="p-5 flex flex-col gap-3.5">
+        {active > 0 && (
+          <div className="rounded-[8px] bg-[#2E1A00]/65 border border-[#D97706]/65 px-3.5 py-2.5 flex items-start gap-2.5 text-[12px] text-[#FBBF24]">
+            <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+            <span>
+              {active} active download{active === 1 ? '' : 's'} will pause and resume automatically
+              after restart.
+            </span>
+          </div>
+        )}
+
+        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-1.5">
+          <div className="text-[12px] font-semibold text-[#F4F4F5] mb-0.5">
+            What&apos;s New in {state.info.version}
+          </div>
+          {noteLines.length > 0 ? (
+            noteLines.map((line, idx) => (
+              <p key={idx} className="text-[12px] text-[#A1A1AA] leading-snug">
+                {line.startsWith('•') || line.startsWith('-') ? line : `• ${line}`}
+              </p>
+            ))
+          ) : (
+            <p className="text-[12px] text-[#A1A1AA]">
+              Signed installer verified and ready to apply.
+            </p>
+          )}
         </div>
       </div>
 
-      <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-end gap-2">
+      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={onClose}
-          className="h-8 px-3.5 rounded-lg border border-[#27272A] bg-[#1F1F24] hover:bg-[#27272D] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+          className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
         >
           Later
         </button>
         <button
           type="button"
           onClick={onConfirm}
-          className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5"
         >
-          <DownloadCloud className="w-3.5 h-3.5 stroke-[2.2]" />
-          <span>Pause All &amp; Install</span>
+          <Pause size={12} />
+          <span>{active > 0 ? 'Pause All & Install' : 'Install & Restart'}</span>
         </button>
       </div>
     </ModalDialog>

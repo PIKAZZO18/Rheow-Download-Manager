@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { HardDrive, AlertCircle, RefreshCw, X } from 'lucide-react';
+import { HardDrive, RefreshCw, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { formatBytes, truncateFileName } from '../utils/format';
 import { ModalDialog } from './ui/ModalDialog';
@@ -19,6 +19,9 @@ interface DiskFullModalProps {
   onResume: (id: string) => Promise<void>;
 }
 
+/**
+ * `DiskFullModal` matching FigCraft `06H` (`R06B_Modals_Alert_Update.png`).
+ */
 export const DiskFullModal: React.FC<DiskFullModalProps> = ({
   isOpen,
   item,
@@ -32,7 +35,9 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
   if (!isOpen || !item) return null;
 
   const freeSpace = currentFree ?? item.freeBytes;
-  const stillNeeds = item.requiredBytes > freeSpace ? item.requiredBytes - freeSpace : 0;
+  const deficit = Math.max(0, item.requiredBytes - freeSpace);
+  const driveMatch = item.destinationPath.match(/^([A-Za-z]:)/);
+  const driveLabel = driveMatch ? `OS (${driveMatch[1]})` : 'Target Drive';
 
   const handleCheckAndResume = async () => {
     setIsChecking(true);
@@ -42,99 +47,90 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
         path: item.destinationPath,
       });
       setCurrentFree(free);
-
       if (free >= item.requiredBytes) {
         await onResume(item.id);
         onClose();
       } else {
-        const deficit = item.requiredBytes - free;
-        setStatusMessage(`Still need ${formatBytes(deficit)} more space on destination drive.`);
+        setStatusMessage(`Still need ${formatBytes(item.requiredBytes - free)} more free space.`);
       }
-    } catch {
-      setStatusMessage('Unable to verify disk space. Ensure the drive is accessible.');
+    } catch (err) {
+      setStatusMessage(String(err));
     } finally {
       setIsChecking(false);
     }
   };
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="disk-full-title" maxWidthClass="max-w-[440px]">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="disk-full-title" maxWidthClass="w-[460px]">
+      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#FBBF24] shrink-0">
-            <HardDrive className="w-4 h-4" />
-          </div>
-          <h1 id="disk-full-title" className="text-sm font-semibold text-[#F4F4F5]">
+          <span className="w-6 h-6 rounded-[6px] bg-[#2E1A00] border border-[#D97706]/65 flex items-center justify-center text-[#FBBF24]">
+            <HardDrive size={13} strokeWidth={1.8} />
+          </span>
+          <h1 id="disk-full-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
             Insufficient Disk Space
           </h1>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close disk full dialog"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
+          aria-label="Close"
+          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X className="w-4 h-4" />
+          <X size={14} />
         </button>
       </div>
 
       <div className="p-5 flex flex-col gap-3.5">
-        <div className="flex flex-col gap-1">
-          <span className="text-xs font-semibold text-[#F4F4F5] truncate" title={item.filename}>
-            {truncateFileName(item.filename, 44)}
-          </span>
-          <span className="text-[11px] font-mono text-[#71717A] truncate" title={item.destinationPath}>
+        <div className="min-w-0">
+          <div className="text-[13px] font-semibold text-[#F4F4F5] truncate">
+            {truncateFileName(item.filename, 46)}
+          </div>
+          <div className="font-mono text-[11.5px] text-[#8B8B94] truncate mt-0.5">
             {item.destinationPath}
-          </span>
+          </div>
         </div>
 
-        <div className="bg-[#18181B] border border-[#27272A] rounded-xl p-3.5 flex flex-col gap-2 text-xs">
+        {/* 3-Row Space Breakdown */}
+        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-2 text-[12.5px]">
           <div className="flex items-center justify-between">
             <span className="text-[#A1A1AA]">Required Space</span>
-            <span className="font-mono tabular-nums font-medium text-[#F4F4F5]">
-              {item.requiredBytes > 0 ? formatBytes(item.requiredBytes) : 'Unknown'}
-            </span>
+            <span className="font-mono text-[#F4F4F5]">{formatBytes(item.requiredBytes)}</span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[#A1A1AA]">Available Space</span>
-            <span className="font-mono tabular-nums font-medium text-[#FBBF24]">
-              {formatBytes(freeSpace)}
+            <span className="text-[#A1A1AA]">Available on {driveLabel}</span>
+            <span className="font-mono text-[#FBBF24]">{formatBytes(freeSpace)}</span>
+          </div>
+          <div className="h-px bg-[#1E1E22] my-0.5" />
+          <div className="flex items-center justify-between">
+            <span className="text-[#A1A1AA]">Space Deficit</span>
+            <span className="font-mono text-[#F87171]">
+              {deficit > 0 ? `-${formatBytes(deficit)}` : '0 B'}
             </span>
           </div>
-          {stillNeeds > 0 && (
-            <div className="pt-2 border-t border-[#27272A] flex items-center justify-between">
-              <span className="text-[#A1A1AA]">Deficit</span>
-              <span className="font-mono tabular-nums font-semibold text-[#F87171]">
-                -{formatBytes(stillNeeds)}
-              </span>
-            </div>
-          )}
         </div>
 
         {statusMessage && (
-          <div className="flex items-center gap-2 p-2.5 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#F87171]">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{statusMessage}</span>
-          </div>
+          <p className="text-[12px] text-[#FBBF24]">{statusMessage}</p>
         )}
       </div>
 
-      <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-end gap-2">
+      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
         <button
           type="button"
           onClick={onClose}
-          className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+          className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
         >
           Close
         </button>
         <button
           type="button"
-          onClick={() => void handleCheckAndResume()}
           disabled={isChecking}
-          className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+          onClick={() => void handleCheckAndResume()}
+          className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
-          <span>Check Space &amp; Resume</span>
+          <RefreshCw size={12} className={isChecking ? 'animate-spin' : ''} />
+          <span>Check Space & Resume</span>
         </button>
       </div>
     </ModalDialog>

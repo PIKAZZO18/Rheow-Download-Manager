@@ -6,25 +6,20 @@ import {
   Trash2,
   X,
   Check,
-  AlertTriangle,
+  AlertCircle,
   Loader2,
   FolderOpen,
   ArrowRight,
-  ArrowLeft,
-  Archive,
-  Terminal,
-  Film,
-  FileText,
-  Music,
-  FolderArchive,
-  Play,
   Clock,
+  Download,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { DownloadCategory } from '../types/download';
-import type { QueueRecord } from '../types/settings';
+import { resolveCategoryPathPreview, type QueueRecord } from '../types/settings';
 import { formatBytes, truncateFileName } from '../utils/format';
 import { ModalDialog } from './ui/ModalDialog';
+import { FileTypeBadge } from './ui/FileTypeBadge';
 
 export interface BatchItem {
   id: string;
@@ -75,28 +70,26 @@ function guessCategory(filename: string): DownloadCategory {
   return 'Other';
 }
 
-function getCategoryIcon(cat: DownloadCategory) {
-  switch (cat) {
-    case 'Compressed':
-      return <Archive className="w-3.5 h-3.5 text-[#A78BFA] stroke-[2]" />;
-    case 'Programs':
-      return <Terminal className="w-3.5 h-3.5 text-[#60A5FA] stroke-[2]" />;
-    case 'Video':
-      return <Film className="w-3.5 h-3.5 text-[#FB923C] stroke-[2]" />;
-    case 'Documents':
-      return <FileText className="w-3.5 h-3.5 text-[#34D399] stroke-[2]" />;
-    case 'Music':
-      return <Music className="w-3.5 h-3.5 text-[#22D3EE] stroke-[2]" />;
-    default:
-      return <FolderArchive className="w-3.5 h-3.5 text-[#A1A1AA] stroke-[2]" />;
+function filenameFromUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const seg = u.pathname.split('/').filter(Boolean).pop();
+    if (seg) return decodeURIComponent(seg);
+  } catch {
+    // Ignore
   }
+  return 'download.bin';
 }
 
+/**
+ * `BatchAddModal` matching FigCraft `06K` (Step 1 Input) & `06C` (Step 2 Review)
+ * (`M03_Modals_Extra1.png` & `R06A_Modals_Add_Setup.png`): zero tip/callout clutter.
+ */
 export const BatchAddModal: React.FC<BatchAddModalProps> = ({
   isOpen,
   onClose,
-  defaultDownloadPath,
-  categorySubfolders = {},
+  defaultDownloadPath = '',
+  categorySubfolders,
   connectionTimeoutSeconds = 30,
   initialUrls,
   queues = [],
@@ -106,483 +99,419 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
   const [step, setStep] = useState<'input' | 'review'>('input');
   const [rawText, setRawText] = useState('');
   const [items, setItems] = useState<BatchItem[]>([]);
-  const [startImmediately, setStartImmediately] = useState(true);
+  const [customBasePath, setCustomBasePath] = useState<string>('');
   const [selectedQueueId, setSelectedQueueId] = useState(defaultQueueId);
-  const [customBasePath, setCustomBasePath] = useState<string | undefined>(defaultDownloadPath);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [freeDiskBytes, setFreeDiskBytes] = useState<number | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const targetDir = customBasePath || defaultDownloadPath || '';
-    if (!targetDir.trim() || step !== 'review') {
-      setFreeDiskBytes(null);
-      return;
+    if (!isOpen) return;
+    setStep('input');
+    setCustomBasePath('');
+    setSelectedQueueId(defaultQueueId);
+    setSubmitting(false);
+    if (initialUrls && initialUrls.length > 0) {
+      setRawText(initialUrls.join('\n'));
+    } else {
+      setRawText('');
     }
-    let cancelled = false;
-    invoke<number>('get_free_disk_space', { path: targetDir.trim() })
-      .then((free) => {
-        if (!cancelled) setFreeDiskBytes(free);
-      })
-      .catch(() => {
-        if (!cancelled) setFreeDiskBytes(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [customBasePath, defaultDownloadPath, step]);
+  }, [isOpen, initialUrls, defaultQueueId]);
+
+  const targetDir = customBasePath || defaultDownloadPath || 'C:\\Users\\USER\\Downloads\\Rheow';
 
   useEffect(() => {
-    if (isOpen) {
-      setCustomBasePath(defaultDownloadPath);
-      setSelectedQueueId(defaultQueueId || 'main');
-      setStep('input');
-      setRawText(initialUrls && initialUrls.length > 0 ? initialUrls.join('\n') : '');
-      setItems([]);
-      setIsSubmitting(false);
-    }
-  }, [isOpen, defaultDownloadPath, defaultQueueId, initialUrls]);
+    if (!isOpen || step !== 'review') return;
+    let active = true;
+    invoke<number>('get_free_disk_space', { path: targetDir })
+      .then((free) => {
+        if (active) setFreeDiskBytes(free);
+      })
+      .catch(() => {
+        if (active) setFreeDiskBytes(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, step, targetDir]);
 
   if (!isOpen) return null;
 
   const detectedUrls = parseUrls(rawText);
 
-  const handlePasteClipboard = async () => {
-    try {
-      const nativeText = await invoke<string>('read_clipboard_text');
-      if (nativeText) {
-        setRawText((prev) => (prev ? `${prev}\n${nativeText}` : nativeText));
-        return;
-      }
-    } catch {}
-
-    try {
-      if (navigator.clipboard?.readText) {
-        const text = await navigator.clipboard.readText();
-        if (text) setRawText((prev) => (prev ? `${prev}\n${text}` : text));
-      }
-    } catch {}
+  const buildPath = (cat: DownloadCategory, name: string, baseOverride?: string) => {
+    const base = baseOverride || customBasePath;
+    if (base) {
+      return `${base.replace(/[\\/]+$/, '')}\\${name}`;
+    }
+    return resolveCategoryPathPreview(
+      defaultDownloadPath || 'C:\\Users\\USER\\Downloads\\Rheow',
+      cat,
+      name,
+      categorySubfolders
+    );
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePasteClipboard = async () => {
+    try {
+      let clip = '';
+      try {
+        clip = await invoke<string>('read_clipboard_text');
+      } catch {
+        clip = await navigator.clipboard.readText();
+      }
+      if (clip) {
+        setRawText((prev) => (prev.trim() ? `${prev.trim()}\n${clip}` : clip));
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleImportTxt = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (content) setRawText((prev) => (prev ? `${prev}\n${content}` : content));
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      if (content) setRawText((prev) => (prev.trim() ? `${prev.trim()}\n${content}` : content));
     };
     reader.readAsText(file);
     e.target.value = '';
   };
 
-  const handleProbeAndReview = async () => {
+  const handleReviewAndProbe = async () => {
     if (detectedUrls.length === 0) return;
-
-    const initialItems: BatchItem[] = detectedUrls.map((url, index) => {
-      let initialName = `download_${index + 1}`;
-      try {
-        const parsed = new URL(url);
-        const segments = parsed.pathname.split('/').filter(Boolean);
-        if (segments.length > 0) {
-          initialName = decodeURIComponent(segments[segments.length - 1]);
-        }
-      } catch {}
-
+    const initialItems: BatchItem[] = detectedUrls.map((url, idx) => {
+      const name = filenameFromUrl(url);
+      const cat = guessCategory(name);
       return {
-        id: `batch-${Date.now()}-${index}`,
+        id: `batch-${idx}-${Date.now()}`,
         url,
-        filename: initialName,
-        category: guessCategory(initialName),
+        filename: name,
+        category: cat,
         totalSize: 0,
         supportsRange: true,
-        destinationPath: '',
+        destinationPath: buildPath(cat, name),
         status: 'probing',
         selected: true,
       };
     });
-
     setItems(initialItems);
     setStep('review');
 
-    const probeItem = async (item: BatchItem) => {
-      try {
-        const probeRes = await invoke<{
-          filename: string;
-          total_size: number;
-          supports_range: boolean;
-          etag?: string;
-          last_modified?: string;
-        }>('probe_download', {
-          url: item.url,
-          timeoutSeconds: connectionTimeoutSeconds,
-        });
-
-        const cat = guessCategory(probeRes.filename || item.filename);
-        let dest = '';
+    // Probe concurrently in small chunks
+    await Promise.all(
+      initialItems.map(async (entry) => {
         try {
-          dest = await invoke<string>('get_default_destination', {
-            category: cat,
-            filename: probeRes.filename || item.filename,
-            basePath: customBasePath,
-            categorySubfolders,
+          const res = await invoke<{
+            filename: string;
+            category: string;
+            total_size: number;
+            supports_range: boolean;
+            etag?: string;
+            last_modified?: string;
+          }>('probe_url', {
+            url: entry.url,
+            cookie: null,
+            referer: null,
+            timeoutSeconds: connectionTimeoutSeconds,
           });
-        } catch {}
-
-        setItems((prev) =>
-          prev.map((i) =>
-            i.id === item.id
-              ? {
-                  ...i,
-                  filename: probeRes.filename || item.filename,
-                  totalSize: probeRes.total_size || 0,
-                  supportsRange: probeRes.supports_range,
-                  category: cat,
-                  destinationPath: dest,
-                  status: 'ready',
-                  etag: probeRes.etag,
-                  lastModified: probeRes.last_modified,
-                }
-              : i
-          )
-        );
-      } catch (err: any) {
-        let dest = '';
-        try {
-          dest = await invoke<string>('get_default_destination', {
-            category: item.category,
-            filename: item.filename,
-            basePath: customBasePath,
-            categorySubfolders,
-          });
-        } catch {}
-
-        setItems((prev) =>
-          prev.map((i) =>
-            i.id === item.id
-              ? {
-                  ...i,
-                  destinationPath: dest,
-                  status: 'ready',
-                  errorMessage: typeof err === 'string' ? err : 'Header unavailable',
-                }
-              : i
-          )
-        );
-      }
-    };
-
-    const queue = [...initialItems];
-    const workers = Array.from({ length: 4 }, async () => {
-      while (queue.length > 0) {
-        const next = queue.shift();
-        if (next) await probeItem(next);
-      }
-    });
-    await Promise.allSettled(workers);
+          const resolvedName = res.filename || entry.filename;
+          const cat = (['Programs', 'Compressed', 'Video', 'Documents', 'Music', 'Other'].find(
+            (c) => c.toLowerCase() === (res.category || '').toLowerCase()
+          ) || entry.category) as DownloadCategory;
+          setItems((prev) =>
+            prev.map((it) =>
+              it.id === entry.id
+                ? {
+                    ...it,
+                    filename: resolvedName,
+                    category: cat,
+                    totalSize: res.total_size || 0,
+                    supportsRange: res.supports_range !== false,
+                    destinationPath: buildPath(cat, resolvedName),
+                    etag: res.etag,
+                    lastModified: res.last_modified,
+                    status: 'ready',
+                  }
+                : it
+            )
+          );
+        } catch (err) {
+          setItems((prev) =>
+            prev.map((it) =>
+              it.id === entry.id
+                ? { ...it, status: 'error', errorMessage: String(err) }
+                : it
+            )
+          );
+        }
+      })
+    );
   };
 
   const handleChangeFolder = async () => {
     try {
-      const selected = await invoke<string | null>('pick_destination_folder', {
-        defaultPath: customBasePath,
+      const selected = await openDialog({
+        directory: true,
+        multiple: false,
+        defaultPath: targetDir || undefined,
       });
-      if (selected) {
+      if (typeof selected === 'string' && selected.trim()) {
         setCustomBasePath(selected);
         setItems((prev) =>
-          prev.map((item) => ({
-            ...item,
-            destinationPath: `${selected}\\${item.filename}`,
+          prev.map((it) => ({
+            ...it,
+            destinationPath: buildPath(it.category, it.filename, selected),
           }))
         );
       }
-    } catch {}
-  };
-
-  const handleSubmit = async () => {
-    const selectedItems = items.filter((i) => i.selected);
-    if (selectedItems.length === 0) return;
-
-    setIsSubmitting(true);
-    try {
-      await onConfirmBatch(selectedItems, startImmediately, selectedQueueId || 'main');
-      onClose();
-    } finally {
-      setIsSubmitting(false);
+    } catch {
+      // Ignore
     }
   };
 
-  const selectedCount = items.filter((i) => i.selected).length;
-  const totalBytesSelected = items
-    .filter((i) => i.selected)
-    .reduce((sum, i) => sum + Math.max(0, i.totalSize), 0);
-  const insufficientSpace =
-    freeDiskBytes !== null && totalBytesSelected > 0 && totalBytesSelected > freeDiskBytes;
+  const selectedItems = items.filter((it) => it.selected);
+  const selectedTotalBytes = selectedItems.reduce((sum, it) => sum + (it.totalSize || 0), 0);
+  const isInsufficientDisk =
+    freeDiskBytes !== null && selectedTotalBytes > 0 && freeDiskBytes < selectedTotalBytes;
+
+  const handleConfirm = async (startImmediately: boolean) => {
+    if (selectedItems.length === 0 || isInsufficientDisk) return;
+    setSubmitting(true);
+    try {
+      await onConfirmBatch(selectedItems, startImmediately, selectedQueueId);
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="batch-add-title" maxWidthClass="max-w-[700px]">
-      <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="batch-add-title"
+      maxWidthClass={step === 'review' ? 'w-[700px]' : 'w-[580px]'}
+    >
+      {/* Header */}
+      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-[#2563EB]/15 border border-[#2563EB]/30 flex items-center justify-center text-[#60A5FA] shrink-0">
-            <ListPlus className="w-4 h-4 stroke-[2.2]" />
-          </div>
-          <div>
-            <h1 id="batch-add-title" className="text-sm font-semibold text-[#F4F4F5]">
-              {step === 'input' ? 'Batch URL Import' : 'Review Batch Downloads'}
-            </h1>
-            {step === 'review' && (
-              <p className="text-[11px] font-mono tabular-nums text-[#71717A]">
-                {selectedCount} of {items.length} selected • {formatBytes(totalBytesSelected)}
-              </p>
-            )}
-          </div>
+          <span className="w-6 h-6 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 flex items-center justify-center text-[#60A5FA]">
+            <ListPlus size={13} strokeWidth={1.8} />
+          </span>
+          <h1 id="batch-add-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+            {step === 'input' ? 'Add Batch Downloads' : 'Review Batch Downloads'}
+          </h1>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close batch import"
-          className="w-7 h-7 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24] cursor-pointer"
+          aria-label="Close"
+          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X className="w-4 h-4" />
+          <X size={14} />
         </button>
       </div>
 
       {step === 'input' ? (
-        <div className="p-5 flex flex-col gap-3.5 max-h-[70vh] overflow-y-auto">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handlePasteClipboard}
-                className="h-8 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#F4F4F5] flex items-center gap-1.5 cursor-pointer"
-              >
-                <ClipboardPaste className="w-3.5 h-3.5 text-[#60A5FA]" />
-                <span>Paste Clipboard</span>
-              </button>
+        /* Step 1 (`06K`) */
+        <>
+          <div className="p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handlePasteClipboard()}
+                  className="rheow-btn-ghost h-7 px-2.5 text-[11.5px] font-medium flex items-center gap-1.5"
+                >
+                  <ClipboardPaste size={12} />
+                  <span>Paste Clipboard</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="rheow-btn-ghost h-7 px-2.5 text-[11.5px] font-medium flex items-center gap-1.5"
+                >
+                  <Upload size={12} />
+                  <span>Import .txt</span>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".txt,.csv,text/plain"
+                  className="hidden"
+                  onChange={handleImportTxt}
+                />
+              </div>
 
-              <input
-                type="file"
-                ref={fileInputRef}
-                accept=".txt,.m3u,.csv"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="h-8 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#F4F4F5] flex items-center gap-1.5 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5 text-[#A1A1AA]" />
-                <span>Import .txt</span>
-              </button>
-            </div>
-
-            {rawText && (
-              <button
-                type="button"
+                disabled={!rawText.trim()}
                 onClick={() => setRawText('')}
-                className="flex items-center gap-1 text-xs text-[#71717A] hover:text-[#F87171] cursor-pointer"
+                className="text-[11.5px] text-[#8B8B94] hover:text-[#F4F4F5] flex items-center gap-1 disabled:opacity-40"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear</span>
-              </button>
-            )}
-          </div>
-
-          <textarea
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            rows={8}
-            placeholder="Paste one or more download URLs per line (https://...)"
-            className="w-full p-3 rounded-xl bg-[#09090B] border border-[#3F3F46] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/25 focus:outline-none text-xs font-mono text-[#F4F4F5] placeholder-[#71717A] resize-none select-text"
-          />
-
-          <div className="flex items-center justify-between text-xs text-[#A1A1AA]">
-            <span className="font-mono tabular-nums">{detectedUrls.length} unique URLs detected</span>
-          </div>
-        </div>
-      ) : (
-        <div className="p-5 flex flex-col gap-3.5 max-h-[70vh] overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-[#A1A1AA] min-w-0">
-              <span className="truncate font-mono text-[#F4F4F5] max-w-[260px]">
-                {customBasePath || 'Default Downloads'}
-              </span>
-              <button
-                type="button"
-                onClick={handleChangeFolder}
-                className="h-7 px-2.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-[11px] font-medium text-[#F4F4F5] flex items-center gap-1 cursor-pointer shrink-0"
-              >
-                <FolderOpen className="w-3 h-3" />
-                <span>Change</span>
+                <Trash2 size={12} />
+                <span>Clear All</span>
               </button>
             </div>
 
+            <textarea
+              rows={8}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder="https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso&#10;https://dl.google.com/go/go1.23.2.windows-amd64.zip"
+              className="w-full rounded-[10px] bg-[#141416] border border-[#34343D] focus:border-[#3B82F6] p-3.5 font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none resize-none leading-relaxed custom-scrollbar"
+            />
+          </div>
+
+          <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-between gap-3">
+            <span className="h-6 px-2.5 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 font-mono text-[11.5px] text-[#60A5FA] inline-flex items-center">
+              {detectedUrls.length} URL{detectedUrls.length === 1 ? '' : 's'} detected
+            </span>
+
             <div className="flex items-center gap-2">
-              {queues.length > 0 && !startImmediately && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={detectedUrls.length === 0}
+                onClick={() => void handleReviewAndProbe()}
+                className="rheow-btn-primary h-8 px-4 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+              >
+                <ArrowRight size={13} />
+                <span>Review & Probe ({detectedUrls.length})</span>
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        /* Step 2 (`06C`) */
+        <>
+          <div className="p-5 flex flex-col gap-3.5">
+            {/* Destination Bar */}
+            <div className="flex items-center gap-2">
+              <div className="flex-1 h-8 rounded-[8px] bg-[#141416] border border-[#242429] px-3 flex items-center gap-2 min-w-0">
+                <FolderOpen size={12} className="text-[#8B8B94] shrink-0" />
+                <span className="font-mono text-[11.5px] text-[#A1A1AA] truncate">{targetDir}</span>
+              </div>
+              {queues.length > 1 && (
                 <select
+                  aria-label="Target Queue"
                   value={selectedQueueId}
                   onChange={(e) => setSelectedQueueId(e.target.value)}
-                  aria-label="Target queue"
-                  className="h-7 px-2 rounded-lg bg-[#18181B] border border-[#3F3F46] text-xs font-medium text-[#F4F4F5] outline-none cursor-pointer"
+                  className="h-8 px-2.5 rounded-[8px] bg-[#141416] border border-[#34343D] text-[12px] text-[#F4F4F5] focus:outline-none"
                 >
                   {queues.map((q) => (
-                    <option key={q.id} value={q.id} className="bg-[#18181B]">
+                    <option key={q.id} value={q.id} className="bg-[#1F1F24]">
                       {q.name}
                     </option>
                   ))}
                 </select>
               )}
+              <button
+                type="button"
+                onClick={() => void handleChangeFolder()}
+                className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium shrink-0"
+              >
+                Change Folder
+              </button>
+            </div>
 
-              <div className="inline-flex p-0.5 rounded-lg bg-[#09090B] border border-[#27272A]">
-                <button
-                  type="button"
-                  onClick={() => setStartImmediately(true)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
-                    startImmediately ? 'bg-[#2563EB] text-white' : 'text-[#A1A1AA]'
-                  }`}
-                >
-                  <Play className="w-3 h-3 fill-current" />
-                  <span>Start Now</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStartImmediately(false)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
-                    !startImmediately ? 'bg-[#2563EB] text-white' : 'text-[#A1A1AA]'
-                  }`}
-                >
-                  <Clock className="w-3 h-3" />
-                  <span>Queue Later</span>
-                </button>
+            {isInsufficientDisk && freeDiskBytes !== null && (
+              <div className="rounded-[8px] bg-[#2C0B0E] border border-[#DC2626]/75 px-3 py-2 flex items-center gap-2 text-[12px] text-[#F87171]">
+                <AlertCircle size={13} className="shrink-0" />
+                <span>
+                  Selected files require {formatBytes(selectedTotalBytes)}, only{' '}
+                  {formatBytes(freeDiskBytes)} available.
+                </span>
               </div>
-            </div>
-          </div>
+            )}
 
-          {insufficientSpace && freeDiskBytes !== null && (
-            <div className="p-2.5 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 flex items-center gap-2 text-xs text-[#F87171]">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>
-                Insufficient disk space ({formatBytes(freeDiskBytes)} free,{' '}
-                {formatBytes(totalBytesSelected)} needed)
-              </span>
-            </div>
-          )}
-
-          <div className="flex-1 min-h-0 border border-[#27272A] rounded-xl overflow-y-auto rheow-scrollbar bg-[#09090B]/50">
-            <div className="divide-y divide-[#27272A]">
+            {/* Review Item List */}
+            <div className="rounded-[10px] bg-[#141416] border border-[#242429] divide-y divide-[#1E1E22] max-h-[250px] overflow-y-auto custom-scrollbar">
               {items.map((item) => (
                 <div
                   key={item.id}
                   onClick={() =>
                     setItems((prev) =>
-                      prev.map((i) => (i.id === item.id ? { ...i, selected: !i.selected } : i))
+                      prev.map((it) =>
+                        it.id === item.id ? { ...it, selected: !it.selected } : it
+                      )
                     )
                   }
-                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[#1F1F24]/60 cursor-pointer"
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[#18181B] cursor-pointer transition-colors"
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={item.selected}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setItems((prev) =>
-                          prev.map((i) => (i.id === item.id ? { ...i, selected: !i.selected } : i))
-                        );
-                      }}
-                      className={`w-3.5 h-3.5 rounded-[4px] border flex items-center justify-center shrink-0 cursor-pointer ${
+                    <span
+                      className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 ${
                         item.selected
-                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                          : 'bg-[#18181B] border-[#3F3F46]'
+                          ? 'bg-[#2563EB] border-[#3B82F6] text-white'
+                          : 'border-[#52525B]'
                       }`}
                     >
-                      {item.selected && <Check className="w-2.5 h-2.5 stroke-[2.8]" />}
-                    </button>
-
-                    <div className="w-6 h-6 rounded-md bg-[#1F1F24] border border-[#27272A] flex items-center justify-center shrink-0">
-                      {getCategoryIcon(item.category)}
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-[#F4F4F5] truncate">
-                        {truncateFileName(item.filename, 42)}
-                      </p>
-                      <p className="text-[10px] font-mono text-[#71717A] truncate">{item.url}</p>
-                    </div>
+                      {item.selected && <Check size={11} strokeWidth={2.6} />}
+                    </span>
+                    <FileTypeBadge category={item.category} size="row" />
+                    <span className="text-[12.5px] font-medium text-[#F4F4F5] truncate">
+                      {truncateFileName(item.filename, 42)}
+                    </span>
                   </div>
 
-                  <div className="shrink-0 text-[11px] font-mono tabular-nums text-[#A1A1AA] flex items-center gap-2">
-                    {item.status === 'probing' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#60A5FA]" />
-                    ) : (
-                      <span>{item.totalSize > 0 ? formatBytes(item.totalSize) : 'Unknown'}</span>
-                    )}
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="px-2 py-0.5 rounded-[5px] bg-[#1F1F24] border border-[#34343D] text-[11px] text-[#A1A1AA]">
+                      {item.category}
+                    </span>
+                    <span className="font-mono text-[12px] text-[#F4F4F5] w-[72px] text-right">
+                      {item.status === 'probing' ? (
+                        <Loader2 size={12} className="animate-spin inline text-[#60A5FA]" />
+                      ) : item.totalSize > 0 ? (
+                        formatBytes(item.totalSize)
+                      ) : (
+                        '—'
+                      )}
+                    </span>
                   </div>
                 </div>
               ))}
             </div>
           </div>
-        </div>
-      )}
 
-      <div className="px-5 py-3.5 border-t border-[#27272A] bg-[#18181B]/60 flex items-center justify-between">
-        {step === 'input' ? (
-          <>
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-8 px-3.5 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={detectedUrls.length === 0}
-              onClick={() => void handleProbeAndReview()}
-              className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-45 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>Review {detectedUrls.length} URLs</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => setStep('input')}
-              className="h-8 px-3 rounded-lg bg-[#1F1F24] hover:bg-[#27272D] border border-[#27272A] text-xs font-medium text-[#F4F4F5] flex items-center gap-1.5 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back</span>
-            </button>
+          <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-between gap-3 flex-wrap">
+            <span className="font-mono text-[12px] text-[#8B8B94]">
+              {selectedItems.length} of {items.length} selected
+              {selectedTotalBytes > 0 ? ` · ${formatBytes(selectedTotalBytes)}` : ''}
+            </span>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  setItems((prev) => {
-                    const all = prev.every((i) => i.selected);
-                    return prev.map((i) => ({ ...i, selected: !all }));
-                  })
-                }
-                className="h-8 px-3 rounded-lg bg-[#1F1F24] border border-[#27272A] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F5] cursor-pointer"
+                disabled={submitting || selectedItems.length === 0 || isInsufficientDisk}
+                onClick={() => void handleConfirm(false)}
+                className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
               >
-                {items.every((i) => i.selected) ? 'Deselect All' : 'Select All'}
+                <Clock size={12} />
+                <span>Queue All</span>
               </button>
               <button
                 type="button"
-                disabled={selectedCount === 0 || isSubmitting}
-                onClick={() => void handleSubmit()}
-                className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                disabled={submitting || selectedItems.length === 0 || isInsufficientDisk}
+                onClick={() => void handleConfirm(true)}
+                className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
               >
-                {isSubmitting ? 'Adding…' : `Import ${selectedCount} Downloads`}
+                <Download size={12} />
+                <span>Download Selected ({selectedItems.length})</span>
               </button>
             </div>
-          </>
-        )}
-      </div>
+          </div>
+        </>
+      )}
     </ModalDialog>
   );
 };
