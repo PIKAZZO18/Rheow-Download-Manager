@@ -135,7 +135,7 @@ export const QueuesView: React.FC<QueuesViewProps> = ({
                   className={`font-mono text-[11px] leading-none px-1.5 py-[2px] rounded-full ${
                     isActive
                       ? 'bg-[#1E3A8A] text-[#93C5FD]'
-                      : 'bg-[#1F1F24] text-[#8B8B94]'
+                      : 'bg-[#1F1F24] text-[#A1A1AA]'
                   }`}
                 >
                   {count}

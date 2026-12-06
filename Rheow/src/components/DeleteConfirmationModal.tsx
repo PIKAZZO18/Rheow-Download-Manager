@@ -49,12 +49,12 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
 
   return (
     <ModalDialog isOpen={isOpen} onClose={onClose} titleId="delete-confirm-title" maxWidthClass="w-[450px]">
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="w-6 h-6 rounded-[6px] bg-[#2C0B0E] border border-[#DC2626]/65 flex items-center justify-center text-[#F87171]">
-            <Trash2 size={13} strokeWidth={1.8} />
+          <span className="w-7 h-7 rounded-[7px] bg-[#3F1518] border border-[#242429] flex items-center justify-center text-[#F87171]">
+            <Trash2 size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="delete-confirm-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="delete-confirm-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             {heading}
           </h1>
         </div>
@@ -62,21 +62,21 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
       <div className="p-5 flex flex-col gap-3.5">
         <p className="text-[12.5px] text-[#A1A1AA]">{prompt}</p>
 
-        {/* Preview List */}
-        <div className="rounded-[10px] bg-[#141416] border border-[#242429] divide-y divide-[#1E1E22] overflow-hidden">
+        {/* Preview List (`34413` SelectedPreview — no row dividers, gap-2) */}
+        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-3 flex flex-col gap-2">
           {preview.map((entry) => (
             <div
               key={entry.id}
-              className="px-3 py-2.5 flex items-center justify-between gap-3"
+              className="flex items-center justify-between gap-3"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <FileTypeBadge category={entry.category} size="row" />
@@ -90,14 +90,14 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
             </div>
           ))}
           {remaining > 0 && (
-            <div className="px-3 py-2 text-[11.5px] text-[#8B8B94] font-mono">
+            <div className="pt-1 text-[11.5px] text-[#8B8B94] font-mono">
               +{remaining} more item{remaining === 1 ? '' : 's'}
             </div>
           )}
         </div>
 
-        {/* Options */}
-        <div className="rounded-[10px] bg-[#18181B] border border-[#242429] divide-y divide-[#1E1E22]">
+        {/* Options (`34413` DeleteOptions) */}
+        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] divide-y divide-[#1E1E22]">
           <label className="px-3.5 py-2.5 flex items-center gap-2.5 text-[12.5px] text-[#F4F4F5] cursor-pointer select-none">
             <input
               type="checkbox"
@@ -119,7 +119,7 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
         </div>
       </div>
 
-      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
+      <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
         <button
           type="button"
           onClick={onClose}

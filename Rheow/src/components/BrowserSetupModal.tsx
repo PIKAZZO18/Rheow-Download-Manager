@@ -116,18 +116,18 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
 
   return (
     <ModalDialog isOpen={isOpen} onClose={onClose} titleId="browser-setup-title" maxWidthClass="w-[510px]">
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <span
-            className={`w-6 h-6 rounded-[6px] border flex items-center justify-center ${
+            className={`w-7 h-7 rounded-[7px] border border-[#242429] flex items-center justify-center ${
               showCompleteState && isConnected
-                ? 'bg-[#052E16] border-[#10B981]/60 text-[#34D399]'
-                : 'bg-[#00185F] border-[#3B82F6]/60 text-[#60A5FA]'
+                ? 'bg-[#052E16] text-[#34D399]'
+                : 'bg-[#172554] text-[#60A5FA]'
             }`}
           >
-            <Globe size={13} strokeWidth={1.8} />
+            <Globe size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="browser-setup-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="browser-setup-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             Connect Your Browser
           </h1>
         </div>
@@ -135,9 +135,9 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
@@ -145,7 +145,7 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
         /* `06O` Browser Setup Complete */
         <>
           <div className="px-6 py-9 flex flex-col items-center text-center gap-2.5">
-            <div className="w-11 h-11 rounded-full bg-[#052E16] border border-[#10B981]/60 flex items-center justify-center text-[#34D399] mb-1">
+            <div className="w-11 h-11 rounded-full bg-[#052E16] border border-[#166534] flex items-center justify-center text-[#10B981] mb-1">
               <Check size={20} strokeWidth={2.4} />
             </div>
             <h2 className="text-[15px] font-semibold text-[#F4F4F5]">You&apos;re all set</h2>
@@ -153,7 +153,7 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
               Rheow extension is connected to your browser for full multi-threaded download capture.
             </p>
           </div>
-          <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end">
+          <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end">
             <button
               type="button"
               onClick={onClose}
@@ -165,13 +165,13 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
           </div>
         </>
       ) : (
-        /* `06E` / `06N` Setup Wizard */
+        /* `06E` / `06N` Setup Wizard (`32934`) */
         <>
           <div className="p-5 flex flex-col gap-3.5">
             {/* Step 1: Open Extensions Page */}
-            <div className="rounded-[10px] bg-[#18181B] border border-[#242429] p-3.5 flex flex-col gap-2.5">
+            <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex flex-col gap-2.5">
               <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-[5px] bg-[#00185F] border border-[#3B82F6]/60 font-mono text-[11px] font-medium text-[#60A5FA]">
+                <span className="h-6 px-2 rounded-[6px] bg-[#232329] border border-[#3F3F46] text-[11px] font-medium text-[#E4E4E7] inline-flex items-center">
                   Step 1 of 2
                 </span>
                 <span className="text-[12.5px] font-medium text-[#F4F4F5]">
@@ -180,14 +180,14 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
               </div>
 
               <div className="flex items-center gap-2">
-                <div className="flex-1 h-8 rounded-[8px] bg-[#141416] border border-[#242429] px-3 flex items-center gap-2 font-mono text-[12px] text-[#F4F4F5]">
+                <div className="flex-1 h-[34px] rounded-[8px] bg-[#141416] border border-[#71717A] px-3 flex items-center gap-2 font-mono text-[12px] text-[#F4F4F5]">
                   <Globe size={12} className="text-[#8B8B94] shrink-0" />
                   <span>edge://extensions</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleOpenBrowserExtensions}
-                  className="rheow-btn-primary h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 shrink-0"
+                  className="rheow-btn-primary h-[34px] px-3 text-[12px] font-medium flex items-center gap-1.5 shrink-0"
                 >
                   <ExternalLink size={12} />
                   <span>Open Edge</span>
@@ -195,12 +195,12 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
               </div>
             </div>
 
-            {/* Step 2: Unpacked Folder */}
-            <div className="rounded-[10px] bg-[#18181B] border border-[#242429] p-3.5 flex flex-col gap-2.5">
-              <span className="text-[11.5px] font-medium text-[#A1A1AA]">
+            {/* Step 2: Unpacked Folder (`32934` ExtFolderCard) */}
+            <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex flex-col gap-2.5">
+              <span className="text-[12px] font-medium text-[#A1A1AA]">
                 Unpacked Extension Folder (v{extensionVersion})
               </span>
-              <div className="h-8 rounded-[8px] bg-[#141416] border border-[#242429] px-3 flex items-center font-mono text-[11.5px] text-[#F4F4F5] truncate">
+              <div className="h-8 rounded-[8px] bg-[#141416] border border-[#71717A] px-3 flex items-center font-mono text-[11.5px] text-[#F4F4F5] truncate">
                 <span className="truncate">{displayPath}</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -209,7 +209,7 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
                   onClick={() => void handleCopyPath()}
                   className="rheow-btn-ghost h-8 text-[12px] font-medium flex items-center justify-center gap-1.5"
                 >
-                  {copiedPath ? <Check size={12} className="text-[#34D399]" /> : <Copy size={12} />}
+                  {copiedPath ? <Check size={12} className="text-[#10B981]" /> : <Copy size={12} />}
                   <span>{copiedPath ? 'Copied Path' : 'Copy Path'}</span>
                 </button>
                 <button
@@ -223,21 +223,21 @@ export const BrowserSetupModal: React.FC<BrowserSetupModalProps> = ({ isOpen, on
               </div>
             </div>
 
-            {/* Live Connection Status Banner */}
+            {/* Live Connection Status Banner (`32934` WaitCard) */}
             {isConnected ? (
-              <div className="rounded-[8px] bg-[#052E16]/75 border border-[#10B981]/60 px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[#34D399]">
-                <CheckCircle2 size={14} className="shrink-0" />
+              <div className="rounded-[10px] bg-[#052E16] border border-[#166534] px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[#A7F3D0]">
+                <CheckCircle2 size={14} className="text-[#10B981] shrink-0" />
                 <span>Extension connected · Ready to intercept browser downloads</span>
               </div>
             ) : (
-              <div className="rounded-[8px] bg-[#2E1A00]/65 border border-[#D97706]/65 px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[#FBBF24]">
-                <Clock size={14} className="shrink-0" />
-                <span>Waiting for connection · Enable Developer mode & click Load unpacked</span>
+              <div className="rounded-[10px] bg-[#451A03] border border-[#B45309] px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[#FDE68A]">
+                <Clock size={14} className="text-[#FBBF24] shrink-0" />
+                <span>Waiting for connection · Enable Developer mode &amp; click Load unpacked</span>
               </div>
             )}
           </div>
 
-          <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
+          <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}

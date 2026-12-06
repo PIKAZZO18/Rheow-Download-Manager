@@ -82,14 +82,14 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
   };
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="add-url-title" maxWidthClass="w-[460px]">
-      {/* Header */}
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="add-url-title" maxWidthClass="w-[540px]">
+      {/* Header (`31369`) */}
+      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="w-6 h-6 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 flex items-center justify-center text-[#60A5FA]">
-            <Globe size={13} strokeWidth={1.8} />
+          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
+            <Globe size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="add-url-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="add-url-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             Add New Download
           </h1>
         </div>
@@ -97,9 +97,9 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
@@ -121,13 +121,13 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
             </div>
 
             <div
-              className={`h-9 rounded-[8px] bg-[#141416] border px-3 flex items-center gap-2 transition-colors ${
+              className={`h-[36px] rounded-[8px] bg-[#141416] border px-3 flex items-center gap-2 transition-colors ${
                 urlError
-                  ? 'border-[#DC2626] focus-within:border-[#EF4444]'
-                  : 'border-[#34343D] focus-within:border-[#3B82F6]'
+                  ? 'border-[#EF4444] focus-within:border-[#EF4444]'
+                  : 'border-[#71717A] focus-within:border-[#3B82F6]'
               }`}
             >
-              <Link2 size={13} className="text-[#8B8B94] shrink-0" />
+              <Link2 size={13} className="text-[#60A5FA] shrink-0" />
               <input
                 ref={inputRef}
                 id="add-url-input"
@@ -147,8 +147,8 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
             )}
           </div>
 
-          {/* HTTP Auth Block */}
-          <div className="rounded-[10px] bg-[#18181B] border border-[#242429] p-3 flex flex-col gap-3">
+          {/* HTTP Auth Block (`31369` AuthCard) */}
+          <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex flex-col gap-3">
             <label className="flex items-center gap-2.5 text-[12.5px] font-medium text-[#F4F4F5] cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -161,7 +161,7 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
 
             {useAuth && (
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="h-8 rounded-[7px] bg-[#141416] border border-[#34343D] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
+                <div className="h-8 rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
                   <User size={12} className="text-[#8B8B94] shrink-0" />
                   <input
                     type="text"
@@ -172,7 +172,7 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
                   />
                 </div>
 
-                <div className="h-8 rounded-[7px] bg-[#141416] border border-[#34343D] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
+                <div className="h-8 rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
                   <KeyRound size={12} className="text-[#8B8B94] shrink-0" />
                   <input
                     type={showPassword ? 'text' : 'password'}
@@ -196,7 +196,7 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
+        <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}

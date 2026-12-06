@@ -37,6 +37,7 @@ import { UpdatesTab } from './UpdatesTab';
 import { Switch } from './ui/Switch';
 import { FileTypeBadge } from './ui/FileTypeBadge';
 import { StatusBadge } from './ui/StatusBadge';
+import { Select } from './ui/Select';
 import { springDefault } from '../utils/motion';
 
 interface SettingsViewProps {
@@ -85,7 +86,16 @@ const CATEGORY_META: Array<{ key: CategorySubfolderKey; label: string; badge: st
 ];
 
 /**
- * In-window `SettingsView` matching FigCraft `05A`, `05B`, and `05C` (`Comments_05_Settings.png`):
+ * 26×26 rounded-[7px] recessed icon tile matching FigCraft Settings (`40213`/`40528`/`40762`).
+ */
+const SettingsIconTile: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className="w-[26px] h-[26px] rounded-[7px] bg-[#141416] border border-[#242429] flex items-center justify-center shrink-0">
+    {children}
+  </span>
+);
+
+/**
+ * In-window `SettingsView` matching FigCraft `05A` (`40213`), `05B` (`40528`), and `05C` (`40762`):
  * - Centered 720px column with subtle 12px section headings and Mintify Bites cards.
  * - Zero `"6 folders"` badge, zero `"Offline"` header badge, `[↻]` directly beside URL box,
  *   zero `"Save Settings"` button or auto-save footer text.
@@ -217,24 +227,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-[68px] pb-8 select-none">
-      <div className="max-w-[720px] w-full mx-auto flex flex-col gap-3.5">
+      <div className="max-w-[720px] w-full mx-auto flex flex-col gap-3">
         {/* 1. Downloads & Speed */}
-        <section className="flex flex-col gap-1.5">
-          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Downloads & Speed</h2>
+        <section className="flex flex-col gap-[5px]">
+          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Downloads &amp; Speed</h2>
           <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
             {/* Default Parallel Connections */}
-            <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 min-w-0">
-                <Zap size={14} className="text-[#3B82F6] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <Zap size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Default Parallel Connections
                 </span>
-                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-[#1F1F24] border border-[#34343D] text-[#A1A1AA]">
-                  {settings.maxConnections} Streams
-                </span>
+                <StatusBadge status="queued" label={`${settings.maxConnections} Streams`} showDot />
               </div>
 
-              <div className="inline-flex items-center gap-1 p-0.5 rounded-[8px] bg-[#141416] border border-[#242429]">
+              <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-[#141416] border border-[#242429]">
                 {CONNECTION_COUNT_OPTIONS.filter((n) => n !== 24).map((count) => {
                   const active = settings.maxConnections === count;
                   return (
@@ -242,9 +252,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       key={count}
                       type="button"
                       onClick={() => update({ maxConnections: count })}
-                      className={`min-w-[30px] h-[26px] px-2 rounded-[6px] border font-mono text-[11.5px] transition-colors ${
+                      className={`min-w-[32px] h-[26px] px-2 rounded-[6px] border text-[12px] font-medium transition-colors ${
                         active
-                          ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD] font-semibold'
+                          ? 'bg-[#172554] border-[#3B82F6] text-white'
                           : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24]'
                       }`}
                     >
@@ -256,15 +266,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Bandwidth Limiter Scope */}
-            <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5">
-                <SlidersHorizontal size={14} className="text-[#8B8B94] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <SlidersHorizontal size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Bandwidth Limiter Scope
                 </span>
               </div>
 
-              <div className="inline-flex items-center gap-1 p-0.5 rounded-[8px] bg-[#141416] border border-[#242429]">
+              <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-[#141416] border border-[#242429]">
                 {[
                   { id: 'global' as const, label: 'Global Cap' },
                   { id: 'per_download' as const, label: 'Per-Download' },
@@ -275,9 +287,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => update({ speedLimiterMode: opt.id })}
-                      className={`h-[26px] px-2.5 rounded-[6px] border text-[11.5px] font-medium transition-colors ${
+                      className={`h-[26px] px-3 rounded-[6px] border text-[12px] font-medium transition-colors ${
                         active
-                          ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD]'
+                          ? 'bg-[#172554] border-[#3B82F6] text-white'
                           : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5]'
                       }`}
                     >
@@ -289,16 +301,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Global Speed Limiter + Presets */}
-            <div className="px-4 py-3 flex flex-col gap-2.5">
+            <div className="px-4 py-[9px] flex flex-col gap-[7px]">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2.5">
-                  <Gauge size={14} className="text-[#8B8B94] shrink-0" />
-                  <span className="text-[13px] font-medium text-[#F4F4F5]">
+                  <SettingsIconTile>
+                    <Gauge size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                  </SettingsIconTile>
+                  <span className="text-[13px] font-normal text-[#F4F4F5]">
                     Global Speed Limiter
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-3">
                   <input
                     type="number"
                     min={1}
@@ -308,26 +322,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       setSpeedInput(e.target.value);
                       handleSpeedCommit(e.target.value, speedUnit);
                     }}
-                    className="w-[74px] h-7 px-2.5 rounded-[7px] bg-[#141416] border border-[#34343D] focus:border-[#3B82F6] font-mono text-[12px] text-[#F4F4F5] focus:outline-none"
+                    className="w-[68px] h-7 px-3 rounded-[8px] bg-[#141416] border border-[#71717A] focus:border-[#3B82F6] font-mono text-[12px] text-[#F4F4F5] focus:outline-none"
                   />
-                  <select
-                    aria-label="Speed unit"
+                  <Select
+                    ariaLabel="Speed unit"
                     value={speedUnit}
-                    onChange={(e) => {
-                      const nextUnit = e.target.value as 'KB/s' | 'MB/s';
+                    onChange={(nextUnit) => {
                       setSpeedUnit(nextUnit);
                       handleSpeedCommit(speedInput, nextUnit);
                     }}
-                    className="h-7 px-2 rounded-[7px] bg-[#141416] border border-[#34343D] focus:border-[#3B82F6] text-[12px] text-[#F4F4F5] focus:outline-none"
-                  >
-                    <option value="KB/s" className="bg-[#1F1F24]">KB/s</option>
-                    <option value="MB/s" className="bg-[#1F1F24]">MB/s</option>
-                  </select>
+                    options={[
+                      { value: 'KB/s' as const, label: 'KB/s' },
+                      { value: 'MB/s' as const, label: 'MB/s' },
+                    ]}
+                    className="h-7 w-[80px]"
+                    align="right"
+                  />
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap pl-[22px]">
-                <span className="text-[11px] text-[#8B8B94] mr-1">Presets</span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-medium text-[#8B8B94] mr-0.5">Presets</span>
                 {SPEED_PRESETS.map((preset) => {
                   const active = currentKbps === preset.kbps;
                   return (
@@ -335,9 +350,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       key={preset.label}
                       type="button"
                       onClick={() => handleSelectPreset(preset.kbps)}
-                      className={`h-6 px-2 rounded-[6px] border font-mono text-[11px] transition-colors ${
+                      className={`h-6 px-[9px] rounded-[6px] border font-mono text-[11px] transition-colors ${
                         active
-                          ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD] font-medium'
+                          ? 'bg-[#172554] border-[#3B82F6] text-white'
                           : 'bg-[#141416] border-[#242429] text-[#A1A1AA] hover:border-[#34343D] hover:text-[#F4F4F5]'
                       }`}
                     >
@@ -349,10 +364,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Enable Speed Limiter on startup */}
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="px-4 py-2 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Power size={14} className="text-[#34D399] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <Power size={13} strokeWidth={1.8} className="text-[#10B981]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Enable Speed Limiter automatically on startup
                 </span>
               </div>
@@ -366,16 +383,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* 2. Storage */}
-        <section className="flex flex-col gap-1.5">
+        <section className="flex flex-col gap-[5px]">
           <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Storage</h2>
           <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
             {/* Default Folder */}
-            <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
-              <span className="text-[13px] font-medium text-[#F4F4F5] shrink-0 w-[108px]">
+            <div className="px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+              <span className="text-[13px] font-normal text-[#F4F4F5] shrink-0 w-[148px]">
                 Default Folder
               </span>
-              <div className="flex items-center gap-2 flex-1 min-w-0">
-                <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border border-[#242429] px-2.5 flex items-center gap-2">
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <div className="flex-1 min-w-0 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
                   <Folder size={13} className="text-[#8B8B94] shrink-0" />
                   <input
                     type="text"
@@ -388,28 +405,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleBrowseFolder()}
-                  className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 shrink-0"
+                  className="rheow-btn-ghost h-[30px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 shrink-0"
                 >
                   <FolderOpen size={13} />
-                  <span>Browse...</span>
+                  <span>Browse…</span>
                 </button>
               </div>
             </div>
 
             {/* Category Subfolders (NO "6 folders" badge!) */}
             <div className="flex flex-col">
-              <div className="px-4 py-3 flex items-center justify-between gap-3">
+              <div className="px-4 py-[7px] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => setSubfoldersOpen((v) => !v)}
                   className="flex items-center gap-2.5 text-left flex-1 min-w-0"
                 >
-                  <Folder size={14} className="text-[#8B8B94] shrink-0" />
-                  <span className="text-[13px] font-medium text-[#F4F4F5]">
+                  <SettingsIconTile>
+                    <Folder size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                  </SettingsIconTile>
+                  <span className="text-[13px] font-normal text-[#F4F4F5]">
                     Category Subfolders
                   </span>
                 </button>
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-3 shrink-0">
                   <Switch
                     checked={anySubfolderActive}
                     onChange={(checked) => {
@@ -427,7 +446,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     onClick={() => setSubfoldersOpen((v) => !v)}
                     aria-label="Toggle category subfolders list"
-                    className="w-6 h-6 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#1F1F24]"
+                    className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
+                      subfoldersOpen ? 'text-[#F4F4F5]' : 'text-[#8B8B94] hover:text-[#F4F4F5]'
+                    } hover:bg-[#1F1F24]`}
                   >
                     <ChevronRight
                       size={14}
@@ -446,22 +467,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     transition={springDefault}
                     className="overflow-hidden"
                   >
-                    <div className="px-4 pb-3.5 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="px-4 pb-3 pt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-x-[14px] gap-y-2">
                       {CATEGORY_META.filter((m) =>
                         CATEGORY_SUBFOLDER_KEYS.includes(m.key)
                       ).map((cat) => (
-                        <div
-                          key={cat.key}
-                          className="h-9 rounded-[8px] bg-[#141416] border border-[#242429] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2.5"
-                        >
+                        <div key={cat.key} className="flex items-center gap-2 min-w-0">
                           <FileTypeBadge category={cat.badge} size="row" />
-                          <input
-                            type="text"
-                            aria-label={`${cat.label} subfolder`}
-                            value={categorySubfolders[cat.key] || ''}
-                            onChange={(e) => handleSubfolderChange(cat.key, e.target.value)}
-                            className="flex-1 bg-transparent text-[12.5px] text-[#F4F4F5] focus:outline-none min-w-0"
-                          />
+                          <div className="flex-1 min-w-0 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center transition-colors">
+                            <input
+                              type="text"
+                              aria-label={`${cat.label} subfolder`}
+                              value={categorySubfolders[cat.key] || ''}
+                              onChange={(e) => handleSubfolderChange(cat.key, e.target.value)}
+                              className="w-full bg-transparent text-[12px] text-[#F4F4F5] focus:outline-none min-w-0"
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -473,13 +493,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* 3. Desktop */}
-        <section className="flex flex-col gap-1.5">
+        <section className="flex flex-col gap-[5px]">
           <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Desktop</h2>
           <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Power size={14} className="text-[#34D399] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <Power size={13} strokeWidth={1.8} className="text-[#10B981]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Launch Rheow at Windows sign-in
                 </span>
               </div>
@@ -490,10 +512,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Minimize2 size={14} className="text-[#3B82F6] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <Minimize2 size={13} strokeWidth={1.8} className="text-[#22D3EE]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Start minimized in system tray
                 </span>
               </div>
@@ -504,10 +528,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Monitor size={14} className="text-[#F59E0B] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <Monitor size={13} strokeWidth={1.8} className="text-[#F59E0B]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Keep running in tray when window is closed
                 </span>
               </div>
@@ -518,10 +544,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Bell size={14} className="text-[#60A5FA] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <Bell size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Notify on download completion
                 </span>
               </div>
@@ -532,10 +560,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <FolderOpen size={14} className="text-[#8B8B94] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <FolderOpen size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Open destination folder on finish
                 </span>
               </div>
@@ -546,10 +576,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
 
-            <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Trash2 size={14} className="text-[#8B8B94] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5]">
+                <SettingsIconTile>
+                  <Trash2 size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5]">
                   Ask confirmation before deleting downloads
                 </span>
               </div>
@@ -563,36 +595,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* 4. Browser Extension (`05A` online vs `05B` offline) */}
-        <section className="flex flex-col gap-1.5">
+        <section className="flex flex-col gap-[5px]">
           <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Browser Extension</h2>
           <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
             {isBridgeRunning ? (
               <>
-                <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Radio size={14} className="text-[#34D399] shrink-0" />
-                    <span className="text-[13px] font-medium text-[#F4F4F5] truncate">
+                <div className="px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Radio size={14} className="text-[#10B981] shrink-0" />
+                    <span className="text-[13px] font-normal text-[#F4F4F5] truncate">
                       Local Bridge Listener · <span className="font-mono text-[#A1A1AA]">127.0.0.1:{bridgePort}</span>
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <StatusBadge status="active" label={`Active · Port ${bridgePort}`} />
+                  <div className="flex items-center gap-3 shrink-0">
+                    <StatusBadge status="active" label={`Active · Port ${bridgePort}`} showDot />
                     <button
                       type="button"
                       onClick={() => void fetchBridgeStatus()}
                       title="Refresh bridge status"
                       aria-label="Refresh bridge status"
-                      className="w-7 h-7 rounded-[6px] bg-[#141416] border border-[#34343D] hover:border-[#52525B] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center"
+                      className="w-[26px] h-[26px] rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center transition-colors"
                     >
                       <RefreshCw size={12} className={checkingBridge ? 'animate-spin' : ''} />
                     </button>
                   </div>
                 </div>
 
-                <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2.5">
+                <div className="px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2">
                     <Globe size={14} className="text-[#60A5FA] shrink-0" />
-                    <span className="text-[13px] font-medium text-[#F4F4F5]">
+                    <span className="text-[13px] font-normal text-[#F4F4F5]">
                       Browser Extension
                     </span>
                     <StatusBadge
@@ -602,23 +634,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           ? `Connected${bridgeStatus?.extension_version ? ` · v${bridgeStatus.extension_version}` : ''}`
                           : 'Not connected'
                       }
+                      showDot
                     />
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-3 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleOpenExtensionFolder()}
-                      className="rheow-btn-ghost h-7 px-2.5 text-[12px] font-medium flex items-center gap-1.5"
+                      className="rheow-btn-ghost h-[28px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5"
                     >
-                      <FolderOpen size={12} />
+                      <FolderOpen size={13} />
                       <span>Open Folder</span>
                     </button>
                     <button
                       type="button"
                       onClick={onOpenBrowserSetup}
-                      className="rheow-btn-secondary h-7 px-2.5 text-[12px] font-medium flex items-center gap-1.5"
+                      className="rheow-btn-ghost h-[28px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5"
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink size={13} />
                       <span>Open Setup Wizard</span>
                     </button>
                   </div>
@@ -626,10 +659,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </>
             ) : (
               <>
-                {/* Offline Banner Strip (`05B`) */}
-                <div className="px-4 py-3 bg-[#172554]/70 flex items-center justify-between gap-3 flex-wrap">
+                {/* Offline Banner Strip (`05B` node 40528) */}
+                <div className="px-4 py-3 bg-[#172554] flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2.5">
-                    <Globe size={14} className="text-[#60A5FA] shrink-0" />
+                    <Globe size={16} className="text-[#60A5FA] shrink-0" />
                     <span className="text-[13px] font-medium text-[#F4F4F5]">
                       Connect Your Browser Extension
                     </span>
@@ -637,15 +670,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenBrowserSetup}
-                    className="rheow-btn-primary h-7 px-3 text-[12px] font-medium flex items-center gap-1.5"
+                    className="rheow-btn-primary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5"
                   >
-                    <ExternalLink size={12} />
+                    <ExternalLink size={13} />
                     <span>Open Setup Wizard</span>
                   </button>
                 </div>
 
                 {/* Offline Listener Row (NO "Offline" header badge; `[↻]` directly beside URL input) */}
-                <div className="px-4 py-3.5 flex flex-col gap-2.5">
+                <div className="px-4 py-[11px] flex flex-col gap-2">
                   <div className="flex items-center gap-2">
                     <Radio size={14} className="text-[#F87171] shrink-0" />
                     <span className="text-[13px] font-medium text-[#F4F4F5]">
@@ -653,8 +686,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border border-[#DC2626]/75 px-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border border-[#EF4444] px-3 flex items-center justify-between gap-2">
                       <span className="flex items-center gap-2 font-mono text-[12px] text-[#F4F4F5] truncate">
                         <Lock size={12} className="text-[#8B8B94] shrink-0" />
                         <span>{bridgeUrl}</span>
@@ -668,35 +701,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       onClick={() => void fetchBridgeStatus()}
                       title="Refresh bridge status"
                       aria-label="Refresh bridge status"
-                      className="w-8 h-8 rounded-[8px] bg-[#141416] border border-[#34343D] hover:border-[#52525B] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center shrink-0"
+                      className="w-8 h-8 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center shrink-0 transition-colors"
                     >
                       <RefreshCw size={13} className={checkingBridge ? 'animate-spin' : ''} />
                     </button>
                   </div>
+                </div>
 
-                  <div className="pt-1 flex flex-col gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[12.5px] font-medium text-[#F4F4F5]">
-                        Browser Extension
+                {/* Offline Extension Status Row */}
+                <div className="px-4 py-[11px] flex flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13px] font-medium text-[#F4F4F5]">
+                      Browser Extension
+                    </span>
+                    <StatusBadge status="idle" label="Not connected" showDot />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border border-[#71717A] px-3 flex items-center gap-2">
+                      <Folder size={13} className="text-[#8B8B94] shrink-0" />
+                      <span className="font-mono text-[12px] text-[#A1A1AA] truncate">
+                        {extFolderDisplay}
                       </span>
-                      <StatusBadge status="idle" label="Not connected" />
                     </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border border-[#242429] px-3 flex items-center gap-2">
-                        <Folder size={12} className="text-[#8B8B94] shrink-0" />
-                        <span className="font-mono text-[11.5px] text-[#A1A1AA] truncate">
-                          {extFolderDisplay}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleOpenExtensionFolder()}
-                        className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 shrink-0"
-                      >
-                        <FolderOpen size={12} />
-                        <span>Open Folder</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExtensionFolder()}
+                      className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 shrink-0"
+                    >
+                      <FolderOpen size={13} />
+                      <span>Open Folder</span>
+                    </button>
                   </div>
                 </div>
               </>
@@ -705,7 +739,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* 5. App Updates */}
-        <section className="flex flex-col gap-1.5">
+        <section className="flex flex-col gap-[5px]">
           <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">App Updates</h2>
           <UpdatesTab
             state={updateState}
@@ -718,32 +752,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* 6. Advanced Engine (`05B` collapsed / `05C` expanded) */}
-        <section className="flex flex-col gap-1.5">
+        <section className="flex flex-col gap-[5px]">
           <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Advanced Engine</h2>
           <div className="rheow-card overflow-hidden">
             <button
               type="button"
               onClick={() => setAdvancedOpen((v) => !v)}
-              className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#1F1F24]/50 transition-colors text-left"
+              className="w-full px-4 py-[10px] flex items-center justify-between gap-3 hover:bg-[#1F1F24]/50 transition-colors text-left"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <Cpu size={14} className="text-[#8B8B94] shrink-0" />
-                <span className="text-[13px] font-medium text-[#F4F4F5] truncate">
+                <SettingsIconTile>
+                  <Cpu size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
+                </SettingsIconTile>
+                <span className="text-[13px] font-normal text-[#F4F4F5] truncate">
                   {advancedOpen
                     ? 'Engine Configuration'
                     : 'Segmentation, timeouts, retries & disk validation'}
                 </span>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0">
                 {!advancedOpen && (
-                  <span className="font-mono text-[11px] px-2 py-0.5 rounded-[5px] bg-[#141416] border border-[#242429] text-[#A1A1AA]">
-                    {segLabel} · {settings.connectionTimeoutSeconds}s · {settings.maxRetries} retries
-                  </span>
+                  <StatusBadge
+                    status="queued"
+                    label={`${segLabel} · ${settings.connectionTimeoutSeconds}s · ${settings.maxRetries} retries`}
+                    showDot
+                  />
                 )}
                 <ChevronRight
                   size={14}
-                  className={`text-[#8B8B94] transition-transform duration-150 ${
-                    advancedOpen ? 'rotate-90' : ''
+                  className={`transition-transform duration-150 ${
+                    advancedOpen ? 'rotate-90 text-[#F4F4F5]' : 'text-[#8B8B94]'
                   }`}
                 />
               </div>
@@ -760,11 +798,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   <div className="divide-y divide-[#1E1E22]">
                     {/* Segmentation Mode */}
-                    <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-[13px] font-medium text-[#F4F4F5]">
+                    <div className="px-4 py-[11px] flex items-center justify-between gap-3 flex-wrap">
+                      <span className="text-[13px] font-normal text-[#F4F4F5]">
                         Segmentation Mode
                       </span>
-                      <div className="inline-flex items-center gap-1 p-0.5 rounded-[8px] bg-[#141416] border border-[#242429]">
+                      <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-[#141416] border border-[#242429]">
                         {[
                           { id: 'dynamic' as const, label: 'Dynamic Splitting' },
                           { id: 'fixed' as const, label: 'Fixed Chunks' },
@@ -775,9 +813,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               key={mode.id}
                               type="button"
                               onClick={() => update({ segmentationMode: mode.id })}
-                              className={`h-[26px] px-2.5 rounded-[6px] border text-[11.5px] font-medium transition-colors ${
+                              className={`h-[26px] px-3 rounded-[6px] border text-[12px] font-medium transition-colors ${
                                 active
-                                  ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD]'
+                                  ? 'bg-[#172554] border-[#3B82F6] text-white'
                                   : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5]'
                               }`}
                             >
@@ -789,10 +827,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     {/* Timeout & Max Retries */}
-                    <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="px-4 py-[11px] grid grid-cols-1 sm:grid-cols-2 gap-[14px]">
                       <label className="flex items-center justify-between gap-2.5">
-                        <span className="text-[12.5px] text-[#A1A1AA] shrink-0">Timeout (s)</span>
-                        <div className="flex-1 h-8 rounded-[8px] bg-[#141416] border border-[#242429] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
+                        <span className="text-[13px] font-normal text-[#A1A1AA] shrink-0">
+                          Timeout (s)
+                        </span>
+                        <div className="flex-1 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
                           <Clock size={12} className="text-[#8B8B94] shrink-0" />
                           <input
                             type="number"
@@ -811,8 +851,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </label>
 
                       <label className="flex items-center justify-between gap-2.5">
-                        <span className="text-[12.5px] text-[#A1A1AA] shrink-0">Max Retries</span>
-                        <div className="flex-1 h-8 rounded-[8px] bg-[#141416] border border-[#242429] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
+                        <span className="text-[13px] font-normal text-[#A1A1AA] shrink-0">
+                          Max Retries
+                        </span>
+                        <div className="flex-1 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
                           <RotateCw size={12} className="text-[#8B8B94] shrink-0" />
                           <input
                             type="number"
@@ -832,10 +874,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     {/* Pre-allocate Disk Space */}
-                    <div className="px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="px-4 py-[10px] flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <HardDrive size={14} className="text-[#34D399] shrink-0" />
-                        <span className="text-[13px] font-medium text-[#F4F4F5]">
+                        <SettingsIconTile>
+                          <HardDrive size={13} strokeWidth={1.8} className="text-[#10B981]" />
+                        </SettingsIconTile>
+                        <span className="text-[13px] font-normal text-[#F4F4F5]">
                           Pre-allocate disk space to prevent fragmentation
                         </span>
                       </div>
@@ -847,11 +891,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     {/* Validate ETag & Last-Modified */}
-                    <div className="px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="px-4 py-[10px] flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
-                        <ShieldCheck size={14} className="text-[#60A5FA] shrink-0" />
-                        <span className="text-[13px] font-medium text-[#F4F4F5]">
-                          Validate ETag & Last-Modified before resuming segments
+                        <SettingsIconTile>
+                          <ShieldCheck size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
+                        </SettingsIconTile>
+                        <span className="text-[13px] font-normal text-[#F4F4F5]">
+                          Validate ETag &amp; Last-Modified before resuming segments
                         </span>
                       </div>
                       <Switch

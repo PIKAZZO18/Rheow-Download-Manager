@@ -20,6 +20,7 @@ import { resolveCategoryPathPreview, type QueueRecord } from '../types/settings'
 import { formatBytes, truncateFileName } from '../utils/format';
 import { ModalDialog } from './ui/ModalDialog';
 import { FileTypeBadge } from './ui/FileTypeBadge';
+import { Select } from './ui/Select';
 
 export interface BatchItem {
   id: string;
@@ -295,13 +296,13 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
       titleId="batch-add-title"
       maxWidthClass={step === 'review' ? 'w-[700px]' : 'w-[580px]'}
     >
-      {/* Header */}
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+      {/* Header (`32136`) */}
+      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="w-6 h-6 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 flex items-center justify-center text-[#60A5FA]">
-            <ListPlus size={13} strokeWidth={1.8} />
+          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
+            <ListPlus size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="batch-add-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="batch-add-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             {step === 'input' ? 'Add Batch Downloads' : 'Review Batch Downloads'}
           </h1>
         </div>
@@ -309,9 +310,9 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
@@ -362,16 +363,16 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder="https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso&#10;https://dl.google.com/go/go1.23.2.windows-amd64.zip"
-              className="w-full rounded-[10px] bg-[#141416] border border-[#34343D] focus:border-[#3B82F6] p-3.5 font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none resize-none leading-relaxed custom-scrollbar"
+              className="w-full rounded-[10px] bg-[#141416] border border-[#71717A] focus:border-[#3B82F6] p-3.5 font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none resize-none leading-relaxed custom-scrollbar"
             />
           </div>
 
-          <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-between gap-3">
-            <span className="h-6 px-2.5 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 font-mono text-[11.5px] text-[#60A5FA] inline-flex items-center">
+          <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-between gap-3">
+            <span className="h-6 px-2.5 rounded-[6px] bg-[#00185F] border border-[#3B82F6] font-mono text-[11px] font-medium text-[#60A5FA] inline-flex items-center">
               {detectedUrls.length} URL{detectedUrls.length === 1 ? '' : 's'} detected
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={onClose}
@@ -386,47 +387,45 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
                 className="rheow-btn-primary h-8 px-4 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
               >
                 <ArrowRight size={13} />
-                <span>Review & Probe ({detectedUrls.length})</span>
+                <span>Review &amp; Probe ({detectedUrls.length})</span>
               </button>
             </div>
           </div>
         </>
       ) : (
-        /* Step 2 (`06C`) */
+        /* Step 2 (`32136` 06C) */
         <>
           <div className="p-5 flex flex-col gap-3.5">
-            {/* Destination Bar */}
-            <div className="flex items-center gap-2">
-              <div className="flex-1 h-8 rounded-[8px] bg-[#141416] border border-[#242429] px-3 flex items-center gap-2 min-w-0">
-                <FolderOpen size={12} className="text-[#8B8B94] shrink-0" />
+            {/* Unified Destination Card (`32136` dest) */}
+            <div className="rounded-[10px] bg-[#18181B] border border-[#242429] px-3 py-2 flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <FolderOpen size={13} className="text-[#8B8B94] shrink-0" />
                 <span className="font-mono text-[11.5px] text-[#A1A1AA] truncate">{targetDir}</span>
               </div>
-              {queues.length > 1 && (
-                <select
-                  aria-label="Target Queue"
-                  value={selectedQueueId}
-                  onChange={(e) => setSelectedQueueId(e.target.value)}
-                  className="h-8 px-2.5 rounded-[8px] bg-[#141416] border border-[#34343D] text-[12px] text-[#F4F4F5] focus:outline-none"
+              <div className="flex items-center gap-2 shrink-0">
+                {queues.length > 1 && (
+                  <Select
+                    ariaLabel="Target Queue"
+                    value={selectedQueueId}
+                    onChange={(val) => setSelectedQueueId(val)}
+                    options={queues.map((q) => ({ value: q.id, label: q.name }))}
+                    className="h-[26px] min-w-[110px]"
+                    align="right"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleChangeFolder()}
+                  className="rheow-btn-ghost h-[26px] px-2.5 text-[11.5px] font-medium shrink-0"
                 >
-                  {queues.map((q) => (
-                    <option key={q.id} value={q.id} className="bg-[#1F1F24]">
-                      {q.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <button
-                type="button"
-                onClick={() => void handleChangeFolder()}
-                className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium shrink-0"
-              >
-                Change Folder
-              </button>
+                  Change Folder
+                </button>
+              </div>
             </div>
 
             {isInsufficientDisk && freeDiskBytes !== null && (
-              <div className="rounded-[8px] bg-[#2C0B0E] border border-[#DC2626]/75 px-3 py-2 flex items-center gap-2 text-[12px] text-[#F87171]">
-                <AlertCircle size={13} className="shrink-0" />
+              <div className="rounded-[10px] bg-[#3F1518] border border-[#EF4444] px-3 py-2.5 flex items-center gap-2 text-[12px] text-[#FCA5A5]">
+                <AlertCircle size={13} className="text-[#F87171] shrink-0" />
                 <span>
                   Selected files require {formatBytes(selectedTotalBytes)}, only{' '}
                   {formatBytes(freeDiskBytes)} available.
@@ -434,7 +433,7 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
               </div>
             )}
 
-            {/* Review Item List */}
+            {/* Review Item List (`32136` BatchTable) */}
             <div className="rounded-[10px] bg-[#141416] border border-[#242429] divide-y divide-[#1E1E22] max-h-[250px] overflow-y-auto custom-scrollbar">
               {items.map((item) => (
                 <div
@@ -446,29 +445,35 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
                       )
                     )
                   }
-                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 hover:bg-[#18181B] cursor-pointer transition-colors"
+                  className={`h-[43px] px-3 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                    item.selected ? 'bg-[#1F1F24]' : 'bg-transparent hover:bg-[#18181B]'
+                  }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <span
                       className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 ${
                         item.selected
                           ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                          : 'border-[#52525B]'
+                          : 'bg-[#18181B] border-[#71717A]'
                       }`}
                     >
                       {item.selected && <Check size={11} strokeWidth={2.6} />}
                     </span>
                     <FileTypeBadge category={item.category} size="row" />
-                    <span className="text-[12.5px] font-medium text-[#F4F4F5] truncate">
+                    <span
+                      className={`text-[12.5px] font-medium truncate ${
+                        item.selected ? 'text-[#F4F4F5]' : 'text-[#8B8B94]'
+                      }`}
+                    >
                       {truncateFileName(item.filename, 42)}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">
-                    <span className="px-2 py-0.5 rounded-[5px] bg-[#1F1F24] border border-[#34343D] text-[11px] text-[#A1A1AA]">
+                    <span className="h-6 px-2 rounded-[6px] bg-[#232329] border border-[#6C6C75] text-[11px] font-medium text-[#A1A1AA] inline-flex items-center">
                       {item.category}
                     </span>
-                    <span className="font-mono text-[12px] text-[#F4F4F5] w-[72px] text-right">
+                    <span className="font-mono text-[12px] text-[#A1A1AA] w-[72px] text-right">
                       {item.status === 'probing' ? (
                         <Loader2 size={12} className="animate-spin inline text-[#60A5FA]" />
                       ) : item.totalSize > 0 ? (
@@ -483,13 +488,13 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
             </div>
           </div>
 
-          <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-between gap-3 flex-wrap">
+          <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-between gap-3 flex-wrap">
             <span className="font-mono text-[12px] text-[#8B8B94]">
               {selectedItems.length} of {items.length} selected
               {selectedTotalBytes > 0 ? ` · ${formatBytes(selectedTotalBytes)}` : ''}
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 disabled={submitting || selectedItems.length === 0 || isInsufficientDisk}

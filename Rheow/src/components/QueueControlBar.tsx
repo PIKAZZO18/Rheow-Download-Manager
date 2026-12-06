@@ -2,6 +2,7 @@ import React from 'react';
 import { Play, Pause, ListOrdered } from 'lucide-react';
 import type { QueueRecord } from '../types/settings';
 import { StatusBadge } from './ui/StatusBadge';
+import { Select } from './ui/Select';
 
 interface QueueControlBarProps {
   queue: QueueRecord;
@@ -36,6 +37,7 @@ export const QueueControlBar: React.FC<QueueControlBarProps> = ({
         <StatusBadge
           status={queue.isRunning ? 'active' : 'idle'}
           label={queue.isRunning ? 'Queue Running' : 'Queue Idle'}
+          showDot
         />
         <div className="flex items-center gap-2 font-mono text-[12px] text-[#A1A1AA] truncate">
           <ListOrdered size={13} className="text-[#8B8B94] shrink-0" />
@@ -49,23 +51,20 @@ export const QueueControlBar: React.FC<QueueControlBarProps> = ({
 
       {/* Right: Concurrency Select + Start/Pause Queue Button */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <label className="flex items-center gap-2 text-[12px] text-[#8B8B94]">
+        <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#8B8B94]">
           <span>Concurrency</span>
-          <select
-            aria-label="Queue concurrency"
+          <Select
+            ariaLabel="Queue concurrency"
             value={queue.maxConcurrent}
-            onChange={(e) =>
-              onUpdateQueue(queue.id, { maxConcurrent: Number(e.target.value) })
-            }
-            className="h-[30px] px-2.5 rounded-[8px] bg-[#141416] border border-[#34343D] hover:border-[#52525B] text-[12px] font-mono text-[#F4F4F5] focus:outline-none focus:border-[#3B82F6]"
-          >
-            {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => (
-              <option key={n} value={n} className="bg-[#1F1F24] text-[#F4F4F5]">
-                {n} {n === 1 ? 'file' : 'files'}
-              </option>
-            ))}
-          </select>
-        </label>
+            onChange={(n) => onUpdateQueue(queue.id, { maxConcurrent: n })}
+            options={[1, 2, 3, 4, 5, 6, 8, 10].map((n) => ({
+              value: n,
+              label: `${n} ${n === 1 ? 'file' : 'files'}`,
+            }))}
+            className="h-[30px] min-w-[96px]"
+            align="right"
+          />
+        </div>
 
         {queue.isRunning ? (
           <button

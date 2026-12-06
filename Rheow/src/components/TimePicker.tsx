@@ -12,16 +12,16 @@ interface TimePickerProps {
   label?: string;
   presets?: string[];
   align?: 'left' | 'right';
+  onOpenChange?: (open: boolean) => void;
 }
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i.toString().padStart(2, '0'));
 const MINUTES = Array.from({ length: 12 }, (_, i) => (i * 5).toString().padStart(2, '0'));
 
 /**
- * Compact Mintify Bites TimePicker matching FigCraft `03D` (`Comments_03_Scheduler.png`):
- * - Trigger displays clean 20px JetBrains Mono (`02:00` / `06:00`).
- * - Popover spans full subcard width (`w-full left-0 right-0`) with title + `×`,
- *   3 quick presets, and compact Hour / Min columns.
+ * Compact Mintify Bites TimePicker matching FigCraft `03D` (`46699`):
+ * - Trigger displays clean 18px JetBrains Mono (`02:00` / `06:00`).
+ * - Notifies parent via `onOpenChange` so the enclosing time subcard highlights (`bg-[#1F1F24] border-[#3B82F6]`).
  */
 export const TimePicker: React.FC<TimePickerProps> = ({
   value,
@@ -31,6 +31,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
   id,
   label = 'Select Time',
   presets = ['00:00', '02:00', '04:00'],
+  onOpenChange,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,15 +40,20 @@ export const TimePicker: React.FC<TimePickerProps> = ({
   const currentHour = rawH.padStart(2, '0');
   const currentMin = rawM.padStart(2, '0');
 
+  const updateOpen = (next: boolean) => {
+    setIsOpen(next);
+    onOpenChange?.(next);
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
+        updateOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsOpen(false);
+      if (e.key === 'Escape') updateOpen(false);
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -55,6 +61,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   const setHour = (h: string) => onChange(`${h}:${currentMin}`);
@@ -66,14 +73,14 @@ export const TimePicker: React.FC<TimePickerProps> = ({
         id={id}
         type="button"
         disabled={disabled}
-        onClick={() => !disabled && setIsOpen((v) => !v)}
+        onClick={() => !disabled && updateOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-label={label}
-        className={`w-full text-left font-mono text-[20px] font-semibold tracking-tight leading-snug transition-colors ${
+        className={`w-full text-left font-mono text-[18px] font-medium tracking-tight leading-snug transition-colors ${
           disabled
             ? 'text-[#52525B]'
             : isOpen
-            ? 'text-[#60A5FA]'
+            ? 'text-white'
             : 'text-[#F4F4F5] hover:text-white'
         }`}
       >
@@ -89,14 +96,14 @@ export const TimePicker: React.FC<TimePickerProps> = ({
             exit="exit"
             transition={springSnappy}
             style={{ transformOrigin: 'top center' }}
-            className="rheow-anchor-popover absolute -left-[14px] -right-[14px] top-[calc(100%+16px)] min-w-[200px] rounded-[12px] bg-[#1F1F24]/98 backdrop-blur-xl border border-[#52525B] p-3 shadow-[0_20px_44px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)] z-50"
+            className="rheow-anchor-popover rheow-popover-glass absolute -left-[12px] -right-[12px] top-[calc(100%+16px)] min-w-[200px] rounded-[12px] p-3 z-50"
           >
             {/* Header */}
             <div className="flex items-center justify-between mb-2.5">
               <span className="text-[12px] font-semibold text-[#F4F4F5]">{label}</span>
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={() => updateOpen(false)}
                 aria-label="Close time picker"
                 className="w-5 h-5 rounded-[5px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
               >
@@ -114,11 +121,11 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                     type="button"
                     onClick={() => {
                       onChange(p);
-                      setIsOpen(false);
+                      updateOpen(false);
                     }}
                     className={`h-7 rounded-[6px] border font-mono text-[11.5px] transition-colors ${
                       active
-                        ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD] font-medium'
+                        ? 'bg-[#172554] border-[#3B82F6] text-white font-medium'
                         : 'bg-[#18181B] border-[#34343D] text-[#A1A1AA] hover:text-[#F4F4F5] hover:border-[#52525B]'
                     }`}
                   >
@@ -142,7 +149,7 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                         onClick={() => setHour(h)}
                         className={`h-7 shrink-0 rounded-[6px] border font-mono text-[12px] transition-colors ${
                           active
-                            ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD] font-semibold'
+                            ? 'bg-[#172554] border-[#3B82F6] text-white font-semibold'
                             : 'border-transparent text-[#A1A1AA] hover:bg-[#27272D] hover:text-[#F4F4F5]'
                         }`}
                       >
@@ -164,11 +171,11 @@ export const TimePicker: React.FC<TimePickerProps> = ({
                         type="button"
                         onClick={() => {
                           setMin(m);
-                          setIsOpen(false);
+                          updateOpen(false);
                         }}
                         className={`h-7 shrink-0 rounded-[6px] border font-mono text-[12px] transition-colors ${
                           active
-                            ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD] font-semibold'
+                            ? 'bg-[#172554] border-[#3B82F6] text-white font-semibold'
                             : 'border-transparent text-[#A1A1AA] hover:bg-[#27272D] hover:text-[#F4F4F5]'
                         }`}
                       >

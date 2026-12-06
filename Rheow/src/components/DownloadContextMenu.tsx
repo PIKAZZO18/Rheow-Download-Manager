@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Gauge,
   FolderInput,
-  XCircle,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import type { QueueRecord } from '../types/settings';
@@ -33,7 +32,7 @@ interface DownloadContextMenuProps {
   onCopyUrl: (url: string) => void;
   onPauseToggle: (id: string) => void;
   onRedownload: (id: string) => void;
-  onCancel: (id: string) => void;
+  onCancel?: (id: string) => void;
   onDelete: (id: string, deleteFile?: boolean) => void;
   onViewDetails?: (item: DownloadItem) => void;
   onRefreshLink?: (item: DownloadItem) => void;
@@ -43,8 +42,10 @@ interface DownloadContextMenuProps {
 }
 
 /**
- * Floating Row Context Menu matching FigCraft `01B` (`WC_01B_Hero_Synced.png`):
- * `bg-[#1F1F24]/96 backdrop-blur-xl border-[#52525B] rounded-[12px] p-1.5 shadow-2xl`.
+ * Floating Row Context Menu matching FigCraft `figcraft://node/26251` (`01B`):
+ * - `w-[224px] bg-[#1F1F24]/[0.94] backdrop-blur-xl border-[#52525B] rounded-[12px] p-[6px]`
+ * - Items: `h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal` with `13px` `#F4F4F5` icons
+ * - 2 hairline `#1E1E22` dividers separating Transfer / File & Info / Danger groups
  */
 export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   item,
@@ -55,7 +56,6 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   onCopyUrl,
   onPauseToggle,
   onRedownload,
-  onCancel,
   onDelete,
   onViewDetails,
   onRefreshLink,
@@ -75,7 +75,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   const isQueued = item.status === 'queued';
 
   const menuWidth = 224;
-  const estHeight = 310;
+  const estHeight = 260;
   const clampedX = Math.max(8, Math.min(position.x, window.innerWidth - menuWidth - 8));
   const clampedY = Math.max(8, Math.min(position.y, window.innerHeight - estHeight - 8));
 
@@ -97,7 +97,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   }, [onClose]);
 
   const itemCls =
-    'w-full h-8 px-2.5 rounded-[6px] text-[12.5px] font-medium text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2.5 transition-colors text-left';
+    'w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 transition-colors text-left';
 
   return (
     <motion.div
@@ -115,10 +115,10 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         width: menuWidth,
         transformOrigin: 'top left',
       }}
-      className="z-50 rounded-[12px] bg-[#1F1F24]/96 backdrop-blur-xl border border-[#52525B] p-1.5 shadow-[0_18px_40px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.08)] select-none"
+      className="rheow-popover-glass z-50 rounded-[12px] p-[6px] select-none flex flex-col gap-[2px]"
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Refresh Download Link — highlighted blue when error/paused/expired */}
+      {/* Group 1: Transfer Actions */}
       {onRefreshLink && !isCompleted && (
         <button
           type="button"
@@ -127,16 +127,13 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
             onRefreshLink(item);
             onClose();
           }}
-          className={`w-full h-8 px-2.5 rounded-[6px] text-[12.5px] font-medium hover:bg-[#27272D] flex items-center gap-2.5 transition-colors text-left ${
-            isError ? 'text-[#60A5FA]' : 'text-[#F4F4F5]'
-          }`}
+          className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#60A5FA] hover:bg-[#27272D] flex items-center gap-2 transition-colors text-left"
         >
-          <RefreshCw size={13} className={isError ? 'text-[#60A5FA]' : 'text-[#A1A1AA]'} />
-          <span>Refresh Download Link...</span>
+          <RefreshCw size={13} strokeWidth={1.75} className="text-[#60A5FA] shrink-0" />
+          <span>Refresh Download Link…</span>
         </button>
       )}
 
-      {/* Primary Pause / Resume / Redownload */}
       {isDownloading && (
         <button
           type="button"
@@ -147,7 +144,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <Pause size={13} className="text-[#A1A1AA]" />
+          <Pause size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
           <span>Pause Download</span>
         </button>
       )}
@@ -162,7 +159,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <Play size={13} className="text-[#A1A1AA]" />
+          <Play size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
           <span>Resume Download</span>
         </button>
       )}
@@ -177,7 +174,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <RotateCcw size={13} className="text-[#A1A1AA]" />
+          <RotateCcw size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
           <span>Download Again</span>
         </button>
       )}
@@ -192,11 +189,15 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <Gauge size={13} className="text-[#A1A1AA]" />
-          <span>Limit Speed...</span>
+          <Gauge size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <span>Limit Speed…</span>
         </button>
       )}
 
+      {/* Divider 1 */}
+      <div className="h-px bg-[#1E1E22] my-[3px]" />
+
+      {/* Group 2: File, URL & Properties */}
       {isCompleted && (
         <button
           type="button"
@@ -207,7 +208,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <FileText size={13} className="text-[#A1A1AA]" />
+          <FileText size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
           <span>Open File</span>
         </button>
       )}
@@ -221,7 +222,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         }}
         className={itemCls}
       >
-        <FolderOpen size={13} className="text-[#A1A1AA]" />
+        <FolderOpen size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
         <span>Open Containing Folder</span>
       </button>
 
@@ -236,12 +237,27 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         className={itemCls}
       >
         {copied ? (
-          <Check size={13} className="text-[#34D399]" />
+          <Check size={13} strokeWidth={1.9} className="text-[#10B981] shrink-0" />
         ) : (
-          <Copy size={13} className="text-[#A1A1AA]" />
+          <Copy size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
         )}
         <span>{copied ? 'Copied URL' : 'Copy Source URL'}</span>
       </button>
+
+      {onViewDetails && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onViewDetails(item);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <Info size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <span>Properties &amp; Segments</span>
+        </button>
+      )}
 
       {onMoveToQueue && queues.length > 1 && (
         <div className="relative">
@@ -251,8 +267,8 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
             onClick={() => setShowQueuePicker((v) => !v)}
             className={`${itemCls} justify-between`}
           >
-            <span className="flex items-center gap-2.5">
-              <FolderInput size={13} className="text-[#A1A1AA]" />
+            <span className="flex items-center gap-2">
+              <FolderInput size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
               <span>Move to Queue</span>
             </span>
             <span className="text-[11px] text-[#8B8B94]">▸</span>
@@ -282,38 +298,10 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         </div>
       )}
 
-      {onViewDetails && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onViewDetails(item);
-            onClose();
-          }}
-          className={itemCls}
-        >
-          <Info size={13} className="text-[#A1A1AA]" />
-          <span>Properties & Segments</span>
-        </button>
-      )}
+      {/* Divider 2 */}
+      <div className="h-px bg-[#1E1E22] my-[3px]" />
 
-      {(isDownloading || isPaused || isQueued) && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onCancel(item.id);
-            onClose();
-          }}
-          className={itemCls}
-        >
-          <XCircle size={13} className="text-[#A1A1AA]" />
-          <span>Cancel Transfer</span>
-        </button>
-      )}
-
-      <div className="h-px bg-[#242429] my-1.5" />
-
+      {/* Group 3: Destructive */}
       <button
         type="button"
         role="menuitem"
@@ -321,10 +309,10 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           onDelete(item.id, false);
           onClose();
         }}
-        className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] font-medium text-[#F87171] hover:bg-[#2C0B0E] flex items-center gap-2.5 transition-colors text-left"
+        className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F87171] hover:bg-[#3F1518] flex items-center gap-2 transition-colors text-left"
       >
-        <Trash2 size={13} className="text-[#F87171]" />
-        <span>Delete Download...</span>
+        <Trash2 size={13} strokeWidth={1.75} className="text-[#F87171] shrink-0" />
+        <span>Delete Download…</span>
       </button>
     </motion.div>
   );

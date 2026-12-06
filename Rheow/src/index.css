@@ -180,14 +180,14 @@
 }
 
 .rheow-btn-danger-soft {
-  background-color: rgba(220, 38, 38, 0.16);
+  background-color: #3f1518;
   color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.55);
+  border: 1px solid #7f1d1d;
   border-radius: 8px;
-  transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease-out;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 90ms ease-out;
 }
 .rheow-btn-danger-soft:hover:not(:disabled) {
-  background-color: rgba(220, 38, 38, 0.28);
+  background-color: #4f1a1e;
   border-color: #ef4444;
   color: #fca5a5;
 }
@@ -220,6 +220,14 @@
   border: 1px solid #52525b;
   border-radius: 16px;
   box-shadow: 0 24px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.rheow-popover-glass {
+  background-color: rgba(31, 31, 36, 0.96);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid #52525b;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 /* Native <dialog> modal styling & scroll containment */
@@ -301,7 +309,8 @@ html:has(dialog:modal) {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  .rheow-dialog-glass {
+  .rheow-dialog-glass,
+  .rheow-popover-glass {
     background-color: #1f1f24;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

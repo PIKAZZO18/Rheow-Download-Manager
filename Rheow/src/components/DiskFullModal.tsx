@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { HardDrive, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, HardDrive, RefreshCw, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { formatBytes, truncateFileName } from '../utils/format';
 import { ModalDialog } from './ui/ModalDialog';
@@ -62,12 +62,12 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
 
   return (
     <ModalDialog isOpen={isOpen} onClose={onClose} titleId="disk-full-title" maxWidthClass="w-[460px]">
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="w-6 h-6 rounded-[6px] bg-[#2E1A00] border border-[#D97706]/65 flex items-center justify-center text-[#FBBF24]">
-            <HardDrive size={13} strokeWidth={1.8} />
+          <span className="w-7 h-7 rounded-[7px] bg-[#451A03] border border-[#242429] flex items-center justify-center text-[#FBBF24]">
+            <HardDrive size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="disk-full-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="disk-full-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             Insufficient Disk Space
           </h1>
         </div>
@@ -75,9 +75,9 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
@@ -91,8 +91,8 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
           </div>
         </div>
 
-        {/* 3-Row Space Breakdown */}
-        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-2 text-[12.5px]">
+        {/* 3-Row Space Breakdown (`34055` SpaceBreakdown) */}
+        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex flex-col gap-2 text-[12.5px]">
           <div className="flex items-center justify-between">
             <span className="text-[#A1A1AA]">Required Space</span>
             <span className="font-mono text-[#F4F4F5]">{formatBytes(item.requiredBytes)}</span>
@@ -110,12 +110,22 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
           </div>
         </div>
 
+        {/* `34055` RecoveryHint amber callout */}
+        {deficit > 0 && (
+          <div className="rounded-[10px] bg-[#451A03] border border-[#B45309] px-3 py-2.5 flex items-center gap-2 text-[12px] text-[#FDE68A]">
+            <AlertTriangle size={14} className="text-[#FBBF24] shrink-0" />
+            <span>
+              Free at least {formatBytes(deficit)} on {driveLabel} to resume safely.
+            </span>
+          </div>
+        )}
+
         {statusMessage && (
           <p className="text-[12px] text-[#FBBF24]">{statusMessage}</p>
         )}
       </div>
 
-      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
+      <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
         <button
           type="button"
           onClick={onClose}
@@ -130,7 +140,7 @@ export const DiskFullModal: React.FC<DiskFullModalProps> = ({
           className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-50"
         >
           <RefreshCw size={12} className={isChecking ? 'animate-spin' : ''} />
-          <span>Check Space & Resume</span>
+          <span>Check Space &amp; Resume</span>
         </button>
       </div>
     </ModalDialog>

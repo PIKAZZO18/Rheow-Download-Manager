@@ -1936,9 +1936,9 @@ export function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.96 }}
               transition={APPLE_SNAPPY}
-              className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 bg-[#1F1F24] border border-[#3F3F46] text-[#F4F4F5] text-xs font-medium rounded-full shadow-2xl flex items-center gap-2 select-none pointer-events-none"
+              className="rheow-popover-glass fixed bottom-6 left-1/2 -translate-x-1/2 z-50 h-[34px] px-[14px] text-[#F4F4F5] text-[12px] font-medium rounded-full flex items-center gap-2 select-none pointer-events-none"
             >
-              <Check className="w-3.5 h-3.5 text-[#34D399] stroke-[2.5]" />
+              <Check size={13} strokeWidth={2.2} className="text-[#10B981] shrink-0" />
               <span>{toastMessage}</span>
             </motion.div>
           )}

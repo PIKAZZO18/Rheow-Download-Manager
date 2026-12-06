@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Globe,
   XCircle,
+  ClipboardPaste,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import type { DownloadItem } from '../types/download';
@@ -189,20 +190,22 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
   };
 
   const headerIconTone = probeError
-    ? 'bg-[#2C0B0E] border-[#DC2626]/65 text-[#F87171]'
+    ? 'bg-[#3F1518] border-[#242429] text-[#F87171]'
     : hasSizeMismatch
-    ? 'bg-[#2E1A00] border-[#D97706]/65 text-[#FBBF24]'
-    : 'bg-[#00185F] border-[#3B82F6]/60 text-[#60A5FA]';
+    ? 'bg-[#451A03] border-[#242429] text-[#FBBF24]'
+    : 'bg-[#172554] border-[#242429] text-[#60A5FA]';
+
+  const resumeDisabled = !freshUrl.trim() || isApplying || isProbing;
 
   return (
     <ModalDialog isOpen={isOpen} onClose={onClose} titleId="refresh-link-title" maxWidthClass="w-[520px]">
-      {/* Header — ZERO status badges */}
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+      {/* Header (`51471`) — ZERO status badges */}
+      <div className="min-h-[53px] px-[18px] py-3 bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className={`w-6 h-6 rounded-[6px] border flex items-center justify-center ${headerIconTone}`}>
-            <RefreshCw size={13} strokeWidth={1.8} />
+          <span className={`w-7 h-7 rounded-[7px] border flex items-center justify-center ${headerIconTone}`}>
+            <RefreshCw size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="refresh-link-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="refresh-link-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             Refresh Download Link
           </h1>
         </div>
@@ -210,20 +213,20 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
-      <div className="p-5 flex flex-col gap-3.5">
-        {/* Group 1: FileOverview */}
-        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-2">
+      <div className="px-[18px] py-[14px] flex flex-col gap-3">
+        {/* Group 1: FileOverview (`51471`) */}
+        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-3 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <FileTypeBadge category={item.category} size="row" />
               <div className="min-w-0">
-                <div className="text-[12.5px] font-medium text-[#F4F4F5] truncate">
+                <div className="text-[13px] font-medium text-[#F4F4F5] truncate leading-snug">
                   {truncateFileName(item.fileName, 38)}
                 </div>
                 <div className="font-mono text-[11px] text-[#8B8B94]">
@@ -232,7 +235,7 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
                 </div>
               </div>
             </div>
-            <span className="font-mono text-[11.5px] text-[#60A5FA] shrink-0">
+            <span className="font-mono text-[12px] text-[#60A5FA] shrink-0">
               {pct}% preserved
             </span>
           </div>
@@ -241,13 +244,13 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
           </div>
         </div>
 
-        {/* Group 2: Unified LinkCaptureCard */}
-        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex flex-col gap-3">
-          {/* Source Page */}
-          <div className="flex flex-col gap-2">
-            <span className="text-[11.5px] font-medium text-[#A1A1AA]">Source Page</span>
-            <div className="flex items-center gap-2">
-              <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#18181B] border border-[#242429] px-2.5 flex items-center gap-2">
+        {/* Group 2: Unified LinkCaptureCard (`51471`) */}
+        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] divide-y divide-[#1E1E22] overflow-hidden">
+          {/* Source Page (`BrowserCapture`) */}
+          <div className="px-[14px] py-3 flex flex-col gap-2">
+            <span className="text-[12px] font-medium text-[#A1A1AA]">Source Page</span>
+            <div className="flex items-center gap-3">
+              <div className="flex-1 min-w-0 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] px-3 flex items-center gap-2">
                 <Globe size={12} className="text-[#8B8B94] shrink-0" />
                 <span className="font-mono text-[11.5px] text-[#A1A1AA] truncate">
                   {sourcePageUrl}
@@ -256,9 +259,9 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopySource()}
-                className="rheow-btn-ghost h-8 px-2.5 text-[11.5px] font-medium flex items-center gap-1 shrink-0"
+                className="rheow-btn-ghost h-[30px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 shrink-0"
               >
-                {copiedSource ? <Check size={12} className="text-[#34D399]" /> : <Copy size={12} />}
+                {copiedSource ? <Check size={12} className="text-[#10B981]" /> : <Copy size={12} />}
                 <span>Copy</span>
               </button>
               <button
@@ -266,7 +269,7 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
                 onClick={handleOpenSourcePage}
                 className={`${
                   !probeResult || probeError ? 'rheow-btn-primary' : 'rheow-btn-ghost'
-                } h-8 px-3 text-[11.5px] font-medium flex items-center gap-1.5 shrink-0`}
+                } h-[30px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 shrink-0`}
               >
                 <ExternalLink size={12} />
                 <span>Open Page</span>
@@ -275,19 +278,19 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
 
             {/* Inline status line — omitted on probeError */}
             {!probeError && (
-              <div className="flex items-center gap-1.5 text-[11.5px]">
+              <div className="flex items-center gap-2 text-[12px]">
                 {capturedFromBrowser ? (
                   <>
-                    <CheckCircle2 size={12} className="text-[#34D399] shrink-0" />
+                    <CheckCircle2 size={14} className="text-[#10B981] shrink-0" />
                     <span className="text-[#34D399]">
                       New download link captured from browser
                     </span>
                   </>
                 ) : (
                   <>
-                    <Radio size={12} className="text-[#60A5FA] shrink-0" />
-                    <span className="text-[#60A5FA]">
-                      Listening for new download link from browser...
+                    <Radio size={14} className="text-[#60A5FA] shrink-0" />
+                    <span className="text-[#93C5FD]">
+                      Listening for new download link from browser…
                     </span>
                   </>
                 )}
@@ -295,24 +298,23 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
             )}
           </div>
 
-          <div className="h-px bg-[#242429]" />
-
-          {/* Fresh Download URL */}
-          <div className="flex flex-col gap-2">
+          {/* Fresh Download URL (`ManualUrl`) */}
+          <div className="px-[14px] py-3 flex flex-col gap-2">
             <div className="flex items-center justify-between">
-              <label htmlFor="refresh-fresh-url" className="text-[11.5px] font-medium text-[#A1A1AA]">
+              <label htmlFor="refresh-fresh-url" className="text-[12px] font-medium text-[#A1A1AA]">
                 Fresh Download URL
               </label>
               <button
                 type="button"
                 onClick={() => void handlePasteClipboard()}
-                className="text-[11.5px] font-medium text-[#60A5FA] hover:text-[#93C5FD]"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#60A5FA] hover:text-[#93C5FD]"
               >
-                Paste Clipboard
+                <ClipboardPaste size={12} />
+                <span>Paste Clipboard</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <input
                 id="refresh-fresh-url"
                 type="text"
@@ -321,33 +323,33 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
                   setFreshUrl(e.target.value);
                   setProbeError(null);
                 }}
-                placeholder="https:// ..."
-                className={`flex-1 min-w-0 h-8 rounded-[8px] bg-[#18181B] border px-2.5 font-mono text-[11.5px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none ${
+                placeholder="https://…"
+                className={`flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border px-3 font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none ${
                   probeError
-                    ? 'border-[#DC2626]'
+                    ? 'border-[#EF4444]'
                     : hasSizeMismatch
                     ? 'border-[#D97706]'
-                    : 'border-[#34343D] focus:border-[#3B82F6]'
+                    : 'border-[#71717A] focus:border-[#3B82F6]'
                 }`}
               />
               <button
                 type="button"
                 disabled={!freshUrl.trim() || isProbing}
                 onClick={() => void verifyUrl(freshUrl, capturedCookie, capturedReferer)}
-                className="rheow-btn-ghost h-8 px-3 text-[11.5px] font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 shrink-0 disabled:border-[#3F3F46] disabled:text-[#8E8E98]"
               >
                 {isProbing ? (
-                  <Loader2 size={12} className="animate-spin" />
+                  <Loader2 size={13} className="animate-spin" />
                 ) : probeError ? (
-                  <RotateCw size={12} />
+                  <RotateCw size={13} />
                 ) : probeResult ? (
-                  <RotateCw size={12} />
+                  <RotateCw size={13} />
                 ) : (
-                  <Check size={12} />
+                  <Check size={13} />
                 )}
                 <span>
                   {isProbing
-                    ? 'Checking...'
+                    ? 'Checking…'
                     : probeError
                     ? 'Retry Check'
                     : probeResult
@@ -359,15 +361,15 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
 
             {/* Size Mismatch Warning (`06P`) */}
             {hasSizeMismatch && probeResult && (
-              <div className="rounded-[8px] bg-[#2E1A00]/70 border border-[#D97706]/70 px-3 py-2 flex flex-col gap-0.5 text-[11.5px]">
+              <div className="rounded-[10px] bg-[#451A03] border border-[#B45309] px-3 py-2 flex flex-col gap-0.5 text-[12px]">
                 <div className="flex items-center gap-1.5 font-semibold text-[#FBBF24]">
-                  <AlertTriangle size={12} className="shrink-0" />
+                  <AlertTriangle size={13} className="shrink-0" />
                   <span>
                     File Size Differs ({formatBytes(item.totalSize)} vs{' '}
                     {formatBytes(probeResult.total_size)})
                   </span>
                 </div>
-                <span className="text-[#FDE68A]/85">
+                <span className="text-[#FDE68A]">
                   Resuming may corrupt partial bytes if the target is a newer release.
                 </span>
               </div>
@@ -375,8 +377,8 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
 
             {/* Probe Error Inline Line (`06V`) */}
             {probeError && (
-              <div className="flex items-center gap-1.5 text-[11.5px] text-[#F87171]">
-                <XCircle size={12} className="shrink-0" />
+              <div className="flex items-center gap-1.5 text-[12px] text-[#F87171]">
+                <XCircle size={13} className="shrink-0" />
                 <span className="truncate">{probeError}</span>
               </div>
             )}
@@ -384,11 +386,11 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
             {/* Single Resume Capability Line (`06P` / `06U` / `06V`) */}
             {(probeResult || probeError) && (
               <div
-                className={`flex items-center gap-1.5 text-[11.5px] font-medium ${
+                className={`flex items-center gap-1.5 text-[12px] font-medium ${
                   probeResult?.supports_range ? 'text-[#34D399]' : 'text-[#F87171]'
                 }`}
               >
-                <Layers size={12} className="shrink-0" />
+                <Layers size={13} className="shrink-0" />
                 <span>
                   {probeResult?.supports_range
                     ? 'Multi-Segment Resume Support'
@@ -400,8 +402,8 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
         </div>
       </div>
 
-      {/* Footer */}
-      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
+      {/* Footer (`51471`) */}
+      <div className="px-[18px] py-[10px] bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
         <button
           type="button"
           onClick={onClose}
@@ -444,11 +446,15 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
         ) : (
           <button
             type="button"
-            disabled={!freshUrl.trim() || isApplying || isProbing}
+            disabled={resumeDisabled}
             onClick={() => void handleApply(false)}
-            className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
+            className={`h-8 pl-[11px] pr-[13px] rounded-[8px] text-[12px] font-medium flex items-center gap-1.5 ${
+              resumeDisabled
+                ? 'bg-[#1E293B] border border-[#334155] text-[#94A3B8] cursor-not-allowed'
+                : 'rheow-btn-primary'
+            }`}
           >
-            <Play size={12} />
+            <Play size={13} />
             <span>Resume Download</span>
           </button>
         )}

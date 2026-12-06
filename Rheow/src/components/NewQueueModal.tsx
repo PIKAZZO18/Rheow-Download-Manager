@@ -53,13 +53,13 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
   };
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="new-queue-title" maxWidthClass="w-[440px]">
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="new-queue-title" maxWidthClass="w-[460px]">
+      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className="w-6 h-6 rounded-[6px] bg-[#00185F] border border-[#3B82F6]/60 flex items-center justify-center text-[#60A5FA]">
-            <Layers size={13} strokeWidth={1.8} />
+          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
+            <Layers size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="new-queue-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="new-queue-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             Create New Queue
           </h1>
         </div>
@@ -67,9 +67,9 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
@@ -80,7 +80,7 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
             <label htmlFor="new-queue-name" className="text-[12px] font-medium text-[#A1A1AA]">
               Queue Name
             </label>
-            <div className="h-9 rounded-[8px] bg-[#141416] border border-[#34343D] focus-within:border-[#3B82F6] px-3 flex items-center gap-2">
+            <div className="h-[34px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
               <Folder size={13} className="text-[#8B8B94] shrink-0" />
               <input
                 id="new-queue-name"
@@ -98,50 +98,51 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
             {error && <p className="text-[12px] text-[#F87171]">{error}</p>}
           </div>
 
-          {/* Max Concurrent Downloads */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[12.5px] font-medium text-[#F4F4F5]">
-              Max Concurrent Downloads
-            </span>
-            <div className="inline-flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Decrease max concurrent"
-                onClick={() => setMaxConcurrent((n) => Math.max(1, n - 1))}
-                className="w-7 h-7 rounded-[6px] bg-[#141416] border border-[#34343D] hover:border-[#52525B] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center"
-              >
-                <Minus size={12} />
-              </button>
-              <span className="w-7 text-center font-mono text-[13px] text-[#F4F4F5]">
-                {maxConcurrent}
+          {/* Unified QueueRules Card (`42932`) */}
+          <div className="rounded-[12px] bg-[#18181B] border border-[#242429] divide-y divide-[#1E1E22] overflow-hidden">
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+              <span className="text-[12.5px] font-normal text-[#F4F4F5]">
+                Max Concurrent Downloads
               </span>
-              <button
-                type="button"
-                aria-label="Increase max concurrent"
-                onClick={() => setMaxConcurrent((n) => Math.min(10, n + 1))}
-                className="w-7 h-7 rounded-[6px] bg-[#141416] border border-[#34343D] hover:border-[#52525B] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center"
-              >
-                <Plus size={12} />
-              </button>
+              <div className="inline-flex items-center gap-2.5">
+                <button
+                  type="button"
+                  aria-label="Decrease max concurrent"
+                  onClick={() => setMaxConcurrent((n) => Math.max(1, n - 1))}
+                  className="w-6 h-6 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center transition-colors"
+                >
+                  <Minus size={12} />
+                </button>
+                <span className="min-w-[16px] text-center font-mono text-[12px] text-[#F4F4F5]">
+                  {maxConcurrent}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Increase max concurrent"
+                  onClick={() => setMaxConcurrent((n) => Math.min(10, n + 1))}
+                  className="w-6 h-6 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center transition-colors"
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+            </div>
+
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+              <span className="text-[12.5px] font-normal text-[#F4F4F5]">
+                Start automatically when items are added
+              </span>
+              <Switch
+                checked={autoStart}
+                onChange={setAutoStart}
+                ariaLabel="Start automatically when items are added"
+              />
             </div>
           </div>
 
-          {/* Auto-start toggle */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[12.5px] font-medium text-[#F4F4F5]">
-              Start automatically when items are added
-            </span>
-            <Switch
-              checked={autoStart}
-              onChange={setAutoStart}
-              ariaLabel="Start automatically when items are added"
-            />
-          </div>
-
-          {/* Download Order */}
+          {/* Download Order Segmented Tray (`42932` order-segments) */}
           <div className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium text-[#A1A1AA]">Download Order</span>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-[10px] bg-[#18181B] border border-[#242429] p-1 grid grid-cols-2 gap-1">
               {[
                 { id: 'fifo' as const, label: 'FIFO (Oldest First)' },
                 { id: 'smallest' as const, label: 'Smallest First' },
@@ -152,10 +153,10 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
                     key={opt.id}
                     type="button"
                     onClick={() => setDownloadOrder(opt.id)}
-                    className={`h-8 rounded-[8px] border text-[12px] font-medium transition-colors ${
+                    className={`h-[30px] rounded-[6px] border text-[12px] font-medium transition-colors ${
                       active
-                        ? 'bg-[#172554]/70 border-[#3B82F6] text-[#93C5FD]'
-                        : 'bg-[#141416] border-[#242429] text-[#A1A1AA] hover:border-[#34343D] hover:text-[#F4F4F5]'
+                        ? 'bg-[#172554] border-[#3B82F6] text-white'
+                        : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5]'
                     }`}
                   >
                     {opt.label}
@@ -166,7 +167,7 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
           </div>
         </div>
 
-        <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-end gap-2">
+        <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}

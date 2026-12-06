@@ -11,11 +11,16 @@ import {
   ExternalLink,
   ListPlus,
   Link2,
+  Tag,
+  FileText,
+  HardDrive,
+  CircleDot,
 } from 'lucide-react';
 import type { GrabbedSiteItem, SiteGrabberProgress } from '../types/download';
 import { formatBytes } from '../utils/format';
 import { FileTypeBadge } from './ui/FileTypeBadge';
 import { StatusBadge } from './ui/StatusBadge';
+import { Select } from './ui/Select';
 
 interface SiteGrabberViewProps {
   items: GrabbedSiteItem[];
@@ -49,11 +54,10 @@ function extractPath(url: string): string {
 }
 
 /**
- * `SiteGrabberView` matching FigCraft `04A`/`04B`/`04C` (`Fix_R04_SiteGrabber.png`):
- * - Unified top card: URL bar with inline paste + `Depth: N levels v` + `Scan Site`/`Re-scan`,
- *   paired with `Filter types:` pill row directly underneath.
- * - Results bar (`Scan Complete · N files found · M selected`) + `[Add Selected to Queue]` + `[Download Selected]`.
- * - Flat dark asset table with FileTypeBadge, Category, Type, Size, Match badge, and inline actions.
+ * `SiteGrabberView` matching FigCraft `04A`/`04B`/`04C` (`29361`):
+ * - `GrabberQueryCard`: `p-[14px]`, `h-[34px]` URL bar / Depth select / Scan button, `Filter types:` pills.
+ * - `SelectionBar`: `bg-[#1F1F24] border-[#34343D] rounded-[12px] min-h-[52px] px-[14px]`.
+ * - Table header (`h-[45px]`) with `13px #8B8B94` column icons (`Tag`, `FileText`, `HardDrive`, `CircleDot`) and `h-[57px]` rows.
  */
 export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
   items,
@@ -149,11 +153,11 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-hidden select-none">
-      {/* Top URL & Filter Card (`04A`/`04C`) */}
-      <form onSubmit={handleScan} className="rheow-card p-3.5 flex flex-col gap-3 shrink-0">
+      {/* Top URL & Filter Card (`29361` GrabberQueryCard) */}
+      <form onSubmit={handleScan} className="rheow-card p-[14px] flex flex-col gap-2.5 shrink-0">
         <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
-          <div className="flex-1 min-w-[240px] h-9 rounded-[8px] bg-[#141416] border border-[#34343D] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
-            <Globe size={14} className="text-[#8B8B94] shrink-0" />
+          <div className="flex-1 min-w-[240px] h-[34px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
+            <Globe size={13} className="text-[#60A5FA] shrink-0" />
             <input
               ref={inputRef}
               type="text"
@@ -163,7 +167,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                 if (inputError) setInputError(null);
               }}
               placeholder="https://releases.ubuntu.com/24.04/"
-              className="flex-1 bg-transparent font-mono text-[12.5px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
+              className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
             />
             <button
               type="button"
@@ -176,23 +180,25 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
             </button>
           </div>
 
-          <select
-            aria-label="Scan depth"
+          <Select
+            ariaLabel="Scan depth"
             value={maxDepth}
-            onChange={(e) => setMaxDepth(Number(e.target.value))}
             disabled={progress.running}
-            className="h-9 px-3 rounded-[8px] bg-[#141416] border border-[#34343D] hover:border-[#52525B] text-[12px] text-[#F4F4F5] focus:outline-none focus:border-[#3B82F6] shrink-0"
-          >
-            <option value={1} className="bg-[#1F1F24]">Depth: 1 level</option>
-            <option value={2} className="bg-[#1F1F24]">Depth: 2 levels</option>
-            <option value={3} className="bg-[#1F1F24]">Depth: 3 levels</option>
-          </select>
+            onChange={(val) => setMaxDepth(val)}
+            options={[
+              { value: 1, label: 'Depth: 1 level' },
+              { value: 2, label: 'Depth: 2 levels' },
+              { value: 3, label: 'Depth: 3 levels' },
+            ]}
+            className="h-[34px] min-w-[138px]"
+            align="right"
+          />
 
           {progress.running ? (
             <button
               type="button"
               onClick={() => void onStopScan()}
-              className="rheow-btn-danger-soft h-9 px-4 text-[12px] font-medium flex items-center gap-1.5 shrink-0"
+              className="rheow-btn-danger-soft h-[34px] pl-[13px] pr-[15px] text-[12px] font-medium flex items-center gap-1.5 shrink-0"
             >
               <Square size={12} />
               <span>Stop Scan</span>
@@ -202,7 +208,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
               type="submit"
               className={`${
                 items.length > 0 ? 'rheow-btn-secondary' : 'rheow-btn-primary'
-              } h-9 px-4 text-[12px] font-medium flex items-center gap-1.5 shrink-0`}
+              } h-[34px] pl-[13px] pr-[15px] text-[12px] font-medium flex items-center gap-1.5 shrink-0`}
             >
               <Search size={13} />
               <span>{items.length > 0 ? 'Re-scan' : 'Scan Site'}</span>
@@ -219,7 +225,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
 
         {/* Filter Types Pill Row */}
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-[11.5px] text-[#8B8B94] mr-0.5">Filter types:</span>
+          <span className="text-[11px] font-medium text-[#8B8B94]">Filter types:</span>
           {FILTER_CHIPS.map((chip) => {
             const active = activeFilters.includes(chip.id);
             return (
@@ -227,10 +233,10 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                 key={chip.id}
                 type="button"
                 onClick={() => toggleFilter(chip.id)}
-                className={`h-6 px-2.5 rounded-full border text-[11.5px] font-medium transition-colors ${
+                className={`h-6 px-2.5 rounded-full border text-[11px] font-medium transition-colors ${
                   active
-                    ? 'bg-[#172554]/70 border-[#3B82F6] text-[#93C5FD]'
-                    : 'bg-[#141416] border-[#242429] text-[#A1A1AA] hover:border-[#34343D] hover:text-[#F4F4F5]'
+                    ? 'bg-[#172554] border-[#3B82F6] text-[#93C5FD]'
+                    : 'bg-[#141416] border-[#242429] text-[#8B8B94] hover:border-[#34343D] hover:text-[#F4F4F5]'
                 }`}
               >
                 {chip.label}
@@ -240,22 +246,22 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
         </div>
       </form>
 
-      {/* Status / Results Action Bar (`04B`/`04C`) */}
+      {/* SelectionBar (`29361`: bg=#1F1F24 bd=#34343D r=12 h=52 px=14) */}
       {(progress.running || items.length > 0 || progress.error) && (
-        <div className="rheow-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="rounded-[12px] bg-[#1F1F24] border border-[#34343D] min-h-[52px] px-[14px] py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div className="flex items-center gap-2.5 min-w-0">
             {progress.running ? (
-              <span className="inline-flex items-center gap-1.5 h-6 px-2 rounded-[6px] bg-[#00185F] border border-[#3B82F6] text-[#60A5FA] text-[11.5px] font-medium">
+              <span className="inline-flex items-center gap-1.5 h-6 px-2 rounded-[6px] bg-[#00185F] border border-[#3B82F6] text-[#60A5FA] text-[11px] font-medium">
                 <Loader2 size={11} className="animate-spin" />
-                <span>Scanning...</span>
+                <span>Scanning…</span>
               </span>
             ) : progress.error ? (
-              <StatusBadge status="error" label="Scan Error" />
+              <StatusBadge status="error" label="Scan Error" showDot />
             ) : (
-              <StatusBadge status="completed" label="Scan Complete" />
+              <StatusBadge status="completed" label="Scan Complete" showDot />
             )}
 
-            <span className="font-mono text-[12px] text-[#A1A1AA] truncate">
+            <span className="font-mono text-[12px] text-[#F4F4F5] truncate">
               {progress.error ? (
                 <span className="text-[#F87171]">{progress.error}</span>
               ) : progress.running ? (
@@ -269,13 +275,13 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
           </div>
 
           {items.length > 0 && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-3 shrink-0">
               {onQueueSelected && (
                 <button
                   type="button"
                   disabled={selectedVisible.length === 0}
                   onClick={() => void onQueueSelected()}
-                  className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+                  className="rheow-btn-secondary h-[30px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
                 >
                   <ListPlus size={13} />
                   <span>Add Selected to Queue ({selectedVisible.length})</span>
@@ -285,7 +291,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                 type="button"
                 disabled={selectedVisible.length === 0}
                 onClick={() => void handleDownloadSelected()}
-                className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+                className="rheow-btn-primary h-[30px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
               >
                 <Download size={13} />
                 <span>Download Selected ({selectedVisible.length})</span>
@@ -295,7 +301,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
         </div>
       )}
 
-      {/* Results Table or Empty Prompt (`04A`/`04C`) */}
+      {/* Results Table or Empty Prompt (`04A`/`04C` node 29361) */}
       {visibleItems.length === 0 ? (
         <div className="flex-1 min-h-[240px] rounded-[12px] bg-[#18181B]/60 border border-[#242429] flex flex-col items-center justify-center text-center px-6 py-12">
           <div className="w-10 h-10 rounded-[10px] bg-[#1F1F24] border border-[#34343D] flex items-center justify-center text-[#60A5FA] mb-3.5">
@@ -307,14 +313,14 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
           </div>
           <p className="text-[14px] font-semibold text-[#F4F4F5]">
             {progress.running
-              ? 'Crawling webpage for downloadable files...'
+              ? 'Crawling webpage for downloadable files…'
               : items.length > 0
               ? 'No files match the selected filters'
               : 'Crawl a directory or webpage for files'}
           </p>
           <p className="text-[12.5px] text-[#8B8B94] mt-1 max-w-[380px]">
             {progress.running
-              ? progress.currentUrl || 'Inspecting same-host links and file headers...'
+              ? progress.currentUrl || 'Inspecting same-host links and file headers…'
               : items.length > 0
               ? 'Select "All Assets" above to view every discovered link.'
               : 'Enter a webpage URL above and press Scan Site to list downloadable assets'}
@@ -322,7 +328,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="h-[42px] px-3 border-b border-[#1E1E22] grid grid-cols-[minmax(220px,2.4fr)_90px_115px_86px_94px_68px] items-center gap-2 text-[12px] font-medium text-[#8B8B94] shrink-0">
+          <div className="h-[45px] px-3 bg-[#141416] border-b border-[#1E1E22] grid grid-cols-[minmax(220px,2.4fr)_104px_128px_92px_106px_74px] items-center gap-2 text-[12px] font-medium text-[#8B8B94] shrink-0">
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
@@ -331,17 +337,29 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                 className={`w-4 h-4 rounded-[4px] border flex items-center justify-center ${
                   allVisibleSelected
                     ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                    : 'border-[#52525B] hover:border-[#71717A]'
+                    : 'bg-[#18181B] border-[#71717A] hover:border-[#A1A1AA]'
                 }`}
               >
                 {allVisibleSelected && <Check size={11} strokeWidth={2.6} />}
               </button>
-              <span>Asset & URL</span>
+              <span>Asset &amp; URL</span>
             </div>
-            <span>Category</span>
-            <span>Type</span>
-            <span>Size</span>
-            <span>Match</span>
+            <span className="flex items-center gap-1.5 truncate">
+              <Tag size={13} strokeWidth={1.7} className="shrink-0" />
+              <span>Category</span>
+            </span>
+            <span className="flex items-center gap-1.5 truncate">
+              <FileText size={13} strokeWidth={1.7} className="shrink-0" />
+              <span>Type</span>
+            </span>
+            <span className="flex items-center gap-1.5 truncate">
+              <HardDrive size={13} strokeWidth={1.7} className="shrink-0" />
+              <span>Size</span>
+            </span>
+            <span className="flex items-center gap-1.5 truncate">
+              <CircleDot size={13} strokeWidth={1.7} className="shrink-0" />
+              <span>Match</span>
+            </span>
             <span className="text-right pr-1">Actions</span>
           </div>
 
@@ -352,8 +370,8 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                 <div
                   key={item.id}
                   onClick={() => onToggleSelect(item.id)}
-                  className={`h-[56px] px-3 border-b border-[#1E1E22] grid grid-cols-[minmax(220px,2.4fr)_90px_115px_86px_94px_68px] items-center gap-2 cursor-pointer transition-colors ${
-                    checked ? 'bg-[#1F1F24]/75' : 'hover:bg-[#18181B]/75'
+                  className={`h-[57px] px-3 border-b border-[#1E1E22] grid grid-cols-[minmax(220px,2.4fr)_104px_128px_92px_106px_74px] items-center gap-2 cursor-pointer transition-colors ${
+                    checked ? 'bg-[#1F1F24]' : 'hover:bg-[#18181B]/75'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -366,7 +384,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                       className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 ${
                         checked
                           ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                          : 'border-[#52525B] hover:border-[#71717A]'
+                          : 'bg-[#18181B] border-[#71717A] hover:border-[#A1A1AA]'
                       }`}
                     >
                       {checked && <Check size={11} strokeWidth={2.6} />}
@@ -376,20 +394,20 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                       <span className="text-[13px] font-medium text-[#F4F4F5] truncate">
                         {item.filename}
                       </span>
-                      <span className="flex items-center gap-1 font-mono text-[11px] text-[#8B8B94] truncate">
-                        <Link2 size={10} className="shrink-0 opacity-75" />
+                      <span className="flex items-center gap-1 text-[12px] text-[#8B8B94] truncate">
+                        <Link2 size={11} className="shrink-0" />
                         <span className="truncate">{extractPath(item.url)}</span>
                       </span>
                     </div>
                   </div>
 
-                  <span className="text-[12.5px] text-[#A1A1AA] truncate">{item.category}</span>
+                  <span className="text-[13px] text-[#A1A1AA] truncate">{item.category}</span>
 
-                  <span className="font-mono text-[11.5px] text-[#8B8B94] truncate">
+                  <span className="font-mono text-[12px] text-[#8B8B94] truncate">
                     {item.mimeType || 'file'}
                   </span>
 
-                  <span className="font-mono text-[12px] text-[#F4F4F5] truncate">
+                  <span className="font-mono text-[12px] text-[#A1A1AA] truncate">
                     {item.size ? formatBytes(item.size) : '—'}
                   </span>
 
@@ -397,11 +415,12 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                     <StatusBadge
                       status={checked ? 'downloading' : 'queued'}
                       label={checked ? 'Selected' : 'Available'}
+                      showDot
                     />
                   </div>
 
                   <div
-                    className="flex items-center justify-end gap-1.5"
+                    className="flex items-center justify-end gap-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
@@ -419,7 +438,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                       title="Open URL"
                       className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink size={13} />
                     </a>
                   </div>
                 </div>

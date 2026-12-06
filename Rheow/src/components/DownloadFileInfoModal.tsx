@@ -7,7 +7,7 @@ import {
   FolderOpen,
   Clock,
   Loader2,
-  AlertCircle,
+  HardDrive,
   Lock,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
@@ -21,6 +21,7 @@ import { formatBytes } from '../utils/format';
 import { ModalDialog } from './ui/ModalDialog';
 import { FileTypeBadge } from './ui/FileTypeBadge';
 import { StatusBadge } from './ui/StatusBadge';
+import { Select } from './ui/Select';
 
 export interface DownloadFileInfoModalProps {
   isOpen: boolean;
@@ -287,19 +288,19 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
 
   return (
     <ModalDialog isOpen={isOpen} onClose={onClose} titleId="file-info-title" maxWidthClass="w-[580px]">
-      {/* Header */}
-      <div className="h-[52px] px-5 border-b border-[#242429] flex items-center justify-between">
+      {/* Header (`31742` / `42279`) */}
+      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <span
-            className={`w-6 h-6 rounded-[6px] border flex items-center justify-center ${
+            className={`w-7 h-7 rounded-[7px] border border-[#242429] flex items-center justify-center ${
               isSingleStream
-                ? 'bg-[#2E1A00] border-[#D97706]/65 text-[#FBBF24]'
-                : 'bg-[#00185F] border-[#3B82F6]/60 text-[#60A5FA]'
+                ? 'bg-[#451A03] text-[#FBBF24]'
+                : 'bg-[#172554] text-[#60A5FA]'
             }`}
           >
-            <Download size={13} strokeWidth={1.8} />
+            <Download size={14} strokeWidth={1.8} />
           </span>
-          <h1 id="file-info-title" className="text-[13.5px] font-semibold text-[#F4F4F5]">
+          <h1 id="file-info-title" className="text-[14px] font-semibold text-[#F4F4F5]">
             Download File Info
           </h1>
         </div>
@@ -307,29 +308,29 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="w-7 h-7 rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
+          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
         >
-          <X size={14} />
+          <X size={13} />
         </button>
       </div>
 
       {/* Body */}
       <div className="p-5 flex flex-col gap-4">
-        {/* Top File Summary Card (`06B` / `06M` / `06R`) */}
-        <div className="rounded-[10px] bg-[#141416] border border-[#242429] p-3.5 flex items-center gap-3.5">
+        {/* Top File Summary Card (`31742` identity) */}
+        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex items-center gap-3.5">
           <FileTypeBadge category={category} size="hero" />
           <div className="flex flex-col gap-1.5 min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="h-[20px] px-2 rounded-[5px] bg-[#1F1F24] border border-[#34343D] text-[11px] font-medium text-[#A1A1AA] inline-flex items-center">
+              <span className="h-6 px-2 rounded-[6px] bg-[#232329] border border-[#6C6C75] text-[11px] font-medium text-[#A1A1AA] inline-flex items-center">
                 {category}
               </span>
-              <span className="h-[20px] px-2 rounded-[5px] bg-[#1F1F24] border border-[#34343D] font-mono text-[11px] text-[#A1A1AA] inline-flex items-center">
+              <span className="h-6 px-2 rounded-[6px] bg-[#232329] border border-[#6C6C75] font-mono text-[11px] text-[#A1A1AA] inline-flex items-center">
                 {totalSize > 0 ? formatBytes(totalSize) : 'Size Unknown'}
               </span>
               <StatusBadge
                 status={isSingleStream ? 'paused' : 'completed'}
                 label={isSingleStream ? 'Single Stream Only' : 'Direct Resume Supported'}
-                className="h-[20px] px-2 text-[11px]"
+                showDot
               />
             </div>
             <input
@@ -352,11 +353,11 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
             {isProbing && (
               <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[#60A5FA]">
                 <Loader2 size={11} className="animate-spin" />
-                <span>Inspecting server headers...</span>
+                <span>Inspecting server headers…</span>
               </span>
             )}
           </div>
-          <div className="h-9 rounded-[8px] bg-[#141416] border border-[#242429] px-3 flex items-center gap-2">
+          <div className="h-[34px] rounded-[8px] bg-[#141416] border border-[#71717A] px-3 flex items-center gap-2">
             <Lock size={12} className="text-[#8B8B94] shrink-0" />
             <span className="flex-1 font-mono text-[12px] text-[#A1A1AA] truncate">{url}</span>
             <button
@@ -366,7 +367,7 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
               aria-label="Copy URL"
               className="text-[#8B8B94] hover:text-[#F4F4F5] p-1 rounded shrink-0"
             >
-              {copiedUrl ? <Check size={12} className="text-[#34D399]" /> : <Copy size={12} />}
+              {copiedUrl ? <Check size={12} className="text-[#10B981]" /> : <Copy size={12} />}
             </button>
           </div>
         </div>
@@ -377,18 +378,14 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
             <label htmlFor="file-info-cat" className="text-[12px] font-medium text-[#A1A1AA]">
               Category
             </label>
-            <select
+            <Select
               id="file-info-cat"
+              ariaLabel="Category"
               value={category}
-              onChange={(e) => handleCategoryChange(e.target.value as DownloadCategory)}
-              className="h-9 px-3 rounded-[8px] bg-[#141416] border border-[#34343D] focus:border-[#3B82F6] text-[12.5px] text-[#F4F4F5] focus:outline-none"
-            >
-              {CATEGORY_LIST.map((cat) => (
-                <option key={cat} value={cat} className="bg-[#1F1F24]">
-                  {cat}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handleCategoryChange(val)}
+              options={CATEGORY_LIST.map((cat) => ({ value: cat, label: cat }))}
+              className="h-[34px] w-full"
+            />
           </div>
 
           <div className="flex flex-col gap-1.5 min-w-0">
@@ -396,10 +393,10 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
               Save To
             </label>
             <div
-              className={`h-9 rounded-[8px] bg-[#141416] border px-3 flex items-center gap-2 transition-colors ${
+              className={`h-[34px] rounded-[8px] bg-[#141416] border px-3 flex items-center gap-2 transition-colors ${
                 isInsufficientDisk
-                  ? 'border-[#DC2626]'
-                  : 'border-[#34343D] focus-within:border-[#3B82F6]'
+                  ? 'border-[#EF4444]'
+                  : 'border-[#71717A] focus-within:border-[#3B82F6]'
               }`}
             >
               <input
@@ -428,26 +425,23 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
             <label htmlFor="file-info-queue" className="text-[12px] font-medium text-[#A1A1AA]">
               Target Queue
             </label>
-            <select
+            <Select
               id="file-info-queue"
+              ariaLabel="Target Queue"
               value={selectedQueueId}
-              onChange={(e) => setSelectedQueueId(e.target.value)}
-              className="h-8 px-2.5 rounded-[7px] bg-[#141416] border border-[#242429] focus:border-[#3B82F6] text-[12px] text-[#F4F4F5] focus:outline-none"
-            >
-              {queues.map((q) => (
-                <option key={q.id} value={q.id} className="bg-[#1F1F24]">
-                  {q.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedQueueId(val)}
+              options={queues.map((q) => ({ value: q.id, label: q.name }))}
+              className="h-8 min-w-[140px]"
+              align="right"
+            />
           </div>
         )}
 
-        {/* `06R` Pre-flight Disk Warning Banner */}
+        {/* `06R` Pre-flight Disk Warning Banner (`42279` DiskWarning) */}
         {isInsufficientDisk && freeDiskBytes !== null && (
-          <div className="rounded-[8px] bg-[#2C0B0E] border border-[#DC2626]/75 px-3 py-2 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 text-[12px] text-[#F87171] min-w-0">
-              <AlertCircle size={14} className="shrink-0" />
+          <div className="rounded-[10px] bg-[#3F1518] border border-[#EF4444] px-3 py-2.5 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-[12px] text-[#FCA5A5] min-w-0">
+              <HardDrive size={14} className="text-[#F87171] shrink-0" />
               <span className="truncate">
                 Requires {formatBytes(totalSize)} · Only {formatBytes(freeDiskBytes)} free on{' '}
                 {driveLabel}
@@ -456,7 +450,7 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
             <button
               type="button"
               onClick={() => void handleBrowseFolder()}
-              className="rheow-btn-secondary h-7 px-2.5 text-[11.5px] font-medium flex items-center gap-1.5 shrink-0"
+              className="h-[28px] px-2.5 rounded-[8px] bg-[#18181B] border border-[#52525B] hover:border-[#71717A] text-[#F4F4F5] text-[11.5px] font-medium flex items-center gap-1.5 shrink-0 transition-colors"
             >
               <FolderOpen size={12} />
               <span>Change Folder</span>
@@ -466,23 +460,23 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
       </div>
 
       {/* Footer */}
-      <div className="px-5 py-3.5 border-t border-[#242429] flex items-center justify-between gap-3 flex-wrap">
+      <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-between gap-3 flex-wrap">
         <label className="flex items-center gap-2 text-[12px] text-[#A1A1AA] cursor-pointer select-none">
           <input
             type="checkbox"
             checked={openFolderOnFinish}
             onChange={(e) => setOpenFolderOnFinish(e.target.checked)}
-            className="w-3.5 h-3.5 rounded accent-[#2563EB]"
+            className="w-4 h-4 rounded accent-[#2563EB]"
           />
           <span>Open folder on finish</span>
         </label>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           <button
             type="button"
             disabled={isInsufficientDisk}
             onClick={() => handleStart(true)}
-            className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+            className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
           >
             <Clock size={12} />
             <span>Download Later</span>
@@ -491,7 +485,11 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
             type="button"
             disabled={isInsufficientDisk}
             onClick={() => handleStart(isQueueMode)}
-            className="rheow-btn-primary h-8 px-4 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+            className={`h-8 px-4 rounded-[8px] text-[12px] font-medium flex items-center gap-1.5 ${
+              isInsufficientDisk
+                ? 'bg-[#1E293B] border border-[#334155] text-[#94A3B8] cursor-not-allowed'
+                : 'rheow-btn-primary'
+            }`}
           >
             <Download size={12} />
             <span>

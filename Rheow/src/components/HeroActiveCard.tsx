@@ -348,7 +348,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                 exit="exit"
                 transition={springSnappy}
                 style={{ transformOrigin: 'top right' }}
-                className="absolute right-0 top-9 w-[210px] rounded-[12px] bg-[#1F1F24]/96 backdrop-blur-xl border border-[#52525B] p-1.5 shadow-2xl z-40"
+                className="rheow-popover-glass absolute right-0 top-9 w-[224px] rounded-[12px] p-[6px] flex flex-col gap-[2px] z-40"
               >
                 {onRefreshLink && (
                   <button
@@ -357,10 +357,10 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                       setMenuOpen(false);
                       onRefreshLink(item);
                     }}
-                    className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] text-[#60A5FA] hover:bg-[#27272D] flex items-center gap-2 text-left"
+                    className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#60A5FA] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
                   >
-                    <RefreshCw size={13} />
-                    <span>Refresh Download Link...</span>
+                    <RefreshCw size={13} strokeWidth={1.75} className="text-[#60A5FA] shrink-0" />
+                    <span>Refresh Download Link…</span>
                   </button>
                 )}
                 <button
@@ -369,20 +369,21 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                     setMenuOpen(false);
                     onLimitSpeedClick(item);
                   }}
-                  className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left"
+                  className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
                 >
-                  <Gauge size={13} className="text-[#A1A1AA]" />
-                  <span>Limit Speed...</span>
+                  <Gauge size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+                  <span>Limit Speed…</span>
                 </button>
+                <div className="h-px bg-[#1E1E22] my-[3px]" />
                 <button
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenFolder(item.destinationPath);
                   }}
-                  className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left"
+                  className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
                 >
-                  <FolderOpen size={13} className="text-[#A1A1AA]" />
+                  <FolderOpen size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
                   <span>Open Containing Folder</span>
                 </button>
                 {onOpenFolderToggle && (
@@ -391,12 +392,13 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                     onClick={() => {
                       onOpenFolderToggle(item.id, !item.openFolderOnFinish);
                     }}
-                    className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] text-[#F4F4F5] hover:bg-[#27272D] flex items-center justify-between text-left"
+                    className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center justify-between text-left transition-colors"
                   >
                     <span className="flex items-center gap-2">
                       <CheckCircle2
                         size={13}
-                        className={item.openFolderOnFinish ? 'text-[#34D399]' : 'text-[#8B8B94]'}
+                        strokeWidth={1.75}
+                        className={item.openFolderOnFinish ? 'text-[#10B981]' : 'text-[#F4F4F5]'}
                       />
                       <span>Open folder on finish</span>
                     </span>
@@ -415,24 +417,24 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                         setMenuOpen(false);
                       }
                     }}
-                    className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left disabled:opacity-50"
+                    className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors disabled:opacity-50"
                   >
-                    <RefreshCw size={13} className={isCheckingResume ? 'animate-spin' : ''} />
-                    <span>{isCheckingResume ? 'Checking...' : 'Check Resume Capability'}</span>
+                    <RefreshCw size={13} strokeWidth={1.75} className={`text-[#F4F4F5] shrink-0 ${isCheckingResume ? 'animate-spin' : ''}`} />
+                    <span>{isCheckingResume ? 'Checking…' : 'Check Resume Capability'}</span>
                   </button>
                 )}
                 {onClose && (
                   <>
-                    <div className="h-px bg-[#242429] my-1" />
+                    <div className="h-px bg-[#1E1E22] my-[3px]" />
                     <button
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
                         onClose();
                       }}
-                      className="w-full h-8 px-2.5 rounded-[6px] text-[12.5px] text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left"
+                      className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
                     >
-                      <X size={13} />
+                      <X size={13} strokeWidth={1.75} className="shrink-0" />
                       <span>Hide Inspector</span>
                     </button>
                   </>

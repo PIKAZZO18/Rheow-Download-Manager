@@ -118,7 +118,7 @@ export const FilterToolbar: React.FC<FilterToolbarProps> = ({
               exit="exit"
               transition={springSnappy}
               style={{ transformOrigin: 'top right' }}
-              className="absolute right-0 top-9 w-[176px] rounded-[10px] bg-[#1F1F24]/96 backdrop-blur-xl border border-[#52525B] p-1.5 shadow-2xl z-40"
+              className="rheow-popover-glass absolute right-0 top-9 w-[176px] rounded-[12px] p-[6px] flex flex-col gap-[2px] z-40"
             >
               {SORT_OPTIONS.map((opt) => {
                 const isSelected = (sortField ?? 'createdAt') === opt.id;
@@ -134,10 +134,10 @@ export const FilterToolbar: React.FC<FilterToolbarProps> = ({
                       }
                       setSortOpen(false);
                     }}
-                    className={`w-full h-8 px-2.5 rounded-[6px] text-[12.5px] flex items-center justify-between transition-colors ${
+                    className={`w-full h-[30px] px-2.5 rounded-[6px] text-[12px] flex items-center justify-between transition-colors ${
                       isSelected
                         ? 'bg-[#27272D] text-[#F4F4F5] font-medium'
-                        : 'text-[#A1A1AA] hover:bg-[#27272D]/70 hover:text-[#F4F4F5]'
+                        : 'text-[#F4F4F5] font-normal hover:bg-[#27272D]/70'
                     }`}
                   >
                     <span>{opt.label}</span>
