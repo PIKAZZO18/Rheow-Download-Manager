@@ -1,12 +1,13 @@
 import React from 'react';
-import { X, Layers, Plus } from 'lucide-react';
+import { Layers, Plus, X } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
-import type { QueueRecord } from '../types/settings';
-import { QueueControlBar } from './QueueControlBar';
-import { FilterToolbar, type ToolbarSortDirection, type ToolbarSortField } from './FilterToolbar';
+import type { QueueDownloadOrder, QueueRecord } from '../types/settings';
 import { DownloadTable } from './DownloadTable';
+import { FilterToolbar, type ToolbarSortDirection, type ToolbarSortField } from './FilterToolbar';
+import { QueueControlBar } from './QueueControlBar';
+import { Button } from './ui/Button';
 
-interface QueuesViewProps {
+export interface QueuesViewProps {
   queues: QueueRecord[];
   activeQueueId: string;
   onSelectQueue: (queueId: string) => void;
@@ -15,7 +16,7 @@ interface QueuesViewProps {
   onPauseQueue: (queueId: string) => void;
   onUpdateQueue: (
     queueId: string,
-    patch: { maxConcurrent?: number; downloadOrder?: 'fifo' | 'smallest' }
+    patch: { maxConcurrent?: number; downloadOrder?: QueueDownloadOrder }
   ) => void;
   onAddToQueue: () => void;
   downloads: DownloadItem[];
@@ -48,10 +49,24 @@ interface QueuesViewProps {
   sortField: ToolbarSortField | null;
   sortDirection: ToolbarSortDirection;
   onSortChange: (field: ToolbarSortField | null, direction: ToolbarSortDirection) => void;
+  /** Optional mock-fixture badge count overrides per queue ID (for deterministic 02A/02B verification). */
+  queueCountsOverride?: Record<string, number>;
 }
 
+const FALLBACK_QUEUE: QueueRecord = {
+  id: 'main',
+  name: 'Main Queue',
+  maxConcurrent: 2,
+  autoStart: false,
+  downloadOrder: 'fifo',
+  isRunning: false,
+  createdAt: '',
+};
+
 /**
- * `QueuesView` matching FigCraft `02A`/`02B`/`02C` & `R02_MultiQueue_Switcher.png`.
+ * `QueuesView` matching FigCraft `02A` (Running), `02B` (Idle), and `02C` (Empty):
+ * - Segmented queue pill bar shown when >1 queues exist (`02A`/`02B`), omitted on single empty queue (`02C`).
+ * - Elevated `QueueControlBar` + `FilterToolbar` + `DownloadTable` or centered empty card.
  */
 export const QueuesView: React.FC<QueuesViewProps> = ({
   queues,
@@ -85,80 +100,98 @@ export const QueuesView: React.FC<QueuesViewProps> = ({
   sortField,
   sortDirection,
   onSortChange,
+  queueCountsOverride,
 }) => {
   const activeQueue: QueueRecord =
-    queues.find((q) => q.id === activeQueueId) ||
-    queues[0] || {
-      id: 'main',
-      name: 'Main Queue',
-      maxConcurrent: 2,
-      autoStart: true,
-      downloadOrder: 'fifo',
-      isRunning: false,
-      createdAt: '',
-    };
+    queues.find((q) => q.id === activeQueueId) ?? queues[0] ?? FALLBACK_QUEUE;
 
   const queueItems = downloads.filter((d) => (d.queueId || 'main') === activeQueue.id);
   const filteredItems = searchQuery.trim()
     ? queueItems.filter((d) => {
         const q = searchQuery.toLowerCase();
-        return d.fileName.toLowerCase().includes(q) || d.url.toLowerCase().includes(q);
+        return (
+          d.fileName.toLowerCase().includes(q) ||
+          d.url.toLowerCase().includes(q) ||
+          d.domain.toLowerCase().includes(q)
+        );
       })
     : queueItems;
 
   const waitingCount = queueItems.filter((d) => d.status === 'queued').length;
   const activeCount = queueItems.filter((d) => d.status === 'downloading').length;
+  const emptyTitle =
+    activeQueue.id === 'main' ? 'Main queue is empty' : `${activeQueue.name} is empty`;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-hidden">
-      {/* Multi-Queue Segmented Switcher Pill Tray (`R02_MultiQueue_Switcher.png`) */}
-      <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar shrink-0">
-        <div className="inline-flex items-center gap-1 p-1 rounded-[10px] bg-[#18181B] border border-[#242429]">
-          {queues.map((q) => {
-            const isActive = q.id === activeQueue.id;
-            const count = downloads.filter((d) => (d.queueId || 'main') === q.id).length;
-            return (
-              <div
-                key={q.id}
-                className={`group h-7 rounded-[6px] border px-3 flex items-center gap-2 text-[12px] font-medium transition-colors cursor-pointer select-none ${
-                  isActive
-                    ? 'bg-[#172554] border-[#3B82F6] text-white'
-                    : 'bg-transparent border-transparent text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24]'
-                }`}
-                onClick={() => onSelectQueue(q.id)}
-              >
-                {q.isRunning && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
-                )}
-                <span className="whitespace-nowrap">{q.name}</span>
-                <span
-                  className={`font-mono text-[11px] leading-none px-1.5 py-[2px] rounded-full ${
+      {/* Multi-Queue Segmented Switcher Pill Tray (`02A`/`02B`) */}
+      {queues.length > 1 && (
+        <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar shrink-0">
+          <div
+            role="tablist"
+            aria-label="Download queues"
+            className="inline-flex items-center gap-1 p-1 rounded-popover bg-bg-card border border-border-default"
+          >
+            {queues.map((q) => {
+              const isActive = q.id === activeQueue.id;
+              const count =
+                queueCountsOverride?.[q.id] ??
+                downloads.filter((d) => (d.queueId || 'main') === q.id).length;
+              return (
+                <div
+                  key={q.id}
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={isActive}
+                  onClick={() => onSelectQueue(q.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectQueue(q.id);
+                    }
+                  }}
+                  className={`group h-7 rounded-sm border px-3 flex items-center gap-2 text-[12px] font-medium transition-colors cursor-pointer select-none ${
                     isActive
-                      ? 'bg-[#1E3A8A] text-[#93C5FD]'
-                      : 'bg-[#1F1F24] text-[#A1A1AA]'
+                      ? 'bg-surface-info-subtle border-accent-primary text-white'
+                      : 'bg-transparent border-transparent text-text-secondary hover:text-text-primary hover:bg-bg-secondary'
                   }`}
                 >
-                  {count}
-                </span>
-                {q.id !== 'main' && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteQueue(q.id);
-                    }}
-                    title={`Delete ${q.name}`}
-                    aria-label={`Delete ${q.name}`}
-                    className="opacity-0 group-hover:opacity-100 -mr-1 p-0.5 rounded hover:bg-black/25 text-[#93C5FD] hover:text-white transition-opacity"
+                  {q.isRunning && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-status-success shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="whitespace-nowrap">{q.name}</span>
+                  <span
+                    className={`font-mono text-[11px] leading-none px-1.5 py-[2px] rounded-full ${
+                      isActive
+                        ? 'bg-surface-info-deep text-ink-info-light'
+                        : 'bg-bg-secondary text-text-secondary'
+                    }`}
                   >
-                    <X size={11} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+                    {count}
+                  </span>
+                  {q.id !== 'main' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteQueue(q.id);
+                      }}
+                      title={`Delete ${q.name}`}
+                      aria-label={`Delete ${q.name}`}
+                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 -mr-1 p-0.5 rounded hover:bg-black/25 text-ink-info-light hover:text-white transition-opacity"
+                    >
+                      <X size={11} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Queue Control Bar */}
       <QueueControlBar
@@ -173,24 +206,25 @@ export const QueuesView: React.FC<QueuesViewProps> = ({
 
       {/* Toolbar & Table or Empty Queue Card (`02C`) */}
       {queueItems.length === 0 ? (
-        <div className="flex-1 min-h-[260px] rounded-[12px] bg-[#18181B]/60 border border-[#242429] flex flex-col items-center justify-center text-center px-6 py-12 select-none">
-          <div className="w-10 h-10 rounded-[10px] bg-[#1F1F24] border border-[#34343D] flex items-center justify-center text-[#8B8B94] mb-3.5">
-            <Layers size={18} strokeWidth={1.7} />
+        <div className="flex-1 min-h-[260px] rounded-lg bg-bg-card/60 border border-border-default flex flex-col items-center justify-center text-center px-6 py-12 select-none">
+          <div className="w-10 h-10 rounded-popover bg-bg-secondary border border-border-hover flex items-center justify-center text-text-muted mb-3.5">
+            <Layers size={18} strokeWidth={1.7} aria-hidden="true" />
           </div>
-          <p className="text-[14px] font-semibold text-[#F4F4F5] tracking-[-0.005em]">
-            {activeQueue.name} is empty
+          <p className="text-[14px] font-semibold text-text-primary tracking-[-0.005em]">
+            {emptyTitle}
           </p>
-          <p className="text-[12.5px] text-[#8B8B94] mt-1">
+          <p className="text-[12.5px] text-text-muted mt-1">
             Queue files with &ldquo;Download Later&rdquo; to process in sequence
           </p>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="md"
             onClick={onAddToQueue}
-            className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 mt-4"
+            leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
+            className="mt-4 px-3.5"
           >
-            <Plus size={13} strokeWidth={2} />
-            <span>Add to Queue</span>
-          </button>
+            Add to Queue
+          </Button>
         </div>
       ) : (
         <>

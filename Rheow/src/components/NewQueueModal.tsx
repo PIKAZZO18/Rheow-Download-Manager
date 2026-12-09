@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { Layers, X, Folder, Minus, Plus } from 'lucide-react';
-import { ModalDialog } from './ui/ModalDialog';
+import React, { useState, useEffect, useRef } from 'react';
+import { Folder, Layers, Minus, Plus } from 'lucide-react';
+import { Button } from './ui/Button';
+import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
 import { Switch } from './ui/Switch';
 
-interface NewQueueModalProps {
+export interface NewQueueModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreate: (params: {
@@ -12,22 +13,34 @@ interface NewQueueModalProps {
     autoStart: boolean;
     downloadOrder: 'fifo' | 'smallest';
   }) => Promise<void>;
+  initialName?: string;
+  initialMaxConcurrent?: number;
+  initialAutoStart?: boolean;
+  initialDownloadOrder?: 'fifo' | 'smallest';
 }
 
-/**
- * `NewQueueModal` matching FigCraft `06T` (`R06_Complementary_RST.png`).
- */
-export const NewQueueModal: React.FC<NewQueueModalProps> = ({
-  isOpen,
+type NewQueueModalBodyProps = Omit<NewQueueModalProps, 'isOpen'>;
+
+const NewQueueModalBody: React.FC<NewQueueModalBodyProps> = ({
   onClose,
   onCreate,
+  initialName = '',
+  initialMaxConcurrent = 3,
+  initialAutoStart = true,
+  initialDownloadOrder = 'fifo',
 }) => {
-  const [name, setName] = useState('');
-  const [maxConcurrent, setMaxConcurrent] = useState(3);
-  const [downloadOrder, setDownloadOrder] = useState<'fifo' | 'smallest'>('fifo');
-  const [autoStart, setAutoStart] = useState(true);
+  const [name, setName] = useState(initialName);
+  const [maxConcurrent, setMaxConcurrent] = useState(initialMaxConcurrent);
+  const [downloadOrder, setDownloadOrder] = useState<'fifo' | 'smallest'>(initialDownloadOrder);
+  const [autoStart, setAutoStart] = useState(initialAutoStart);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => nameInputRef.current?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,10 +53,6 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
     setError(null);
     try {
       await onCreate({ name: trimmed, maxConcurrent, autoStart, downloadOrder });
-      setName('');
-      setMaxConcurrent(3);
-      setDownloadOrder('fifo');
-      setAutoStart(true);
       onClose();
     } catch (err) {
       setError(String(err));
@@ -53,82 +62,89 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
   };
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="new-queue-title" maxWidthClass="w-[460px]">
-      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
-            <Layers size={14} strokeWidth={1.8} />
-          </span>
-          <h1 id="new-queue-title" className="text-[14px] font-semibold text-[#F4F4F5]">
-            Create New Queue
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
-        >
-          <X size={13} />
-        </button>
-      </div>
+    <>
+      <ModalHeader
+        title="Create New Queue"
+        titleId="new-queue-title"
+        icon={<Layers size={14} strokeWidth={1.8} />}
+        iconTone="blue"
+        onClose={onClose}
+        className="py-[14px]"
+      />
 
-      <form onSubmit={handleSubmit}>
-        <div className="p-5 flex flex-col gap-4">
-          {/* Queue Name */}
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="p-5 flex flex-col gap-[14px]">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="new-queue-name" className="text-[12px] font-medium text-[#A1A1AA]">
+            <label
+              htmlFor="new-queue-name"
+              className="text-[12px] font-medium leading-[16px] text-text-secondary"
+            >
               Queue Name
             </label>
-            <div className="h-[34px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
-              <Folder size={13} className="text-[#8B8B94] shrink-0" />
+            <div
+              className={`h-[34px] rounded-md bg-bg-canvas border px-3 flex items-center gap-2 transition-colors ${
+                error
+                  ? 'border-status-danger focus-within:border-status-danger'
+                  : 'border-accent-primary focus-within:border-accent-primary'
+              }`}
+            >
+              <Folder
+                size={13}
+                strokeWidth={1.8}
+                className="text-text-muted shrink-0"
+                aria-hidden="true"
+              />
               <input
+                ref={nameInputRef}
                 id="new-queue-name"
                 type="text"
-                autoFocus
                 value={name}
+                aria-invalid={Boolean(error)}
                 onChange={(e) => {
                   setName(e.target.value);
                   if (error) setError(null);
                 }}
                 placeholder="Courses & Lectures"
-                className="flex-1 bg-transparent text-[13px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none"
+                className="flex-1 bg-transparent text-[13px] text-text-primary placeholder:text-border-input focus:outline-none min-w-0 select-text"
               />
             </div>
-            {error && <p className="text-[12px] text-[#F87171]">{error}</p>}
+            {error && (
+              <p role="alert" className="text-[12px] font-medium text-ink-danger-bright">
+                {error}
+              </p>
+            )}
           </div>
 
-          {/* Unified QueueRules Card (`42932`) */}
-          <div className="rounded-[12px] bg-[#18181B] border border-[#242429] divide-y divide-[#1E1E22] overflow-hidden">
-            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-              <span className="text-[12.5px] font-normal text-[#F4F4F5]">
+          <div className="rounded-lg bg-bg-card border border-border-default divide-y divide-border-divider overflow-hidden">
+            <div className="px-4 py-3 flex items-center justify-between gap-3">
+              <span className="text-[13px] font-normal text-text-primary">
                 Max Concurrent Downloads
               </span>
-              <div className="inline-flex items-center gap-2.5">
+              <div className="inline-flex items-center gap-3">
                 <button
                   type="button"
                   aria-label="Decrease max concurrent"
                   onClick={() => setMaxConcurrent((n) => Math.max(1, n - 1))}
-                  className="w-6 h-6 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center transition-colors"
+                  className="w-[26px] h-[26px] rounded-sm bg-bg-canvas border border-border-control hover:border-border-input text-text-secondary hover:text-text-primary flex items-center justify-center transition-colors"
                 >
-                  <Minus size={12} />
+                  <Minus size={12} strokeWidth={1.8} aria-hidden="true" />
                 </button>
-                <span className="min-w-[16px] text-center font-mono text-[12px] text-[#F4F4F5]">
+                <span className="min-w-[14px] text-center font-mono text-[13px] text-text-primary tabular-nums">
                   {maxConcurrent}
                 </span>
                 <button
                   type="button"
                   aria-label="Increase max concurrent"
                   onClick={() => setMaxConcurrent((n) => Math.min(10, n + 1))}
-                  className="w-6 h-6 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center transition-colors"
+                  className="w-[26px] h-[26px] rounded-sm bg-bg-canvas border border-border-control hover:border-border-input text-text-secondary hover:text-text-primary flex items-center justify-center transition-colors"
                 >
-                  <Plus size={12} />
+                  <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
                 </button>
               </div>
             </div>
 
-            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-              <span className="text-[12.5px] font-normal text-[#F4F4F5]">
+            <div className="px-4 py-3 flex items-center justify-between gap-3">
+              <span className="text-[13px] font-normal text-text-primary">
                 Start automatically when items are added
               </span>
               <Switch
@@ -139,24 +155,33 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
             </div>
           </div>
 
-          {/* Download Order Segmented Tray (`42932` order-segments) */}
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-[#A1A1AA]">Download Order</span>
-            <div className="rounded-[10px] bg-[#18181B] border border-[#242429] p-1 grid grid-cols-2 gap-1">
-              {[
-                { id: 'fifo' as const, label: 'FIFO (Oldest First)' },
-                { id: 'smallest' as const, label: 'Smallest First' },
-              ].map((opt) => {
+            <span className="text-[12px] font-medium leading-[16px] text-text-secondary">
+              Download Order
+            </span>
+            <div
+              role="radiogroup"
+              aria-label="Download Order"
+              className="rounded-[10px] bg-bg-card border border-border-default p-1 grid grid-cols-2 gap-1"
+            >
+              {(
+                [
+                  { id: 'fifo', label: 'FIFO (Oldest First)' },
+                  { id: 'smallest', label: 'Smallest First' },
+                ] as const
+              ).map((opt) => {
                 const active = downloadOrder === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
+                    role="radio"
+                    aria-checked={active}
                     onClick={() => setDownloadOrder(opt.id)}
-                    className={`h-[30px] rounded-[6px] border text-[12px] font-medium transition-colors ${
+                    className={`h-[30px] rounded-sm border text-[12px] font-medium transition-colors ${
                       active
-                        ? 'bg-[#172554] border-[#3B82F6] text-white'
-                        : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5]'
+                        ? 'bg-surface-info-subtle border-accent-primary text-white'
+                        : 'border-transparent text-text-secondary hover:text-text-primary'
                     }`}
                   >
                     {opt.label}
@@ -167,24 +192,41 @@ export const NewQueueModal: React.FC<NewQueueModalProps> = ({
           </div>
         </div>
 
-        <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
-          >
+        <ModalFooter align="end" className="gap-3">
+          <Button variant="ghost" size="md" onClick={onClose} className="px-3">
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
             type="submit"
-            disabled={submitting}
-            className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-50"
+            loading={submitting}
+            leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
           >
-            <Plus size={13} />
-            <span>Create Queue</span>
-          </button>
-        </div>
+            Create Queue
+          </Button>
+        </ModalFooter>
       </form>
+    </>
+  );
+};
+
+/**
+ * `NewQueueModal` matching FigCraft `06T` (`42658`).
+ */
+export const NewQueueModal: React.FC<NewQueueModalProps> = ({ isOpen, ...props }) => {
+  if (!isOpen) return null;
+
+  const resetKey = `${props.initialName ?? ''}|${String(props.initialMaxConcurrent ?? 3)}|${String(props.initialAutoStart ?? true)}|${props.initialDownloadOrder ?? 'fifo'}`;
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={props.onClose}
+      titleId="new-queue-title"
+      maxWidthClass="w-[460px]"
+    >
+      <NewQueueModalBody key={resetKey} {...props} />
     </ModalDialog>
   );
 };

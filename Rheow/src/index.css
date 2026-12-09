@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
 
 /* Self-hosted fonts (CSP compliant: no external CDNs) */
 @font-face {
@@ -25,63 +26,45 @@
   font-display: swap;
 }
 
-/* Tailwind CSS v4 font theme binding (overrides default system-ui / ui-monospace) */
-@theme {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
-}
-
-/* Mintify Bites Design System — Semantic Dark Tokens (FigCraft 1:1) */
 :root {
   color-scheme: dark;
-  accent-color: #3b82f6;
-  scrollbar-color: #52525b #141416;
+  accent-color: var(--tok-primary-accent);
+  scrollbar-color: var(--tok-border-control) var(--tok-background);
   scrollbar-width: thin;
-
-  --bg-canvas: #141416;
-  --bg-sidebar: #111113;
-  --bg-card: #18181b;
-  --bg-popover: #1f1f24;
-  --bg-secondary: #1f1f24;
-  --bg-hover: #27272d;
-
-  --border-default: #242429;
-  --border-divider: #1e1e22;
-  --border-hover: #34343d;
-  --border-control: #52525b;
-  --border-input: #71717a;
-
-  --text-primary: #f4f4f5;
-  --text-secondary: #a1a1aa;
-  --text-muted: #8b8b94;
-
-  --accent-primary: #3b82f6;
-  --accent-cta-top: #2563eb;
-  --accent-cta-bot: #1d4ed8;
-  --accent-text: #60a5fa;
-
-  --track: #686873;
-  --track-elevated: #71717a;
-
-  --status-success: #10b981;
-  --status-warning: #f59e0b;
-  --status-danger: #ef4444;
-
-  --radius-lg: 12px;
-  --radius-md: 8px;
-  --radius-sm: 6px;
 }
 
 @layer base {
-  html,
-  body,
-  #root {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    width: 100%;
     height: 100%;
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: var(--bg-canvas);
-    color: var(--text-primary);
+    border-radius: 0;
+    background-color: var(--tok-background);
+    color: var(--tok-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-optical-sizing: auto;
+  }
+
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 0;
+    background-color: var(--tok-background);
+    color: var(--tok-foreground);
     font-family: var(--font-sans);
     font-size: 13px;
     line-height: 1.45;
@@ -107,127 +90,138 @@
     cursor: not-allowed;
   }
 
-  /* Apple Design §1: instant press feedback on pointer-down */
+  /* Apple Design §1: instant tactile press feedback on pointer-down */
   button:not(:disabled):active {
     transform: scale(0.975);
     transition: transform 90ms ease-out;
   }
 
   :focus-visible {
-    outline: 2px solid #3b82f6;
+    outline: 2px solid var(--tok-ring);
     outline-offset: 1px;
   }
 }
 
-/* Mintify Bites Surface & Control Primitives */
+/* ==========================================================================
+   Mintify Bites Surface, Glass & Control Primitives
+   Backed by canonical CSS variables in ./styles/tokens.css
+   ========================================================================== */
+
 .rheow-header-glass {
-  background-color: rgba(20, 20, 22, 0.82);
+  background-color: var(--glass-header-bg);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border-bottom: 1px solid #1e1e22;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--tok-border-divider);
+  box-shadow: var(--shadow-specular-glass);
 }
 
 .rheow-card {
-  background-color: #18181b;
-  border: 1px solid #242429;
-  border-radius: 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  background-color: var(--tok-card);
+  border: 1px solid var(--tok-border);
+  border-radius: var(--tok-radius-lg);
+  box-shadow: var(--shadow-specular-card);
 }
 
 .rheow-card-elevated {
-  background-color: #18181b;
-  border: 1px solid #34343d;
-  border-radius: 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  background-color: var(--tok-card);
+  border: 1px solid var(--tok-border-hover);
+  border-radius: var(--tok-radius-lg);
+  box-shadow: var(--shadow-specular-elevated);
 }
 
 .rheow-btn-primary {
-  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
-  color: #ffffff;
-  border: 1px solid rgba(96, 165, 250, 0.25);
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.31), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  background: linear-gradient(180deg, var(--tok-primary) 0%, var(--tok-primary-hover) 100%);
+  color: var(--tok-primary-foreground);
+  border: 1px solid rgba(96, 165, 250, 0.25); /* unbound-figcraft-value: top CTA rim */
+  border-radius: var(--tok-radius-md);
+  box-shadow: var(--shadow-cta);
   transition: filter 120ms ease, transform 90ms ease-out;
 }
 .rheow-btn-primary:hover:not(:disabled) {
   filter: brightness(1.08);
 }
+.rheow-btn-primary:disabled {
+  background: var(--tok-btn-primary-disabled-bg);
+  border-color: var(--tok-btn-primary-disabled-border);
+  color: var(--tok-btn-primary-disabled-text);
+  box-shadow: none;
+}
 
 .rheow-btn-secondary {
-  background-color: #1f1f24;
-  color: #f4f4f5;
-  border: 1px solid #52525b;
-  border-radius: 8px;
+  background-color: var(--tok-secondary);
+  color: var(--tok-secondary-foreground);
+  border: 1px solid var(--tok-border-control);
+  border-radius: var(--tok-radius-md);
   transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease-out;
 }
 .rheow-btn-secondary:hover:not(:disabled) {
-  background-color: #27272d;
-  border-color: #71717a;
+  background-color: var(--tok-bg-hover);
+  border-color: var(--tok-border-input-strong);
 }
 
 .rheow-btn-ghost {
-  background-color: #18181b;
-  color: #a1a1aa;
-  border: 1px solid #52525b;
-  border-radius: 8px;
+  background-color: var(--tok-card);
+  color: var(--tok-text-secondary);
+  border: 1px solid var(--tok-border-control);
+  border-radius: var(--tok-radius-md);
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease-out;
 }
 .rheow-btn-ghost:hover:not(:disabled) {
-  background-color: #1f1f24;
-  color: #f4f4f5;
-  border-color: #71717a;
+  background-color: var(--tok-popover);
+  color: var(--tok-foreground);
+  border-color: var(--tok-border-input-strong);
 }
 
 .rheow-btn-danger-soft {
-  background-color: #3f1518;
-  color: #f87171;
-  border: 1px solid #7f1d1d;
-  border-radius: 8px;
+  background-color: var(--tok-surface-danger-subtle);
+  color: var(--primitive-error-400);
+  border: 1px solid var(--tok-border-danger-soft);
+  border-radius: var(--tok-radius-md);
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 90ms ease-out;
 }
 .rheow-btn-danger-soft:hover:not(:disabled) {
-  background-color: #4f1a1e;
-  border-color: #ef4444;
-  color: #fca5a5;
+  background-color: var(--tok-bg-danger-soft-hover);
+  border-color: var(--tok-destructive);
+  color: var(--tok-text-danger-light);
 }
 
 .rheow-pill-active {
-  background-color: rgba(37, 99, 235, 0.18);
-  color: #93c5fd;
-  border: 1px solid #3b82f6;
+  background-color: rgba(37, 99, 235, 0.18); /* unbound-figcraft-value: active filter pill wash */
+  color: var(--tok-text-info-light);
+  border: 1px solid var(--tok-primary-accent);
 }
 
 .rheow-input {
-  background-color: #18181b;
-  border: 1px solid #34343d;
-  border-radius: 8px;
-  color: #f4f4f5;
+  background-color: var(--tok-card);
+  border: 1px solid var(--tok-border-hover);
+  border-radius: var(--tok-radius-md);
+  color: var(--tok-foreground);
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 .rheow-input:hover:not(:disabled) {
-  border-color: #52525b;
+  border-color: var(--tok-border-control);
 }
 .rheow-input:focus {
   outline: none;
-  border-color: #3b82f6;
+  border-color: var(--tok-ring);
 }
 
-.rheow-dialog-glass {
-  background-color: rgba(31, 31, 36, 0.96);
+.rheow-dialog-glass,
+.rheow-modal-glass {
+  background-color: var(--glass-dialog-bg);
   backdrop-filter: blur(28px) saturate(160%);
   -webkit-backdrop-filter: blur(28px) saturate(160%);
-  border: 1px solid #52525b;
-  border-radius: 16px;
-  box-shadow: 0 24px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--tok-border-control);
+  border-radius: var(--tok-radius-modal);
+  box-shadow: var(--shadow-dialog);
 }
 
 .rheow-popover-glass {
-  background-color: rgba(31, 31, 36, 0.96);
+  background-color: var(--glass-popover-bg);
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid #52525b;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--tok-border-control);
+  box-shadow: var(--shadow-popover);
 }
 
 /* Native <dialog> modal styling & scroll containment */
@@ -235,7 +229,7 @@ dialog.rheow-modal {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--tok-foreground);
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 32px);
   margin: auto;
@@ -243,7 +237,7 @@ dialog.rheow-modal {
 }
 
 dialog.rheow-modal::backdrop {
-  background: rgba(0, 0, 0, 0.62);
+  background: var(--scrim-modal);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -259,10 +253,10 @@ html:has(dialog:modal) {
   }
 }
 
-/* Custom dark scrollbars (scoped WebKit fallback for older engines) */
+/* Custom dark scrollbars (with scoped WebKit fallback for older engines) */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: #52525b transparent;
+  scrollbar-color: var(--tok-border-control) transparent;
 }
 
 @supports not (scrollbar-color: auto) {
@@ -274,11 +268,11 @@ html:has(dialog:modal) {
     background: transparent;
   }
   .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: #52525b;
-    border-radius: 9999px;
+    background: var(--tok-border-control);
+    border-radius: var(--tok-radius-full);
   }
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: #71717a;
+    background: var(--tok-border-input-strong);
   }
 }
 
@@ -288,7 +282,10 @@ html:has(dialog:modal) {
   font-variant-numeric: tabular-nums;
 }
 
-/* Apple Design §14: Reduced Motion, Reduced Transparency, High Contrast */
+/* ==========================================================================
+   Apple Design §14: Reduced Motion, Reduced Transparency, High Contrast
+   Ensures instant resting settlement for Playwright reducedMotion: 'reduce'
+   ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -305,13 +302,14 @@ html:has(dialog:modal) {
 
 @media (prefers-reduced-transparency: reduce) {
   .rheow-header-glass {
-    background-color: #141416;
+    background-color: var(--tok-background);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .rheow-dialog-glass,
+  .rheow-modal-glass,
   .rheow-popover-glass {
-    background-color: #1f1f24;
+    background-color: var(--tok-popover);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -324,8 +322,8 @@ html:has(dialog:modal) {
 
 @media (prefers-contrast: more) {
   :root {
-    --border-default: #52525b;
-    --border-divider: #3f3f46;
-    --border-hover: #71717a;
+    --tok-border: var(--tok-border-control);
+    --tok-border-divider: var(--tok-border-zinc);
+    --tok-border-hover: var(--tok-border-input-strong);
   }
 }

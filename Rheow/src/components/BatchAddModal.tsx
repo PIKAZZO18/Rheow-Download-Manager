@@ -1,25 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  ListPlus,
-  ClipboardPaste,
-  Upload,
-  Trash2,
-  X,
-  Check,
   AlertCircle,
-  Loader2,
-  FolderOpen,
   ArrowRight,
+  ClipboardPaste,
   Clock,
   Download,
+  FolderOpen,
+  ListPlus,
+  Loader2,
+  Trash2,
+  Upload,
 } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { DownloadCategory } from '../types/download';
+import { nativeBridge } from '../lib/native-bridge';
+import type { BatchDownloadItem, DownloadCategory } from '../types/download';
+import { normalizeDownloadCategory } from '../types/download';
 import { resolveCategoryPathPreview, type QueueRecord } from '../types/settings';
 import { formatBytes, truncateFileName } from '../utils/format';
-import { ModalDialog } from './ui/ModalDialog';
+import { Button } from './ui/Button';
+import { Checkbox } from './ui/Checkbox';
 import { FileTypeBadge } from './ui/FileTypeBadge';
+import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
 import { Select } from './ui/Select';
 
 export interface BatchItem {
@@ -37,7 +37,7 @@ export interface BatchItem {
   lastModified?: string;
 }
 
-interface BatchAddModalProps {
+export interface BatchAddModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultDownloadPath?: string;
@@ -45,8 +45,12 @@ interface BatchAddModalProps {
   defaultSegmentCount?: number;
   connectionTimeoutSeconds?: number;
   initialUrls?: string[];
+  initialStep?: 'input' | 'review';
+  initialSaveFolder?: string;
+  initialItems?: BatchDownloadItem[];
   queues?: QueueRecord[];
   defaultQueueId?: string;
+  showQueueSelector?: boolean;
   onConfirmBatch: (
     items: BatchItem[],
     startImmediately: boolean,
@@ -56,17 +60,19 @@ interface BatchAddModalProps {
 
 function parseUrls(text: string): string[] {
   const urlRegex = /(https?:\/\/[^\s<>"']+)/gi;
-  const matches = text.match(urlRegex) || [];
+  const matches = text.match(urlRegex) ?? [];
   const cleaned = matches.map((u) => u.replace(/[.,;:)\]]+$/, ''));
   return Array.from(new Set(cleaned));
 }
 
 function guessCategory(filename: string): DownloadCategory {
-  const ext = filename.split('.').pop()?.toLowerCase() || '';
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso', 'tgz'].includes(ext)) return 'Compressed';
-  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'apk'].includes(ext)) return 'Programs';
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz'].includes(ext)) return 'Compressed';
+  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'iso'].includes(ext)) return 'Programs';
   if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'wmv'].includes(ext)) return 'Video';
-  if (['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'txt', 'epub'].includes(ext)) return 'Documents';
+  if (['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'txt', 'epub'].includes(ext)) {
+    return 'Documents';
+  }
   if (['mp3', 'flac', 'wav', 'aac', 'ogg', 'm4a'].includes(ext)) return 'Music';
   return 'Other';
 }
@@ -77,54 +83,76 @@ function filenameFromUrl(url: string): string {
     const seg = u.pathname.split('/').filter(Boolean).pop();
     if (seg) return decodeURIComponent(seg);
   } catch {
-    // Ignore
+    // Ignore invalid URL
   }
   return 'download.bin';
 }
 
-/**
- * `BatchAddModal` matching FigCraft `06K` (Step 1 Input) & `06C` (Step 2 Review)
- * (`M03_Modals_Extra1.png` & `R06A_Modals_Add_Setup.png`): zero tip/callout clutter.
- */
-export const BatchAddModal: React.FC<BatchAddModalProps> = ({
-  isOpen,
+function formatBatchSize(bytes: number): string {
+  return formatBytes(bytes).replace(/\.00\s+(MB|GB|TB)$/, '.0 $1');
+}
+
+function mapPresetBatchItems(presetItems: BatchDownloadItem[]): BatchItem[] {
+  return presetItems.map((it) => ({
+    id: it.id,
+    url: it.url,
+    filename: it.filename,
+    category: it.category,
+    totalSize: it.totalSize,
+    supportsRange: it.supportsRange !== false,
+    destinationPath: it.destinationPath,
+    status: it.probing ? 'probing' : 'ready',
+    selected: it.selected,
+    etag: it.etag ?? undefined,
+    lastModified: it.lastModified ?? undefined,
+  }));
+}
+
+type BatchAddModalInnerProps = Omit<BatchAddModalProps, 'isOpen'>;
+
+const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
   onClose,
   defaultDownloadPath = '',
   categorySubfolders,
   connectionTimeoutSeconds = 30,
   initialUrls,
+  initialStep = 'input',
+  initialSaveFolder,
+  initialItems,
   queues = [],
   defaultQueueId = 'main',
+  showQueueSelector = false,
   onConfirmBatch,
 }) => {
-  const [step, setStep] = useState<'input' | 'review'>('input');
-  const [rawText, setRawText] = useState('');
-  const [items, setItems] = useState<BatchItem[]>([]);
-  const [customBasePath, setCustomBasePath] = useState<string>('');
+  const [step, setStep] = useState<'input' | 'review'>(initialStep);
+  const [rawText, setRawText] = useState(() =>
+    initialUrls && initialUrls.length > 0 ? initialUrls.join('\n') : ''
+  );
+  const [items, setItems] = useState<BatchItem[]>(() =>
+    initialStep === 'review' && initialItems && initialItems.length > 0
+      ? mapPresetBatchItems(initialItems)
+      : []
+  );
+  const [customBasePath, setCustomBasePath] = useState<string>(initialSaveFolder ?? '');
   const [selectedQueueId, setSelectedQueueId] = useState(defaultQueueId);
   const [freeDiskBytes, setFreeDiskBytes] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setStep('input');
-    setCustomBasePath('');
-    setSelectedQueueId(defaultQueueId);
-    setSubmitting(false);
-    if (initialUrls && initialUrls.length > 0) {
-      setRawText(initialUrls.join('\n'));
-    } else {
-      setRawText('');
-    }
-  }, [isOpen, initialUrls, defaultQueueId]);
+    if (step !== 'input') return;
+    const timer = window.setTimeout(() => textareaRef.current?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, [step]);
 
   const targetDir = customBasePath || defaultDownloadPath || 'C:\\Users\\USER\\Downloads\\Rheow';
 
   useEffect(() => {
-    if (!isOpen || step !== 'review') return;
+    if (step !== 'review') return;
     let active = true;
-    invoke<number>('get_free_disk_space', { path: targetDir })
+    nativeBridge
+      .getFreeDiskSpace(targetDir)
       .then((free) => {
         if (active) setFreeDiskBytes(free);
       })
@@ -134,14 +162,12 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
     return () => {
       active = false;
     };
-  }, [isOpen, step, targetDir]);
-
-  if (!isOpen) return null;
+  }, [step, targetDir]);
 
   const detectedUrls = parseUrls(rawText);
 
   const buildPath = (cat: DownloadCategory, name: string, baseOverride?: string) => {
-    const base = baseOverride || customBasePath;
+    const base = baseOverride ?? customBasePath;
     if (base) {
       return `${base.replace(/[\\/]+$/, '')}\\${name}`;
     }
@@ -157,7 +183,7 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
     try {
       let clip = '';
       try {
-        clip = await invoke<string>('read_clipboard_text');
+        clip = await nativeBridge.readClipboardText();
       } catch {
         clip = await navigator.clipboard.readText();
       }
@@ -165,7 +191,7 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
         setRawText((prev) => (prev.trim() ? `${prev.trim()}\n${clip}` : clip));
       }
     } catch {
-      // Ignore
+      // Ignore clipboard failures
     }
   };
 
@@ -175,7 +201,9 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       const content = typeof reader.result === 'string' ? reader.result : '';
-      if (content) setRawText((prev) => (prev.trim() ? `${prev.trim()}\n${content}` : content));
+      if (content) {
+        setRawText((prev) => (prev.trim() ? `${prev.trim()}\n${content}` : content));
+      }
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -183,7 +211,7 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
 
   const handleReviewAndProbe = async () => {
     if (detectedUrls.length === 0) return;
-    const initialItems: BatchItem[] = detectedUrls.map((url, idx) => {
+    const initialEntries: BatchItem[] = detectedUrls.map((url, idx) => {
       const name = filenameFromUrl(url);
       const cat = guessCategory(name);
       return {
@@ -198,30 +226,20 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
         selected: true,
       };
     });
-    setItems(initialItems);
+    setItems(initialEntries);
     setStep('review');
 
-    // Probe concurrently in small chunks
     await Promise.all(
-      initialItems.map(async (entry) => {
+      initialEntries.map(async (entry) => {
         try {
-          const res = await invoke<{
-            filename: string;
-            category: string;
-            total_size: number;
-            supports_range: boolean;
-            etag?: string;
-            last_modified?: string;
-          }>('probe_url', {
+          const res = await nativeBridge.probeDownload({
             url: entry.url,
             cookie: null,
             referer: null,
             timeoutSeconds: connectionTimeoutSeconds,
           });
           const resolvedName = res.filename || entry.filename;
-          const cat = (['Programs', 'Compressed', 'Video', 'Documents', 'Music', 'Other'].find(
-            (c) => c.toLowerCase() === (res.category || '').toLowerCase()
-          ) || entry.category) as DownloadCategory;
+          const cat = normalizeDownloadCategory(res.category || entry.category);
           setItems((prev) =>
             prev.map((it) =>
               it.id === entry.id
@@ -232,8 +250,8 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
                     totalSize: res.total_size || 0,
                     supportsRange: res.supports_range !== false,
                     destinationPath: buildPath(cat, resolvedName),
-                    etag: res.etag,
-                    lastModified: res.last_modified,
+                    etag: res.etag ?? undefined,
+                    lastModified: res.last_modified ?? undefined,
                     status: 'ready',
                   }
                 : it
@@ -254,11 +272,7 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
 
   const handleChangeFolder = async () => {
     try {
-      const selected = await openDialog({
-        directory: true,
-        multiple: false,
-        defaultPath: targetDir || undefined,
-      });
+      const selected = await nativeBridge.pickDestinationFolder();
       if (typeof selected === 'string' && selected.trim()) {
         setCustomBasePath(selected);
         setItems((prev) =>
@@ -269,8 +283,14 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
         );
       }
     } catch {
-      // Ignore
+      // Ignore outside Tauri
     }
+  };
+
+  const toggleItemSelection = (id: string) => {
+    setItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, selected: !it.selected } : it))
+    );
   };
 
   const selectedItems = items.filter((it) => it.selected);
@@ -291,53 +311,43 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
 
   return (
     <ModalDialog
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
       titleId="batch-add-title"
-      maxWidthClass={step === 'review' ? 'w-[700px]' : 'w-[580px]'}
+      maxWidthClass={step === 'review' ? 'w-[700px]' : 'w-[640px]'}
     >
-      {/* Header (`32136`) */}
-      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
-            <ListPlus size={14} strokeWidth={1.8} />
-          </span>
-          <h1 id="batch-add-title" className="text-[14px] font-semibold text-[#F4F4F5]">
-            {step === 'input' ? 'Add Batch Downloads' : 'Review Batch Downloads'}
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
-        >
-          <X size={13} />
-        </button>
-      </div>
+      <ModalHeader
+        title={step === 'input' ? 'Add Batch Downloads' : 'Review Batch Downloads'}
+        titleId="batch-add-title"
+        icon={<ListPlus size={14} strokeWidth={1.8} />}
+        iconTone="blue"
+        onClose={onClose}
+        className="py-[14px]"
+      />
 
       {step === 'input' ? (
-        /* Step 1 (`06K`) */
         <>
           <div className="p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
+              <div className="flex items-center gap-3">
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={() => void handlePasteClipboard()}
-                  className="rheow-btn-ghost h-7 px-2.5 text-[11.5px] font-medium flex items-center gap-1.5"
+                  leftIcon={<ClipboardPaste size={13} strokeWidth={1.8} aria-hidden="true" />}
+                  className="h-[30px] rounded-md pl-[11px] pr-[13px] text-[12px]"
                 >
-                  <ClipboardPaste size={12} />
-                  <span>Paste Clipboard</span>
-                </button>
-                <button
-                  type="button"
+                  Paste Clipboard
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={() => fileInputRef.current?.click()}
-                  className="rheow-btn-ghost h-7 px-2.5 text-[11.5px] font-medium flex items-center gap-1.5"
+                  leftIcon={<Upload size={13} strokeWidth={1.8} aria-hidden="true" />}
+                  className="h-[30px] rounded-md pl-[11px] pr-[13px] text-[12px]"
                 >
-                  <Upload size={12} />
-                  <span>Import .txt</span>
-                </button>
+                  Import .txt
+                </Button>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -351,59 +361,63 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
                 type="button"
                 disabled={!rawText.trim()}
                 onClick={() => setRawText('')}
-                className="text-[11.5px] text-[#8B8B94] hover:text-[#F4F4F5] flex items-center gap-1 disabled:opacity-40"
+                className="h-[30px] pl-[11px] pr-[13px] rounded-md text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-bg-hover inline-flex items-center gap-1.5 transition-colors disabled:opacity-40"
               >
-                <Trash2 size={12} />
+                <Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />
                 <span>Clear All</span>
               </button>
             </div>
 
             <textarea
-              rows={8}
+              ref={textareaRef}
+              aria-label="Download URLs"
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              placeholder="https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso&#10;https://dl.google.com/go/go1.23.2.windows-amd64.zip"
-              className="w-full rounded-[10px] bg-[#141416] border border-[#71717A] focus:border-[#3B82F6] p-3.5 font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none resize-none leading-relaxed custom-scrollbar"
+              placeholder={
+                'https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso\nhttps://dl.google.com/go/go1.23.2.windows-amd64.zip'
+              }
+              className="w-full h-[190px] rounded-[10px] bg-bg-canvas border border-accent-primary focus:border-accent-primary p-[14px] font-mono text-[12px] leading-[19px] text-text-primary placeholder:text-border-input focus:outline-none resize-none custom-scrollbar select-text"
             />
           </div>
 
-          <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-between gap-3">
-            <span className="h-6 px-2.5 rounded-[6px] bg-[#00185F] border border-[#3B82F6] font-mono text-[11px] font-medium text-[#60A5FA] inline-flex items-center">
+          <ModalFooter align="between">
+            <span className="h-6 px-2 rounded-sm bg-bg-muted border border-border-zinc text-[11px] font-medium text-text-zinc-200 inline-flex items-center leading-none tabular-nums">
               {detectedUrls.length} URL{detectedUrls.length === 1 ? '' : 's'} detected
             </span>
 
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
-              >
+              <Button variant="ghost" size="md" onClick={onClose} className="px-3">
                 Cancel
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
                 disabled={detectedUrls.length === 0}
                 onClick={() => void handleReviewAndProbe()}
-                className="rheow-btn-primary h-8 px-4 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+                leftIcon={<ArrowRight size={13} strokeWidth={2} aria-hidden="true" />}
               >
-                <ArrowRight size={13} />
-                <span>Review &amp; Probe ({detectedUrls.length})</span>
-              </button>
+                Review &amp; Probe ({detectedUrls.length})
+              </Button>
             </div>
-          </div>
+          </ModalFooter>
         </>
       ) : (
-        /* Step 2 (`32136` 06C) */
         <>
-          <div className="p-5 flex flex-col gap-3.5">
-            {/* Unified Destination Card (`32136` dest) */}
-            <div className="rounded-[10px] bg-[#18181B] border border-[#242429] px-3 py-2 flex items-center justify-between gap-2.5">
+          <div className="p-5 flex flex-col gap-3">
+            <div className="h-[44px] rounded-[10px] bg-bg-card border border-border-default px-3 py-2 flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <FolderOpen size={13} className="text-[#8B8B94] shrink-0" />
-                <span className="font-mono text-[11.5px] text-[#A1A1AA] truncate">{targetDir}</span>
+                <FolderOpen
+                  size={13}
+                  strokeWidth={1.8}
+                  className="text-text-muted shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="font-mono text-[11px] text-text-primary truncate select-text">
+                  {targetDir}
+                </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {queues.length > 1 && (
+                {showQueueSelector && queues.length > 1 && (
                   <Select
                     ariaLabel="Target Queue"
                     value={selectedQueueId}
@@ -413,71 +427,76 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
                     align="right"
                   />
                 )}
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={() => void handleChangeFolder()}
-                  className="rheow-btn-ghost h-[26px] px-2.5 text-[11.5px] font-medium shrink-0"
+                  className="h-[26px] px-3 rounded-md text-[12px]"
                 >
                   Change Folder
-                </button>
+                </Button>
               </div>
             </div>
 
             {isInsufficientDisk && freeDiskBytes !== null && (
-              <div className="rounded-[10px] bg-[#3F1518] border border-[#EF4444] px-3 py-2.5 flex items-center gap-2 text-[12px] text-[#FCA5A5]">
-                <AlertCircle size={13} className="text-[#F87171] shrink-0" />
-                <span>
+              <div
+                role="alert"
+                className="rounded-[10px] bg-surface-danger-subtle border border-border-danger-subtle px-3 py-2.5 flex items-center gap-2 text-[12px] text-ink-danger-light"
+              >
+                <AlertCircle
+                  size={13}
+                  strokeWidth={1.8}
+                  className="text-ink-danger-bright shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="tabular-nums">
                   Selected files require {formatBytes(selectedTotalBytes)}, only{' '}
                   {formatBytes(freeDiskBytes)} available.
                 </span>
               </div>
             )}
 
-            {/* Review Item List (`32136` BatchTable) */}
-            <div className="rounded-[10px] bg-[#141416] border border-[#242429] divide-y divide-[#1E1E22] max-h-[250px] overflow-y-auto custom-scrollbar">
+            <div className="rounded-[10px] bg-bg-canvas border border-border-default divide-y divide-border-divider max-h-[250px] overflow-y-auto custom-scrollbar">
               {items.map((item) => (
                 <div
                   key={item.id}
-                  onClick={() =>
-                    setItems((prev) =>
-                      prev.map((it) =>
-                        it.id === item.id ? { ...it, selected: !it.selected } : it
-                      )
-                    )
-                  }
-                  className={`h-[43px] px-3 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                    item.selected ? 'bg-[#1F1F24]' : 'bg-transparent hover:bg-[#18181B]'
+                  onClick={() => toggleItemSelection(item.id)}
+                  className={`h-[43px] px-3 py-[9px] flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                    item.selected ? 'bg-bg-popover' : 'bg-transparent hover:bg-bg-card'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <span
-                      className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 ${
-                        item.selected
-                          ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                          : 'bg-[#18181B] border-[#71717A]'
-                      }`}
-                    >
-                      {item.selected && <Check size={11} strokeWidth={2.6} />}
+                    <span className="w-6 h-6 inline-flex items-center justify-center shrink-0">
+                      <Checkbox
+                        checked={item.selected}
+                        onChange={() => toggleItemSelection(item.id)}
+                        ariaLabel={`Select ${item.filename}`}
+                        stopPropagation
+                      />
                     </span>
                     <FileTypeBadge category={item.category} size="row" />
                     <span
-                      className={`text-[12.5px] font-medium truncate ${
-                        item.selected ? 'text-[#F4F4F5]' : 'text-[#8B8B94]'
+                      className={`text-[13px] font-normal truncate ${
+                        item.selected ? 'text-text-primary' : 'text-text-muted'
                       }`}
                     >
-                      {truncateFileName(item.filename, 42)}
+                      {truncateFileName(item.filename, 46)}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="h-6 px-2 rounded-[6px] bg-[#232329] border border-[#6C6C75] text-[11px] font-medium text-[#A1A1AA] inline-flex items-center">
+                  <div className="flex items-center gap-[14px] shrink-0">
+                    <span className="h-6 px-2 rounded-sm bg-bg-muted border border-badge-neutral-border text-[11px] font-medium text-text-secondary inline-flex items-center leading-none">
                       {item.category}
                     </span>
-                    <span className="font-mono text-[12px] text-[#A1A1AA] w-[72px] text-right">
+                    <span className="font-mono text-[12px] text-text-secondary text-right tabular-nums whitespace-nowrap">
                       {item.status === 'probing' ? (
-                        <Loader2 size={12} className="animate-spin inline text-[#60A5FA]" />
+                        <Loader2
+                          size={12}
+                          className="animate-spin inline text-accent-text"
+                          aria-hidden="true"
+                        />
                       ) : item.totalSize > 0 ? (
-                        formatBytes(item.totalSize)
+                        formatBatchSize(item.totalSize)
                       ) : (
                         '—'
                       )}
@@ -488,35 +507,54 @@ export const BatchAddModal: React.FC<BatchAddModalProps> = ({
             </div>
           </div>
 
-          <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-between gap-3 flex-wrap">
-            <span className="font-mono text-[12px] text-[#8B8B94]">
+          <ModalFooter align="between">
+            <span className="font-mono text-[11px] text-text-secondary tabular-nums">
               {selectedItems.length} of {items.length} selected
-              {selectedTotalBytes > 0 ? ` · ${formatBytes(selectedTotalBytes)}` : ''}
+              {selectedTotalBytes > 0 ? ` · ${formatBatchSize(selectedTotalBytes)}` : ''}
             </span>
 
             <div className="flex items-center gap-3">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="md"
                 disabled={submitting || selectedItems.length === 0 || isInsufficientDisk}
                 onClick={() => void handleConfirm(false)}
-                className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+                leftIcon={<Clock size={13} strokeWidth={1.8} aria-hidden="true" />}
               >
-                <Clock size={12} />
-                <span>Queue All</span>
-              </button>
-              <button
-                type="button"
-                disabled={submitting || selectedItems.length === 0 || isInsufficientDisk}
+                Queue Selected ({selectedItems.length})
+              </Button>
+              <Button
+                variant="primary"
+                size="md"
+                loading={submitting}
+                disabled={selectedItems.length === 0 || isInsufficientDisk}
                 onClick={() => void handleConfirm(true)}
-                className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+                leftIcon={<Download size={13} strokeWidth={1.8} aria-hidden="true" />}
               >
-                <Download size={12} />
-                <span>Download Selected ({selectedItems.length})</span>
-              </button>
+                Download Selected ({selectedItems.length})
+              </Button>
             </div>
-          </div>
+          </ModalFooter>
         </>
       )}
     </ModalDialog>
   );
+};
+
+/**
+ * `BatchAddModal` matching FigCraft `06K` (`35725` Step 1) and `06C` (`31810` Step 2).
+ * Zero unsolicited tip/callout boxes per AGENTS.md §6.
+ */
+export const BatchAddModal: React.FC<BatchAddModalProps> = ({ isOpen, ...props }) => {
+  if (!isOpen) return null;
+
+  const resetKey = [
+    props.initialStep ?? 'input',
+    props.initialSaveFolder ?? '',
+    (props.initialUrls ?? []).join('\n'),
+    String(props.initialItems?.length ?? 0),
+    props.defaultQueueId ?? 'main',
+  ].join('|');
+
+  return <BatchAddModalInner key={resetKey} {...props} />;
 };

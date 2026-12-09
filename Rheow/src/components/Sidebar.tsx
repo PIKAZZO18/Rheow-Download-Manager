@@ -14,25 +14,15 @@ import {
   FolderOpen,
   PanelLeft,
 } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import { getPartitions, openFolder } from '../lib/native-bridge';
+import type { PartitionInfo } from '../types/download';
+import type { ActiveView, StatusViewFilter } from '../types/settings';
 import { RheowLogo } from './brand/RheowLogo';
-import { springSidebar } from '../utils/motion';
+import { resolveMotionTransition, springSidebar } from '../utils/motion';
 
-export interface PartitionInfo {
-  letter: string;
-  name: string;
-  total_bytes: number;
-  free_bytes: number;
-  used_bytes: number;
-  free_display: string;
-  used_display: string;
-  usage_percentage: number;
-}
+export type { PartitionInfo, ActiveView, StatusViewFilter };
 
-export type ActiveView = 'downloads' | 'queues' | 'scheduler' | 'grabber' | 'settings';
-export type StatusViewFilter = 'all' | 'downloading' | 'completed' | 'paused' | 'queued';
-
-interface SidebarProps {
+export interface SidebarProps {
   activeView: ActiveView;
   statusFilter: StatusViewFilter;
   onSelectDownloadsStatus: (status: StatusViewFilter) => void;
@@ -49,6 +39,8 @@ interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   onOpenDownloadsFolder?: () => void;
+  /** Optional external partitions list (from `useSettings`); falls back to `getPartitions()`. */
+  partitions?: PartitionInfo[];
 }
 
 function formatTotalGb(bytes: number): string {
@@ -64,6 +56,13 @@ function formatUsedCompact(bytes: number): string {
   return `${Math.round(gb)}`;
 }
 
+/**
+ * `Rheow / App Sidebar` matching FigCraft Page 10 & 11 (`22654`, `01C`, `01G`):
+ * - Expanded: `220px` (`px-3 py-[14px]`, `bg-bg-sidebar`, `border-r border-border-default`)
+ * - Collapsed: `64px` (`px-[10px] py-[14px]`, `36x36` icon rail buttons)
+ * - Fixes `ENG-01` (`get_partitions` via `native-bridge.ts`) and `ENG-02`
+ *   (renders `drive.name` & `drive.free_display` directly without duplicate labels or 2-drive cap).
+ */
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   statusFilter,
@@ -71,32 +70,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   statusCounts,
   queueCount,
-  schedulerEnabled,
+  schedulerEnabled: _schedulerEnabled,
   collapsed,
   onToggleCollapse,
   onOpenDownloadsFolder,
+  partitions: externalPartitions,
 }) => {
-  const [partitions, setPartitions] = useState<PartitionInfo[]>([]);
+  const [fetchedPartitions, setFetchedPartitions] = useState<PartitionInfo[]>([]);
 
   useEffect(() => {
+    if (externalPartitions !== undefined) return;
     let active = true;
-    const fetchPartitions = async () => {
+    const fetchDrives = async () => {
       try {
-        const drives = await invoke<PartitionInfo[]>('get_system_partitions');
+        const drives = await getPartitions();
         if (active && Array.isArray(drives)) {
-          setPartitions(drives.slice(0, 2));
+          setFetchedPartitions(drives);
         }
       } catch {
-        // Standalone browser preview without Tauri IPC
+        // Standalone fallback handled inside native-bridge
       }
     };
-    void fetchPartitions();
-    const interval = window.setInterval(fetchPartitions, 25000);
+    void fetchDrives();
+    const interval = window.setInterval(() => {
+      void fetchDrives();
+    }, 25000);
     return () => {
       active = false;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [externalPartitions]);
+
+  const partitions = externalPartitions ?? fetchedPartitions;
 
   const viewItems: Array<{
     id: StatusViewFilter;
@@ -123,84 +128,104 @@ export const Sidebar: React.FC<SidebarProps> = ({
     label: string;
     icon: React.FC<{ size?: number; strokeWidth?: number; className?: string }>;
     count?: number;
-    dot?: boolean;
   }> = [
     { id: 'queues', label: 'Queues', icon: Layers, count: queueCount },
-    { id: 'scheduler', label: 'Scheduler', icon: Timer, dot: schedulerEnabled },
+    { id: 'scheduler', label: 'Scheduler', icon: Timer },
     { id: 'grabber', label: 'Site Grabber', icon: Globe },
   ];
 
   const handleOpenDrive = (letter: string) => {
-    invoke('open_folder', { path: `${letter}\\` }).catch(() => {});
+    void openFolder(`${letter}\\`).catch(() => {});
   };
 
   const navItemClass = (isActive: boolean) =>
-    `w-full h-8 rounded-[8px] px-[10px] flex items-center justify-between border text-[13px] transition-colors duration-100 select-none ${
+    `w-full h-8 rounded-md px-[10px] flex items-center justify-between border text-[13px] transition-colors duration-100 select-none ${
       isActive
-        ? 'bg-[#1F1F24] border-[#34343D] text-[#F4F4F5] font-medium'
-        : 'bg-transparent border-transparent text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5] font-normal'
+        ? 'bg-bg-popover border-border-hover text-text-primary font-medium'
+        : 'bg-transparent border-transparent text-text-secondary hover:bg-bg-card hover:text-text-primary font-normal'
     }`;
 
   if (collapsed) {
     return (
       <motion.aside
+        aria-label="Primary navigation"
         initial={false}
         animate={{ width: 64 }}
-        transition={springSidebar}
-        className="h-full shrink-0 bg-[#111113] border-r border-[#242429] flex flex-col items-center justify-between py-[14px] px-2 select-none z-20"
+        transition={resolveMotionTransition(springSidebar)}
+        className="h-full shrink-0 bg-bg-sidebar border-r border-border-default flex flex-col items-center justify-between py-[14px] px-[10px] select-none z-20"
       >
-        <div className="flex flex-col items-center gap-4 w-full">
+        <div className="flex flex-col items-center gap-3 w-full">
           <button
             type="button"
             onClick={onToggleCollapse}
             title="Expand Sidebar"
             aria-label="Expand Sidebar"
-            className="w-8 h-8 rounded-[8px] flex items-center justify-center hover:bg-[#1F1F24] transition-colors"
+            className="w-[22px] h-[22px] rounded-sm flex items-center justify-center hover:opacity-85 transition-opacity shrink-0"
           >
-            <span className="w-[22px] h-[22px] rounded-[6px] bg-[#1F1F24] border border-[#34343D] overflow-hidden flex items-center justify-center">
-              <RheowLogo variant="tile-dark" className="w-[22px] h-[22px]" />
-            </span>
+            <RheowLogo variant="flow" size="sm" />
           </button>
 
-          <div className="flex flex-col items-center gap-1.5 w-full">
+          <nav aria-label="Sections" className="flex flex-col items-center gap-3 w-full">
             <button
               type="button"
               onClick={() => onSelectDownloadsStatus('all')}
               title="Downloads"
               aria-label="Downloads"
-              className={`w-9 h-9 rounded-[8px] border flex items-center justify-center transition-colors ${
+              aria-current={activeView === 'downloads' ? 'page' : undefined}
+              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
                 activeView === 'downloads'
-                  ? 'bg-[#1F1F24] border-[#34343D] text-[#F4F4F5]'
-                  : 'border-transparent text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5]'
+                  ? 'bg-bg-popover border-border-hover text-text-primary'
+                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
               }`}
             >
-              <Download size={15} strokeWidth={1.75} />
+              <Download size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
 
-            {toolItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeView === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectView(item.id)}
-                  title={item.label}
-                  aria-label={item.label}
-                  className={`relative w-9 h-9 rounded-[8px] border flex items-center justify-center transition-colors ${
-                    isActive
-                      ? 'bg-[#1F1F24] border-[#34343D] text-[#F4F4F5]'
-                      : 'border-transparent text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5]'
-                  }`}
-                >
-                  <Icon size={15} strokeWidth={1.75} />
-                  {item.dot && (
-                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+            <button
+              type="button"
+              onClick={() => onSelectView('queues')}
+              title="Queues"
+              aria-label="Queues"
+              aria-current={activeView === 'queues' ? 'page' : undefined}
+              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
+                activeView === 'queues'
+                  ? 'bg-bg-popover border-border-hover text-text-primary'
+                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
+              }`}
+            >
+              <Layers size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectView('scheduler')}
+              title="Scheduler"
+              aria-label="Scheduler"
+              aria-current={activeView === 'scheduler' ? 'page' : undefined}
+              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
+                activeView === 'scheduler'
+                  ? 'bg-bg-popover border-border-hover text-text-primary'
+                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
+              }`}
+            >
+              <Timer size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectView('grabber')}
+              title="Site Grabber"
+              aria-label="Site Grabber"
+              aria-current={activeView === 'grabber' ? 'page' : undefined}
+              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
+                activeView === 'grabber'
+                  ? 'bg-bg-popover border-border-hover text-text-primary'
+                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
+              }`}
+            >
+              <Globe size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </nav>
         </div>
 
         <button
@@ -208,13 +233,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => onSelectView('settings')}
           title="Settings"
           aria-label="Settings"
-          className={`w-9 h-9 rounded-[8px] border flex items-center justify-center transition-colors ${
+          aria-current={activeView === 'settings' ? 'page' : undefined}
+          className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
             activeView === 'settings'
-              ? 'bg-[#1F1F24] border-[#34343D] text-[#F4F4F5]'
-              : 'border-transparent text-[#A1A1AA] hover:bg-[#18181B] hover:text-[#F4F4F5]'
+              ? 'bg-bg-popover border-border-hover text-text-primary'
+              : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
           }`}
         >
-          <Settings size={15} strokeWidth={1.75} />
+          <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </motion.aside>
     );
@@ -222,20 +248,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <motion.aside
+      aria-label="Primary navigation"
       initial={false}
       animate={{ width: 220 }}
-      transition={springSidebar}
-      className="h-full shrink-0 bg-[#111113] border-r border-[#242429] flex flex-col justify-between py-[14px] px-3 select-none overflow-hidden z-20"
+      transition={resolveMotionTransition(springSidebar)}
+      className="h-full shrink-0 bg-bg-sidebar border-r border-border-default flex flex-col justify-between py-[14px] px-3 select-none z-20 overflow-hidden"
     >
-      {/* Top Group: Brand + Views + Tools */}
+      {/* Top Group: Brand + VIEWS + TOOLS */}
       <div className="flex flex-col gap-4 min-h-0 overflow-y-auto custom-scrollbar">
         {/* Brand Row */}
-        <div className="h-8 px-1.5 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-[22px] h-[22px] rounded-[6px] bg-[#1F1F24] border border-[#34343D] overflow-hidden flex items-center justify-center shrink-0">
-              <RheowLogo variant="tile-dark" className="w-[22px] h-[22px]" />
-            </span>
-            <span className="text-[13px] font-semibold tracking-[-0.01em] text-[#F4F4F5] truncate">
+        <div className="h-8 flex items-center justify-between pl-1 pr-0.5 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <RheowLogo variant="flow" size="sm" />
+            <span className="text-[13px] font-semibold tracking-[-0.01em] text-text-primary truncate">
               Rheow
             </span>
           </div>
@@ -244,15 +269,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onToggleCollapse}
             title="Collapse Sidebar"
             aria-label="Collapse Sidebar"
-            className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#1F1F24] transition-colors shrink-0"
+            className="w-[26px] h-[26px] rounded-sm flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-popover transition-colors shrink-0"
           >
-            <PanelLeft size={13} strokeWidth={1.6} />
+            <PanelLeft size={13} strokeWidth={1.7} aria-hidden="true" />
           </button>
         </div>
 
         {/* VIEWS */}
-        <div className="flex flex-col gap-[3px]">
-          <div className="px-[10px] pt-0.5 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-[#8B8B94]">
+        <nav aria-label="Download views" className="flex flex-col gap-[3px]">
+          <div className="px-[10px] pt-0.5 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-text-muted">
             VIEWS
           </div>
           {viewItems.map((item) => {
@@ -262,6 +287,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 key={item.id}
                 type="button"
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectDownloadsStatus(item.id)}
                 className={navItemClass(isActive)}
               >
@@ -271,17 +297,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     strokeWidth={1.75}
                     className={
                       item.accentIcon
-                        ? 'text-[#3B82F6] shrink-0'
+                        ? 'text-accent-primary shrink-0'
                         : isActive
-                        ? 'text-[#F4F4F5] shrink-0'
-                        : 'text-[#8B8B94] shrink-0'
+                        ? 'text-text-primary shrink-0'
+                        : 'text-text-muted shrink-0'
                     }
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
                 <span
                   className={`font-mono text-[12px] leading-none shrink-0 ${
-                    isActive ? 'text-[#F4F4F5]' : 'text-[#8B8B94]'
+                    isActive ? 'text-text-primary' : 'text-text-muted'
                   }`}
                 >
                   {item.count}
@@ -289,11 +315,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             );
           })}
-        </div>
+        </nav>
 
         {/* TOOLS */}
-        <div className="flex flex-col gap-[3px]">
-          <div className="px-[10px] pt-0.5 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-[#8B8B94]">
+        <nav aria-label="Tools" className="flex flex-col gap-[3px]">
+          <div className="px-[10px] pt-0.5 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-text-muted">
             TOOLS
           </div>
           {toolItems.map((item) => {
@@ -303,6 +329,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 key={item.id}
                 type="button"
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectView(item.id)}
                 className={navItemClass(isActive)}
               >
@@ -310,35 +337,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Icon
                     size={14}
                     strokeWidth={1.75}
-                    className={isActive ? 'text-[#F4F4F5] shrink-0' : 'text-[#8B8B94] shrink-0'}
+                    className={isActive ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'}
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.count !== undefined ? (
                   <span
                     className={`font-mono text-[12px] leading-none shrink-0 ${
-                      isActive ? 'text-[#F4F4F5]' : 'text-[#8B8B94]'
+                      isActive ? 'text-text-primary' : 'text-text-muted'
                     }`}
                   >
                     {item.count}
                   </span>
-                ) : item.dot ? (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
                 ) : null}
               </button>
             );
           })}
-        </div>
+        </nav>
       </div>
 
-      {/* Bottom Group: Divider + Storage + Divider + Settings */}
-      <div className="flex flex-col gap-2.5 shrink-0 pt-2">
-        <div className="h-px w-full bg-[#1E1E22]" />
-
+      {/* Bottom Group: Storage + Settings */}
+      <div className="flex flex-col gap-[14px] shrink-0">
         {partitions.length > 0 && (
           <div className="flex flex-col gap-2">
             <div className="h-[26px] pl-[10px] pr-1 flex items-center justify-between">
-              <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#8B8B94]">
+              <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-text-muted">
                 STORAGE
               </span>
               <button
@@ -350,78 +373,80 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }
                 title="Open Downloads Folder"
                 aria-label="Open Downloads Folder"
-                className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#1F1F24] transition-colors"
+                className="w-[26px] h-[26px] rounded-sm flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-popover transition-colors"
               >
-                <FolderOpen size={13} strokeWidth={1.6} />
+                <FolderOpen size={13} strokeWidth={1.6} aria-hidden="true" />
               </button>
             </div>
 
-            {partitions.map((drive) => {
-              const pct = Math.min(100, Math.max(0, Math.round(drive.usage_percentage)));
-              const isWarning = pct >= 85;
-              const label = drive.name
-                ? `${drive.name} (${drive.letter})`
-                : `Local Disk (${drive.letter})`;
+            <div className="flex flex-col gap-2 max-h-[220px] overflow-y-auto custom-scrollbar">
+              {partitions.map((drive) => {
+                const pct = Math.min(100, Math.max(0, Math.round(drive.usage_percentage)));
+                const isWarning = pct >= 85;
+                // Rust `disk.rs` already returns `"OS (C:)"` and `"29 GB free"` — render verbatim (`ENG-02`)
+                const label = drive.name?.trim() || `Local Disk (${drive.letter})`;
+                const freeText = drive.free_display?.trim() || '0 GB free';
 
-              return (
-                <button
-                  key={drive.letter}
-                  type="button"
-                  onClick={() => handleOpenDrive(drive.letter)}
-                  title={`Open ${label}`}
-                  className="rheow-card w-full px-[9px] py-[10px] flex flex-col gap-[7px] text-left hover:border-[#34343D] transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2 w-full">
-                    <span className="flex items-center gap-[7px] min-w-0">
+                return (
+                  <button
+                    key={drive.letter}
+                    type="button"
+                    onClick={() => handleOpenDrive(drive.letter)}
+                    title={`Open ${label}`}
+                    className="rheow-card w-full px-[9px] py-[10px] flex flex-col gap-[7px] text-left hover:border-border-hover transition-colors shrink-0"
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="flex items-center gap-[7px] min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className={`w-[22px] h-[22px] rounded-sm border flex items-center justify-center shrink-0 ${
+                            isWarning
+                              ? 'bg-surface-warning-badge border-status-warning/60 text-status-warning'
+                              : 'bg-badge-blue-bg border-accent-primary/60 text-accent-primary'
+                          }`}
+                        >
+                          <HardDrive size={12} strokeWidth={1.8} />
+                        </span>
+                        <span className="text-[12px] font-medium text-text-primary truncate">
+                          {label}
+                        </span>
+                      </span>
                       <span
-                        className={`w-[22px] h-[22px] rounded-[6px] border flex items-center justify-center shrink-0 ${
-                          isWarning
-                            ? 'bg-[#2E1A00] border-[#D97706]/60 text-[#F59E0B]'
-                            : 'bg-[#00185F] border-[#3B82F6]/60 text-[#3B82F6]'
+                        className={`font-mono text-[12px] leading-none shrink-0 ${
+                          isWarning ? 'text-status-warning' : 'text-accent-primary'
                         }`}
                       >
-                        <HardDrive size={12} strokeWidth={1.8} />
+                        {pct}%
                       </span>
-                      <span className="text-[12px] font-medium text-[#F4F4F5] truncate">
-                        {label}
+                    </div>
+
+                    <div className="w-full h-1 rounded-full bg-track overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isWarning ? 'bg-status-warning' : 'bg-accent-primary'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1 w-full h-[14px] font-mono text-[12px] leading-[14px]">
+                      <span className={isWarning ? 'text-status-warning' : 'text-text-secondary'}>
+                        {freeText}
                       </span>
-                    </span>
-                    <span
-                      className={`font-mono text-[12px] leading-none shrink-0 ${
-                        isWarning ? 'text-[#F59E0B]' : 'text-[#3B82F6]'
-                      }`}
-                    >
-                      {pct}%
-                    </span>
-                  </div>
-
-                  <div className="w-full h-1 rounded-full bg-[#686873] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        isWarning ? 'bg-[#F59E0B]' : 'bg-[#3B82F6]'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-1 w-full font-mono text-[11px] leading-none">
-                    <span className={isWarning ? 'text-[#F59E0B]' : 'text-[#A1A1AA]'}>
-                      {drive.free_display} free
-                    </span>
-                    <span className="text-[#8B8B94] truncate">
-                      {formatUsedCompact(drive.used_bytes)} / {formatTotalGb(drive.total_bytes)}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-
-            <div className="h-px w-full bg-[#1E1E22] mt-0.5" />
+                      <span className="text-text-muted truncate">
+                        {formatUsedCompact(drive.used_bytes)} / {formatTotalGb(drive.total_bytes)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         <button
           type="button"
+          aria-current={activeView === 'settings' ? 'page' : undefined}
           onClick={() => onSelectView('settings')}
           className={navItemClass(activeView === 'settings')}
         >
@@ -429,8 +454,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Settings
               size={14}
               strokeWidth={1.75}
+              aria-hidden="true"
               className={
-                activeView === 'settings' ? 'text-[#F4F4F5] shrink-0' : 'text-[#8B8B94] shrink-0'
+                activeView === 'settings' ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'
               }
             />
             <span className="truncate">Settings</span>

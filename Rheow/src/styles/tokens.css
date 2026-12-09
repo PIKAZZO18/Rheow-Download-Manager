@@ -1,0 +1,418 @@
+/* ==========================================================================
+   Mintify Bites Design System — Canonical FigCraft Tokens (127 Variables)
+   Source: .figcraft-sync/tokens.json (Mintify Bites Design System.figcraft)
+   Active runtime mode: Dark (:root default), with Light mode ([data-theme="light"])
+
+   NOTE: All runtime CSS custom properties use `--primitive-*` / `--tok-*` prefixes
+   so `@theme inline` bindings (`--color-*`, `--radius-*`) never form circular
+   self-references and stay 100% reactive to `[data-theme="light"]`.
+   ========================================================================== */
+
+:root {
+  /* ------------------------------------------------------------------------
+     1. Primitives Collection (60 variables — Mode 1)
+     ------------------------------------------------------------------------ */
+
+  /* Primary Blue Scale */
+  --primitive-primary-25: #fbfcff;
+  --primitive-primary-50: #f3f8ff;
+  --primitive-primary-100: #e2ecff;
+  --primitive-primary-200: #c9dcff;
+  --primitive-primary-300: #a5c4ff;
+  --primitive-primary-400: #60a5fa;
+  --primitive-primary-500: #3b82f6;
+  --primitive-primary-600: #2563eb;
+  --primitive-primary-700: #1d4ed8;
+  --primitive-primary-800: #002b93;
+  --primitive-primary-900: #00185f;
+  --primitive-primary-950: #000731;
+
+  /* Neutral Zinc Scale */
+  --primitive-neutral-25: #fcfcff;
+  --primitive-neutral-50: #f4f4f5;
+  --primitive-neutral-100: #ebebf2;
+  --primitive-neutral-200: #dadae2;
+  --primitive-neutral-300: #c3c3cc;
+  --primitive-neutral-400: #a1a1aa;
+  --primitive-neutral-500: #8b8b94;
+  --primitive-neutral-600: #6c6c75;
+  --primitive-neutral-700: #515158;
+  --primitive-neutral-800: #34343d;
+  --primitive-neutral-900: #232329;
+  --primitive-neutral-950: #0d0d11;
+
+  /* Success Emerald Scale */
+  --primitive-success-25: #f6fffa;
+  --primitive-success-50: #dfffef;
+  --primitive-success-100: #9effd2;
+  --primitive-success-200: #66f0b7;
+  --primitive-success-300: #34d399;
+  --primitive-success-400: #10b981;
+  --primitive-success-500: #009367;
+  --primitive-success-600: #007450;
+  --primitive-success-700: #00583c;
+  --primitive-success-800: #003f2a;
+  --primitive-success-900: #002719;
+  --primitive-success-950: #001209;
+
+  /* Warning Amber Scale */
+  --primitive-warning-25: #fffcf8;
+  --primitive-warning-50: #fff7ee;
+  --primitive-warning-100: #ffead4;
+  --primitive-warning-200: #ffd9ad;
+  --primitive-warning-300: #ffbe70;
+  --primitive-warning-400: #f59e0b;
+  --primitive-warning-500: #c98000;
+  --primitive-warning-600: #9e6300;
+  --primitive-warning-700: #774a00;
+  --primitive-warning-800: #543300;
+  --primitive-warning-900: #341d00;
+  --primitive-warning-950: #170a00;
+
+  /* Error Red Scale */
+  --primitive-error-25: #fffbfb;
+  --primitive-error-50: #fff4f3;
+  --primitive-error-100: #ffe3e1;
+  --primitive-error-200: #ffcac6;
+  --primitive-error-300: #ffa4a0;
+  --primitive-error-400: #f87171;
+  --primitive-error-500: #ef4444;
+  --primitive-error-600: #dc2626;
+  --primitive-error-700: #8a2128;
+  --primitive-error-800: #680a16;
+  --primitive-error-900: #450008;
+  --primitive-error-950: #230002;
+
+  /* ------------------------------------------------------------------------
+     2. Semantic Collection — Dark Mode Default (48 variables)
+     ------------------------------------------------------------------------ */
+  --tok-background: #141416;
+  --tok-foreground: #f4f4f5;
+  --tok-canvas: #111113;
+  --tok-card: #18181b;
+  --tok-card-foreground: #f4f4f5;
+  --tok-popover: #1f1f24;
+  --tok-popover-foreground: #f4f4f5;
+  --tok-primary: #2563eb;
+  --tok-primary-foreground: #ffffff;
+  --tok-primary-hover: #1d4ed8;
+  --tok-primary-accent: #3b82f6;
+  --tok-secondary: #1f1f24;
+  --tok-secondary-foreground: #f4f4f5;
+  --tok-text-secondary: #a1a1aa;
+  --tok-muted: #232329;
+  --tok-muted-foreground: #8b8b94;
+  --tok-accent: #232329;
+  --tok-accent-foreground: #f4f4f5;
+  --tok-destructive: #ef4444;
+  --tok-success: #10b981;
+  --tok-warning: #f59e0b;
+  --tok-border: #242429;
+  --tok-border-divider: #1e1e22;
+  --tok-border-hover: #34343d;
+  --tok-input: #242429;
+  --tok-ring: #3b82f6;
+  --tok-chart-1: var(--primitive-primary-500);
+  --tok-chart-2: var(--primitive-primary-400);
+  --tok-chart-3: var(--primitive-success-400);
+  --tok-chart-4: var(--primitive-warning-400);
+  --tok-chart-5: var(--primitive-error-500);
+  --tok-sidebar: #111113;
+  --tok-sidebar-foreground: #a1a1aa;
+  --tok-sidebar-primary: #2563eb;
+  --tok-sidebar-primary-foreground: #ffffff;
+  --tok-sidebar-accent: #1f1f24;
+  --tok-sidebar-accent-foreground: #f4f4f5;
+  --tok-sidebar-border: #242429;
+  --tok-sidebar-ring: #3b82f6;
+  --tok-track: #686873;
+  --tok-track-elevated: #71717a;
+  --tok-track-info: #7b8498;
+  --tok-surface-info-subtle: #172554;
+  --tok-surface-warning-subtle: #451a03;
+  --tok-surface-danger-subtle: #3f1518;
+  --tok-border-info-subtle: #2563eb;
+  --tok-border-warning-subtle: #b45309;
+  --tok-border-danger-subtle: #ef4444;
+
+  /* ------------------------------------------------------------------------
+     3. Dimension Collection (19 variables — Mode 1)
+     ------------------------------------------------------------------------ */
+  --tok-space-0: 0px;
+  --tok-space-0-5: 2px;
+  --tok-space-1: 4px;
+  --tok-space-1-5: 6px;
+  --tok-space-2: 8px;
+  --tok-space-2-5: 10px;
+  --tok-space-3: 12px;
+  --tok-space-3-5: 14px;
+  --tok-space-4: 16px;
+  --tok-space-5: 20px;
+  --tok-space-6: 24px;
+  --tok-space-8: 32px;
+  --tok-space-11: 44px;
+  --tok-space-12: 48px;
+
+  --tok-radius-xs: 4px;
+  --tok-radius-sm: 6px;
+  --tok-radius-md: 8px;
+  --tok-radius-lg: 12px;
+  --tok-radius-full: 9999px;
+
+  /* ------------------------------------------------------------------------
+     4. Documented Unbound FigCraft Page 10 Helper Tokens
+        Preserved 1:1 from tokens.json -> unboundAuditPage10
+     ------------------------------------------------------------------------ */
+  /* unbound-figcraft-value: control & input borders, hover surfaces */
+  --tok-border-control: #52525b;            /* 284 strokes on Page 10 (buttons, icon buttons) */
+  --tok-border-input-strong: #71717a;       /* 234 strokes on Page 10 (search bar, inputs, selects) */
+  --tok-border-zinc: #3f3f46;               /* 6 strokes on Page 10 (neutral badges, switches) */
+  --tok-bg-hover: #27272d;                  /* active menu item / secondary button hover */
+  --tok-bg-danger-soft-hover: #4f1a1e;      /* danger soft button hover */
+
+  /* unbound-figcraft-value: semantic status surfaces, borders & readable ink */
+  --tok-surface-success-subtle: #052e16;    /* 6 fills (scheduler active icon, setup wait/complete) */
+  --tok-border-success-subtle: #166534;     /* 4 strokes (scheduler active icon, setup complete) */
+  --tok-surface-warning-badge: #2e1a00;     /* paused/warning status badge & storage warning icon */
+  --tok-surface-danger-badge: #2c0b0e;      /* failed/cancelled status badge */
+  --tok-border-danger-soft: #7f1d1d;        /* 7 strokes (bulk delete, stop scan, remove limit) */
+  --tok-surface-info-deep: #1e3a8a;         /* 4 fills (update banner icon tile, queue active count) */
+  --tok-text-info-light: #93c5fd;           /* 10 fills (active queue count, grabber filter pills) */
+  --tok-text-warning-light: #fde68a;        /* 7 fills (warning callout text, shutdown countdown) */
+  --tok-text-warning-bright: #fbbf24;       /* paused badge text, refresh link CTA, warning icons */
+  --tok-text-warning-orange: #fb923c;       /* 17 fills (warm warning label accents) */
+  --tok-text-danger-light: #fca5a5;         /* 3 fills (error callout text: 06G, 06R, 06V) */
+  --tok-text-success-light: #a7f3d0;        /* 1 fill (06E extension connected banner copy) */
+  --tok-text-zinc-200: #e4e4e7;             /* 4 fills (neutral modal badge labels) */
+  --tok-icon-cyan: #22d3ee;                 /* 1 stroke (05A tray minimize icon) */
+  --tok-icon-violet: #a78bfa;               /* 2 strokes (03A/03B queued downloads section icon) */
+  --tok-icon-green-bright: #22c55e;         /* 1 stroke (06O browser setup complete globe) */
+
+  /* unbound-figcraft-value: disabled modal button tokens (06R, 06F) */
+  --tok-btn-disabled-bg: #18181b;
+  --tok-btn-disabled-text: #8e8e98;
+  --tok-btn-primary-disabled-bg: #1e293b;
+  --tok-btn-primary-disabled-border: #334155;
+  --tok-btn-primary-disabled-text: #94a3b8;
+
+  /* unbound-figcraft-value: FileTypeBadge category squircle fills (Page 10 & 11) */
+  --tok-badge-programs: #2563eb;            /* 119 fills (Programs / Installers) */
+  --tok-badge-compressed: #5b21b6;          /* 52 fills (Compressed / Archives) */
+  --tok-badge-video: #d97706;               /* 5 fills (Video / Media) */
+  --tok-badge-documents: #059669;           /* 13 fills (Documents) */
+  --tok-badge-music: #0891b2;               /* 3 fills (Music / Audio) */
+  --tok-badge-generic: #3f3f46;             /* 3 fills (Other / Generic) */
+
+  /* unbound-figcraft-value: modal/chip radii observed on Page 10 */
+  --tok-radius-chip: 7px;                   /* 52 nodes (28x28 modal icon tiles, 26x26 settings tiles) */
+  --tok-radius-popover: 10px;               /* 28 nodes (dropdown menus) */
+  --tok-radius-modal: 16px;                 /* 24 nodes (glass modal dialogs) */
+
+  /* unbound-figcraft-value: Glass surfaces, scrims & specular elevation (Page 10 effectsUsed) */
+  --glass-header-bg: rgba(20, 20, 22, 0.82);
+  --glass-dialog-bg: rgba(31, 31, 36, 0.96);
+  --glass-popover-bg: rgba(31, 31, 36, 0.96);
+  --scrim-modal: rgba(0, 0, 0, 0.62);
+  --shadow-specular-card: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-specular-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --shadow-specular-glass: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-cta: 0 2px 8px rgba(0, 0, 0, 0.31), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --shadow-dialog: 0 24px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-popover: 0 18px 40px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  /* ------------------------------------------------------------------------
+     5. Legacy Variable Aliases (Preserves existing refs during Phase 2-3)
+     ------------------------------------------------------------------------ */
+  --bg-canvas: var(--tok-background);
+  --bg-sidebar: var(--tok-sidebar);
+  --bg-card: var(--tok-card);
+  --bg-popover: var(--tok-popover);
+  --bg-secondary: var(--tok-secondary);
+  --bg-hover: var(--tok-bg-hover);
+
+  --border-default: var(--tok-border);
+  --border-divider: var(--tok-border-divider);
+  --border-hover: var(--tok-border-hover);
+  --border-control: var(--tok-border-control);
+  --border-input: var(--tok-border-input-strong);
+
+  --text-primary: var(--tok-foreground);
+  --text-secondary: var(--tok-text-secondary);
+  --text-muted: var(--tok-muted-foreground);
+
+  --accent-primary: var(--tok-primary-accent);
+  --accent-cta-top: var(--tok-primary);
+  --accent-cta-bot: var(--tok-primary-hover);
+  --accent-text: var(--primitive-primary-400);
+
+  --track: var(--tok-track);
+  --track-elevated: var(--tok-track-elevated);
+
+  --status-success: var(--tok-success);
+  --status-warning: var(--tok-warning);
+  --status-danger: var(--tok-destructive);
+}
+
+/* ==========================================================================
+   Semantic Collection — Light Mode ([data-theme="light"])
+   Exact alias resolutions from .figcraft-sync/tokens.json (48 variables)
+   ========================================================================== */
+[data-theme="light"] {
+  color-scheme: light;
+  --tok-background: var(--primitive-neutral-25);
+  --tok-foreground: var(--primitive-neutral-950);
+  --tok-canvas: var(--primitive-neutral-50);
+  --tok-card: #ffffff;
+  --tok-card-foreground: var(--primitive-neutral-950);
+  --tok-popover: #ffffff;
+  --tok-popover-foreground: var(--primitive-neutral-950);
+  --tok-primary: var(--primitive-primary-600);
+  --tok-primary-foreground: #ffffff;
+  --tok-primary-hover: var(--primitive-primary-700);
+  --tok-primary-accent: var(--primitive-primary-500);
+  --tok-secondary: var(--primitive-neutral-100);
+  --tok-secondary-foreground: var(--primitive-neutral-950);
+  --tok-text-secondary: var(--primitive-neutral-700);
+  --tok-muted: var(--primitive-neutral-100);
+  --tok-muted-foreground: var(--primitive-neutral-600);
+  --tok-accent: var(--primitive-neutral-100);
+  --tok-accent-foreground: var(--primitive-neutral-950);
+  --tok-destructive: var(--primitive-error-600);
+  --tok-success: var(--primitive-success-600);
+  --tok-warning: var(--primitive-warning-600);
+  --tok-border: var(--primitive-neutral-200);
+  --tok-border-divider: var(--primitive-neutral-100);
+  --tok-border-hover: var(--primitive-neutral-300);
+  --tok-input: var(--primitive-neutral-200);
+  --tok-ring: var(--primitive-primary-600);
+  --tok-chart-1: var(--primitive-primary-600);
+  --tok-chart-2: var(--primitive-primary-400);
+  --tok-chart-3: var(--primitive-success-600);
+  --tok-chart-4: var(--primitive-warning-500);
+  --tok-chart-5: var(--primitive-error-600);
+  --tok-sidebar: var(--primitive-neutral-50);
+  --tok-sidebar-foreground: var(--primitive-neutral-700);
+  --tok-sidebar-primary: var(--primitive-primary-600);
+  --tok-sidebar-primary-foreground: #ffffff;
+  --tok-sidebar-accent: #ffffff;
+  --tok-sidebar-accent-foreground: var(--primitive-neutral-950);
+  --tok-sidebar-border: var(--primitive-neutral-200);
+  --tok-sidebar-ring: var(--primitive-primary-600);
+  --tok-track: #d4d4d8;
+  --tok-track-elevated: #a1a1aa;
+  --tok-track-info: #93c5fd;
+  --tok-surface-info-subtle: #eff6ff;
+  --tok-surface-warning-subtle: #fffbeb;
+  --tok-surface-danger-subtle: #fef2f2;
+  --tok-border-info-subtle: #bfdbfe;
+  --tok-border-warning-subtle: #fde68a;
+  --tok-border-danger-subtle: #fecaca;
+}
+
+/* ==========================================================================
+   Tailwind CSS v4 @theme inline Binding (Zero Circular References)
+   Exposes every semantic FigCraft token as first-class Tailwind utilities:
+   e.g. bg-bg-canvas, bg-bg-card, text-text-primary, border-border-default
+   ========================================================================== */
+@theme inline {
+  /* Fonts (Self-hosted CSP-compliant) */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Semantic Surfaces */
+  --color-bg-canvas: var(--tok-background);
+  --color-bg-sidebar: var(--tok-sidebar);
+  --color-bg-card: var(--tok-card);
+  --color-bg-popover: var(--tok-popover);
+  --color-bg-secondary: var(--tok-secondary);
+  --color-bg-muted: var(--tok-muted);
+  --color-bg-hover: var(--tok-bg-hover);
+
+  /* Semantic Borders */
+  --color-border-default: var(--tok-border);
+  --color-border-divider: var(--tok-border-divider);
+  --color-border-hover: var(--tok-border-hover);
+  --color-border-control: var(--tok-border-control);
+  --color-border-input: var(--tok-border-input-strong);
+  --color-border-zinc: var(--tok-border-zinc);
+
+  /* Semantic Typography Ink */
+  --color-text-primary: var(--tok-foreground);
+  --color-text-secondary: var(--tok-text-secondary);
+  --color-text-muted: var(--tok-muted-foreground);
+  --color-text-zinc-200: var(--tok-text-zinc-200);
+
+  /* Brand & Interactive Accents */
+  --color-accent-primary: var(--tok-primary-accent);
+  --color-accent-blue: var(--tok-primary);
+  --color-accent-hover: var(--tok-primary-hover);
+  --color-accent-text: var(--primitive-primary-400);
+  --color-accent-ring: var(--tok-ring);
+
+  /* Semantic Status & Tracks */
+  --color-status-success: var(--tok-success);
+  --color-status-warning: var(--tok-warning);
+  --color-status-danger: var(--tok-destructive);
+  --color-track: var(--tok-track);
+  --color-track-elevated: var(--tok-track-elevated);
+  --color-track-info: var(--tok-track-info);
+
+  /* Subtle Semantic Callouts & Badges */
+  --color-surface-info-subtle: var(--tok-surface-info-subtle);
+  --color-surface-info-deep: var(--tok-surface-info-deep);
+  --color-surface-warning-subtle: var(--tok-surface-warning-subtle);
+  --color-surface-warning-badge: var(--tok-surface-warning-badge);
+  --color-surface-danger-subtle: var(--tok-surface-danger-subtle);
+  --color-surface-danger-badge: var(--tok-surface-danger-badge);
+  --color-surface-success-subtle: var(--tok-surface-success-subtle);
+  --color-border-info-subtle: var(--tok-border-info-subtle);
+  --color-border-warning-subtle: var(--tok-border-warning-subtle);
+  --color-border-danger-subtle: var(--tok-border-danger-subtle);
+  --color-border-danger-soft: var(--tok-border-danger-soft);
+  --color-border-success-subtle: var(--tok-border-success-subtle);
+
+  /* Status Ink Helpers */
+  --color-ink-info-light: var(--tok-text-info-light);
+  --color-ink-warning-light: var(--tok-text-warning-light);
+  --color-ink-warning-bright: var(--tok-text-warning-bright);
+  --color-ink-warning-orange: var(--tok-text-warning-orange);
+  --color-ink-danger-bright: var(--primitive-error-400);
+  --color-ink-danger-light: var(--tok-text-danger-light);
+  --color-ink-success-bright: var(--primitive-success-300);
+  --color-ink-success-light: var(--tok-text-success-light);
+  --color-icon-cyan: var(--tok-icon-cyan);
+  --color-icon-violet: var(--tok-icon-violet);
+  --color-icon-green-bright: var(--tok-icon-green-bright);
+
+  /* FileTypeBadge Category Colors */
+  --color-badge-programs: var(--tok-badge-programs);
+  --color-badge-compressed: var(--tok-badge-compressed);
+  --color-badge-video: var(--tok-badge-video);
+  --color-badge-documents: var(--tok-badge-documents);
+  --color-badge-music: var(--tok-badge-music);
+  --color-badge-generic: var(--tok-badge-generic);
+
+  /* Primary / Status Badge Dark Tints */
+  --color-badge-blue-bg: var(--primitive-primary-900);
+  --color-badge-green-bg: var(--primitive-success-900);
+  --color-badge-neutral-bg: var(--primitive-neutral-900);
+  --color-badge-neutral-border: var(--primitive-neutral-600);
+  --color-badge-danger-border: var(--primitive-error-600);
+
+  /* Disabled Button States */
+  --color-btn-disabled-bg: var(--tok-btn-disabled-bg);
+  --color-btn-disabled-text: var(--tok-btn-disabled-text);
+  --color-btn-primary-disabled-bg: var(--tok-btn-primary-disabled-bg);
+  --color-btn-primary-disabled-border: var(--tok-btn-primary-disabled-border);
+  --color-btn-primary-disabled-text: var(--tok-btn-primary-disabled-text);
+
+  /* Radii (Dimension Collection + Page 10 Observed) */
+  --radius-xs: var(--tok-radius-xs);
+  --radius-sm: var(--tok-radius-sm);
+  --radius-chip: var(--tok-radius-chip);
+  --radius-md: var(--tok-radius-md);
+  --radius-popover: var(--tok-radius-popover);
+  --radius-lg: var(--tok-radius-lg);
+  --radius-modal: var(--tok-radius-modal);
+  --radius-full: var(--tok-radius-full);
+}

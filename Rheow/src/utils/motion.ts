@@ -1,4 +1,4 @@
-import type { Transition } from 'motion/react';
+import type { Transition, Variants } from 'motion/react';
 
 /**
  * Apple Designing Fluid Interfaces (WWDC 2018) spring tokens for Motion.
@@ -40,14 +40,37 @@ export const easeQuick: Transition = {
   ease: [0.22, 1, 0.36, 1],
 };
 
+export const instantTransition: Transition = {
+  duration: 0,
+};
+
+/** Safe check for OS/Playwright `prefers-reduced-motion: reduce`. */
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Returns `instantTransition` under reduced motion, otherwise the requested spring. */
+export function resolveMotionTransition(transition: Transition): Transition {
+  return prefersReducedMotion() ? instantTransition : transition;
+}
+
 // Semantic aliases for clean imports across views and modals
 export const APPLE_SPRING = springDefault;
 export const APPLE_SNAPPY = springSnappy;
 export const APPLE_MODAL = springModal;
 export const APPLE_GENTLE = springDefault;
-export const POPOVER_VARIANTS = {
+
+export const POPOVER_VARIANTS: Variants = {
   initial: { opacity: 0, scale: 0.96, y: -4 },
   animate: { opacity: 1, scale: 1, y: 0 },
   exit: { opacity: 0, scale: 0.96, y: -4 },
 };
 
+export const MODAL_VARIANTS: Variants = {
+  initial: { opacity: 0, scale: 0.96, y: 6 },
+  animate: { opacity: 1, scale: 1, y: 0 },
+  exit: { opacity: 0, scale: 0.97, y: 4 },
+};

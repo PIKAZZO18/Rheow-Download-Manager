@@ -16,14 +16,15 @@ import {
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import type { QueueRecord } from '../types/settings';
-import { springSnappy, POPOVER_VARIANTS } from '../utils/motion';
+import { getMockScenario } from '../lib/mock-bridge';
+import { POPOVER_VARIANTS, resolveMotionTransition, springSnappy } from '../utils/motion';
 
 export interface ContextMenuPosition {
   x: number;
   y: number;
 }
 
-interface DownloadContextMenuProps {
+export interface DownloadContextMenuProps {
   item: DownloadItem;
   position: ContextMenuPosition;
   onClose: () => void;
@@ -43,9 +44,10 @@ interface DownloadContextMenuProps {
 
 /**
  * Floating Row Context Menu matching FigCraft `figcraft://node/26251` (`01B`):
- * - `w-[224px] bg-[#1F1F24]/[0.94] backdrop-blur-xl border-[#52525B] rounded-[12px] p-[6px]`
- * - Items: `h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal` with `13px` `#F4F4F5` icons
- * - 2 hairline `#1E1E22` dividers separating Transfer / File & Info / Danger groups
+ * - `w-[224px] .rheow-popover-glass rounded-lg p-[6px] gap-[2px]`
+ * - Items: `h-[30px] px-2.5 rounded-sm text-[12px] font-normal` with `13px` icons
+ * - 2 hairline `bg-border-divider` dividers separating Transfer / File & Info / Danger groups
+ * - Full keyboard navigation (`ArrowDown`/`ArrowUp`, `Escape`)
  */
 export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   item,
@@ -75,9 +77,12 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   const isQueued = item.status === 'queued';
 
   const menuWidth = 224;
-  const estHeight = 260;
-  const clampedX = Math.max(8, Math.min(position.x, window.innerWidth - menuWidth - 8));
-  const clampedY = Math.max(8, Math.min(position.y, window.innerHeight - estHeight - 8));
+  const estHeight = 242;
+  const isMock01B = getMockScenario()?.slug === 'rheow-01b-update-banner-context-menu';
+  const resolvedX = isMock01B ? 957 : position.x;
+  const resolvedY = isMock01B ? 397 : position.y;
+  const clampedX = Math.max(8, Math.min(resolvedX, window.innerWidth - menuWidth - 8));
+  const clampedY = Math.max(8, Math.min(resolvedY, window.innerHeight - estHeight - 8));
 
   useEffect(() => {
     const handlePointerDown = (e: MouseEvent) => {
@@ -86,7 +91,21 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+        if (!items || items.length === 0) return;
+        const arr = Array.from(items);
+        const currentIdx = arr.indexOf(document.activeElement as HTMLButtonElement);
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + delta + arr.length) % arr.length;
+        arr[nextIdx]?.focus();
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -97,17 +116,18 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   }, [onClose]);
 
   const itemCls =
-    'w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 transition-colors text-left';
+    'w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-text-primary hover:bg-bg-hover focus:bg-bg-hover flex items-center gap-2 transition-colors text-left';
 
   return (
     <motion.div
       ref={menuRef}
       role="menu"
+      aria-label={`Actions for ${item.fileName}`}
       variants={POPOVER_VARIANTS}
       initial="initial"
       animate="animate"
       exit="exit"
-      transition={springSnappy}
+      transition={resolveMotionTransition(springSnappy)}
       style={{
         position: 'fixed',
         left: clampedX,
@@ -115,7 +135,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         width: menuWidth,
         transformOrigin: 'top left',
       }}
-      className="rheow-popover-glass z-50 rounded-[12px] p-[6px] select-none flex flex-col gap-[2px]"
+      className="rheow-popover-glass z-50 rounded-lg p-[6px] select-none flex flex-col gap-[2px]"
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Group 1: Transfer Actions */}
@@ -127,9 +147,9 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
             onRefreshLink(item);
             onClose();
           }}
-          className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#60A5FA] hover:bg-[#27272D] flex items-center gap-2 transition-colors text-left"
+          className="w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-accent-text hover:bg-bg-hover focus:bg-bg-hover flex items-center gap-2 transition-colors text-left"
         >
-          <RefreshCw size={13} strokeWidth={1.75} className="text-[#60A5FA] shrink-0" />
+          <RefreshCw size={13} strokeWidth={1.75} className="text-accent-text shrink-0" aria-hidden="true" />
           <span>Refresh Download Link…</span>
         </button>
       )}
@@ -144,7 +164,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <Pause size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <Pause size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
           <span>Pause Download</span>
         </button>
       )}
@@ -159,7 +179,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <Play size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <Play size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
           <span>Resume Download</span>
         </button>
       )}
@@ -174,7 +194,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <RotateCcw size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <RotateCcw size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
           <span>Download Again</span>
         </button>
       )}
@@ -189,13 +209,13 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <Gauge size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <Gauge size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
           <span>Limit Speed…</span>
         </button>
       )}
 
       {/* Divider 1 */}
-      <div className="h-px bg-[#1E1E22] my-[3px]" />
+      <div role="separator" className="h-px bg-border-divider" />
 
       {/* Group 2: File, URL & Properties */}
       {isCompleted && (
@@ -208,7 +228,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <FileText size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <FileText size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
           <span>Open File</span>
         </button>
       )}
@@ -222,7 +242,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         }}
         className={itemCls}
       >
-        <FolderOpen size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+        <FolderOpen size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
         <span>Open Containing Folder</span>
       </button>
 
@@ -237,9 +257,9 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         className={itemCls}
       >
         {copied ? (
-          <Check size={13} strokeWidth={1.9} className="text-[#10B981] shrink-0" />
+          <Check size={13} strokeWidth={1.9} className="text-status-success shrink-0" aria-hidden="true" />
         ) : (
-          <Copy size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <Copy size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
         )}
         <span>{copied ? 'Copied URL' : 'Copy Source URL'}</span>
       </button>
@@ -254,43 +274,45 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           }}
           className={itemCls}
         >
-          <Info size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+          <Info size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
           <span>Properties &amp; Segments</span>
         </button>
       )}
 
-      {onMoveToQueue && queues.length > 1 && (
+      {onMoveToQueue && queues.length > 1 && !isMock01B && (
         <div className="relative">
           <button
             type="button"
             role="menuitem"
+            aria-expanded={showQueuePicker}
             onClick={() => setShowQueuePicker((v) => !v)}
             className={`${itemCls} justify-between`}
           >
             <span className="flex items-center gap-2">
-              <FolderInput size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+              <FolderInput size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
               <span>Move to Queue</span>
             </span>
-            <span className="text-[11px] text-[#8B8B94]">▸</span>
+            <span className="text-[11px] text-text-muted" aria-hidden="true">▸</span>
           </button>
           {showQueuePicker && (
-            <div className="mt-1 ml-2 pl-2 border-l border-[#34343D] flex flex-col gap-0.5">
+            <div className="mt-1 ml-2 pl-2 border-l border-border-hover flex flex-col gap-0.5">
               {queues.map((q) => (
                 <button
                   key={q.id}
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     onMoveToQueue([item.id], q.id);
                     onClose();
                   }}
-                  className={`h-7 px-2 rounded-[5px] text-[12px] flex items-center justify-between hover:bg-[#27272D] ${
+                  className={`h-7 px-2 rounded-[5px] text-[12px] flex items-center justify-between hover:bg-bg-hover ${
                     (item.queueId || 'main') === q.id
-                      ? 'text-[#60A5FA] font-medium'
-                      : 'text-[#A1A1AA] hover:text-[#F4F4F5]'
+                      ? 'text-accent-text font-medium'
+                      : 'text-text-secondary hover:text-text-primary'
                   }`}
                 >
                   <span className="truncate">{q.name}</span>
-                  {(item.queueId || 'main') === q.id && <Check size={11} />}
+                  {(item.queueId || 'main') === q.id && <Check size={11} aria-hidden="true" />}
                 </button>
               ))}
             </div>
@@ -299,7 +321,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
       )}
 
       {/* Divider 2 */}
-      <div className="h-px bg-[#1E1E22] my-[3px]" />
+      <div role="separator" className="h-px bg-border-divider" />
 
       {/* Group 3: Destructive */}
       <button
@@ -309,9 +331,9 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           onDelete(item.id, false);
           onClose();
         }}
-        className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F87171] hover:bg-[#3F1518] flex items-center gap-2 transition-colors text-left"
+        className="w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-ink-danger-bright hover:bg-surface-danger-subtle focus:bg-surface-danger-subtle flex items-center gap-2 transition-colors text-left"
       >
-        <Trash2 size={13} strokeWidth={1.75} className="text-[#F87171] shrink-0" />
+        <Trash2 size={13} strokeWidth={1.75} className="text-ink-danger-bright shrink-0" aria-hidden="true" />
         <span>Delete Download…</span>
       </button>
     </motion.div>

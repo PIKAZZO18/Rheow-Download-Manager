@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { Gauge, X, AlertTriangle, Check } from 'lucide-react';
-import { ModalDialog } from './ui/ModalDialog';
-import { Select } from './ui/Select';
+import React, { useState, useEffect, useRef } from 'react';
+import { AlertTriangle, Check, Gauge } from 'lucide-react';
 import { truncateFileName } from '../utils/format';
+import { Button } from './ui/Button';
+import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
+import { Select } from './ui/Select';
 
 export interface SpeedLimiterSettings {
   speedLimit: number;
@@ -11,7 +12,7 @@ export interface SpeedLimiterSettings {
   enabled: boolean;
 }
 
-interface SpeedLimiterModalProps {
+export interface SpeedLimiterModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApply: (settings: SpeedLimiterSettings, removeLimit?: boolean) => void;
@@ -28,11 +29,9 @@ const SPEED_PRESETS = [
   { label: '5 MB/s', value: 5, unit: 'MBytes/sec' as const },
 ];
 
-/**
- * `SpeedLimiterModal` matching FigCraft `06D` (`R06A_Modals_Add_Setup.png`).
- */
-export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
-  isOpen,
+type SpeedLimiterModalBodyProps = Omit<SpeedLimiterModalProps, 'isOpen'>;
+
+const SpeedLimiterModalBody: React.FC<SpeedLimiterModalBodyProps> = ({
   onClose,
   onApply,
   initialSettings,
@@ -43,14 +42,14 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
     initialSettings?.speedLimit ? String(initialSettings.speedLimit) : '500'
   );
   const [unit, setUnit] = useState<'KBytes/sec' | 'MBytes/sec'>(
-    initialSettings?.unit || 'KBytes/sec'
+    initialSettings?.unit ?? 'KBytes/sec'
   );
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
-    setSpeedLimit(initialSettings?.speedLimit ? String(initialSettings.speedLimit) : '500');
-    setUnit(initialSettings?.unit || 'KBytes/sec');
-  }, [isOpen, initialSettings?.speedLimit, initialSettings?.unit]);
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const numericValue = parseFloat(speedLimit);
   const isValid = !Number.isNaN(numericValue) && numericValue > 0;
@@ -67,45 +66,53 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
     onClose();
   };
 
-  return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="speed-limiter-title" maxWidthClass="w-[470px]">
-      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-7 h-7 rounded-[7px] bg-[#451A03] border border-[#242429] flex items-center justify-center text-[#FBBF24] shrink-0">
-            <Gauge size={14} strokeWidth={1.8} />
-          </span>
-          <h1 id="speed-limiter-title" className="text-[14px] font-semibold text-[#F4F4F5] truncate">
-            {targetFileName
-              ? `Speed Limiter — ${truncateFileName(targetFileName, 28)}`
-              : 'Speed Limiter'}
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D] shrink-0"
-        >
-          <X size={13} />
-        </button>
-      </div>
+  const handleRemoveLimit = () => {
+    onApply(
+      {
+        speedLimit: 0,
+        unit: 'KBytes/sec',
+        alwaysOnStartup: false,
+        enabled: false,
+      },
+      true
+    );
+    onClose();
+  };
 
-      <form onSubmit={handleSubmit}>
-        <div className="p-5 flex flex-col gap-3.5">
-          {/* Maximum Speed Row */}
+  return (
+    <>
+      <ModalHeader
+        title={
+          targetFileName
+            ? `Speed Limiter — ${truncateFileName(targetFileName, 30)}`
+            : 'Speed Limiter'
+        }
+        titleId="speed-limiter-title"
+        icon={<Gauge size={14} strokeWidth={1.8} />}
+        iconTone="amber"
+        onClose={onClose}
+        className="py-[14px]"
+      />
+
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="p-5 flex flex-col gap-[14px]">
           <div className="flex items-center justify-between gap-3">
-            <label htmlFor="speed-limit-input" className="text-[12.5px] font-medium text-[#A1A1AA]">
+            <label
+              htmlFor="speed-limit-input"
+              className="text-[13px] font-medium leading-[18px] text-text-primary"
+            >
               Maximum Speed
             </label>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <input
+                ref={inputRef}
                 id="speed-limit-input"
                 type="number"
                 min={1}
                 step="any"
                 value={speedLimit}
                 onChange={(e) => setSpeedLimit(e.target.value)}
-                className="w-[86px] h-8 px-2.5 rounded-[8px] bg-[#141416] border border-[#3B82F6] font-mono text-[12.5px] text-[#F4F4F5] focus:outline-none"
+                className="w-[88px] h-[34px] px-3 rounded-md bg-bg-canvas border border-accent-primary font-mono text-[12px] text-text-primary focus:outline-none tabular-nums select-text [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
               <Select
                 ariaLabel="Speed unit"
@@ -115,13 +122,12 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
                   { value: 'KBytes/sec' as const, label: 'KB/s' },
                   { value: 'MBytes/sec' as const, label: 'MB/s' },
                 ]}
-                className="h-8 w-[84px]"
+                className="h-[34px] w-[86px]"
                 align="right"
               />
             </div>
           </div>
 
-          {/* Preset Pills (`32561`: solid `#2563EB` active, `#18181B` inactive) */}
           <div className="flex items-center gap-1.5 flex-wrap">
             {SPEED_PRESETS.map((preset) => {
               const active = numericValue === preset.value && unit === preset.unit;
@@ -129,14 +135,15 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
                 <button
                   key={preset.label}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => {
                     setSpeedLimit(String(preset.value));
                     setUnit(preset.unit);
                   }}
-                  className={`h-[25px] px-2.5 rounded-[7px] border font-mono text-[11px] transition-colors ${
+                  className={`h-[25px] px-[9px] rounded-chip border font-mono text-[11px] font-normal inline-flex items-center transition-colors tabular-nums ${
                     active
-                      ? 'bg-[#2563EB] border-[#2563EB] text-white font-medium'
-                      : 'bg-[#18181B] border-[#242429] text-[#A1A1AA] hover:border-[#34343D] hover:text-[#F4F4F5]'
+                      ? 'bg-accent-blue border-transparent text-white'
+                      : 'bg-bg-card border-border-default text-text-secondary hover:border-border-hover hover:text-text-primary'
                   }`}
                 >
                   {preset.label}
@@ -145,56 +152,63 @@ export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({
             })}
           </div>
 
-          {/* Warning Box (`32561` Advisory) */}
-          <div className="rounded-[10px] bg-[#451A03] border border-[#B45309] px-3 py-2.5 flex items-start gap-2.5 text-[12px] text-[#FDE68A]">
-            <AlertTriangle size={14} className="text-[#FBBF24] shrink-0 mt-0.5" />
-            <span>Maintaining at least 64 KB/s helps prevent remote server timeouts.</span>
+          <div className="rounded-[10px] bg-surface-warning-subtle border border-border-warning-subtle p-3 flex items-start gap-2.5 text-[12px] font-medium leading-[16px] text-ink-warning-light min-h-[58px]">
+            <AlertTriangle
+              size={15}
+              strokeWidth={1.8}
+              className="text-ink-warning-bright shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <span className="max-w-[366px]">
+              Maintaining at least 64 KB/s helps prevent remote server timeouts.
+            </span>
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-between gap-2">
+        <ModalFooter align="between">
           <div>
             {hasActiveLimit && (
-              <button
-                type="button"
-                onClick={() => {
-                  onApply(
-                    {
-                      speedLimit: 0,
-                      unit: 'KBytes/sec',
-                      alwaysOnStartup: false,
-                      enabled: false,
-                    },
-                    true
-                  );
-                  onClose();
-                }}
-                className="rheow-btn-danger-soft h-8 px-3 text-[12px] font-medium"
-              >
+              <Button variant="danger" size="md" onClick={handleRemoveLimit} className="px-3">
                 Remove Limit
-              </button>
+              </Button>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
-            >
+          <div className="flex items-center gap-3">
+            <Button variant="ghost" size="md" onClick={onClose} className="px-3">
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
               type="submit"
               disabled={!isValid}
-              className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
+              leftIcon={<Check size={13} strokeWidth={2} aria-hidden="true" />}
             >
-              <Check size={13} />
-              <span>Apply</span>
-            </button>
+              Apply Limit
+            </Button>
           </div>
-        </div>
+        </ModalFooter>
       </form>
+    </>
+  );
+};
+
+/**
+ * `SpeedLimiterModal` matching FigCraft `06D` (`32235`).
+ */
+export const SpeedLimiterModal: React.FC<SpeedLimiterModalProps> = ({ isOpen, ...props }) => {
+  if (!isOpen) return null;
+
+  const resetKey = `${props.targetFileName ?? ''}|${String(props.initialSettings?.speedLimit ?? '')}|${props.initialSettings?.unit ?? ''}|${String(props.hasActiveLimit ?? false)}`;
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={props.onClose}
+      titleId="speed-limiter-title"
+      maxWidthClass="w-[470px]"
+    >
+      <SpeedLimiterModalBody key={resetKey} {...props} />
     </ModalDialog>
   );
 };

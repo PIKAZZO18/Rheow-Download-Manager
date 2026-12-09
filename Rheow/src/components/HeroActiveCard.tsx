@@ -11,21 +11,33 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
+import { getMockScenario } from '../lib/mock-bridge';
 import { formatBytes, formatSpeed } from '../utils/format';
 import { FileTypeBadge } from './ui/FileTypeBadge';
 import { StatusBadge } from './ui/StatusBadge';
-import { springDefault, springSnappy, POPOVER_VARIANTS } from '../utils/motion';
+import { Button } from './ui/Button';
+import {
+  POPOVER_VARIANTS,
+  prefersReducedMotion,
+  resolveMotionTransition,
+  springDefault,
+  springSnappy,
+} from '../utils/motion';
 
 function useFluidSpeed(targetBytesPerSec: number, isActive: boolean): string {
+  const skipSmoothing = prefersReducedMotion() || getMockScenario() !== null;
   const [displaySpeed, setDisplaySpeed] = useState(targetBytesPerSec);
   const currentRef = useRef(targetBytesPerSec);
   const targetRef = useRef(targetBytesPerSec);
 
   useEffect(() => {
-    targetRef.current = isActive ? targetBytesPerSec : 0;
-  }, [targetBytesPerSec, isActive]);
+    const nextTarget = isActive ? targetBytesPerSec : 0;
+    targetRef.current = nextTarget;
+    if (skipSmoothing) {
+      currentRef.current = nextTarget;
+      return;
+    }
 
-  useEffect(() => {
     let rafId = 0;
     const tick = () => {
       const diff = targetRef.current - currentRef.current;
@@ -41,9 +53,9 @@ function useFluidSpeed(targetBytesPerSec: number, isActive: boolean): string {
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [targetBytesPerSec, isActive]);
+  }, [targetBytesPerSec, isActive, skipSmoothing]);
 
-  return formatSpeed(displaySpeed);
+  return formatSpeed(skipSmoothing ? (isActive ? targetBytesPerSec : 0) : displaySpeed);
 }
 
 function extractHost(url: string): string {
@@ -54,7 +66,34 @@ function extractHost(url: string): string {
   }
 }
 
-interface HeroActiveCardProps {
+function formatHeroSizeText(downloaded: number, total: number, compactPair: boolean): string {
+  if (total <= 0) {
+    return `${formatBytes(downloaded)} of Unknown`;
+  }
+  if (!compactPair) {
+    return `${formatBytes(downloaded)} of ${formatBytes(total)}`;
+  }
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let dIdx = 0;
+  let dVal = Math.max(0, downloaded);
+  while (dVal >= 1024 && dIdx < units.length - 1) {
+    dVal /= 1024;
+    dIdx += 1;
+  }
+  let tIdx = 0;
+  let tVal = total;
+  while (tVal >= 1024 && tIdx < units.length - 1) {
+    tVal /= 1024;
+    tIdx += 1;
+  }
+  const fmt = (v: number, i: number) => (i === 0 ? String(Math.round(v)) : v >= 100 ? String(Math.round(v)) : v.toFixed(2));
+  if (dIdx === tIdx && downloaded > 0) {
+    return `${fmt(dVal, dIdx)} / ${fmt(tVal, tIdx)} ${units[tIdx]}`;
+  }
+  return `${formatBytes(downloaded)} / ${formatBytes(total)}`;
+}
+
+export interface HeroActiveCardProps {
   item: DownloadItem | null;
   maxConnections?: number;
   speedLimiterMode?: 'global' | 'per_download';
@@ -69,12 +108,11 @@ interface HeroActiveCardProps {
 }
 
 /**
- * `Rheow / Hero Active Card` matching FigCraft Page 11 (`11_Sec3_Header_Hero_Table.png`)
- * and `WC_01B_Hero_Synced.png`:
- * - `#18181B` surface, `#34343D` hairline border, `r=12px`, `px-[18px] py-4`
- * - 38x38 FileTypeBadge + title/subtitle/multi-segment bar/meta left
- * - `1px x 56px` `#1E1E22` vertical divider
- * - Speed (`16px SemiBold`) + `StatusBadge` + streamlined `[Primary Action]` + `[...]` buttons right
+ * `Rheow / Hero Active Card` matching FigCraft Page 10 & 11 (`22654`, `01B`, `01G`):
+ * - `bg-bg-card border-border-hover rounded-lg px-[18px] py-4`
+ * - `38x38` FileTypeBadge + title/subtitle/8-lane multi-segment bar/meta left
+ * - `1px x 56px` `bg-border-divider` vertical divider
+ * - Speed (`16px SemiBold`) + `StatusBadge` + `[Primary]` (`28x28`) + `[...]` (`28x28`) right
  */
 export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   item,
@@ -84,7 +122,6 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   onPauseToggle,
   onOpenFolder,
   onLimitSpeedClick,
-  onOpenFolderToggle,
   onClose,
   onRefreshLink,
   onCheckResumeSupport,
@@ -105,8 +142,15 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
         setMenuOpen(false);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
     document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [menuOpen]);
 
   if (!item) return null;
@@ -116,15 +160,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   const isPaused = item.status === 'paused';
   const isError = item.status === 'error' || item.status === 'cancelled';
   const progressPercent = Math.round(item.progressPercentage);
-  const host = extractHost(item.url);
-
-  const segmentColor = isCompleted
-    ? 'bg-[#10B981]'
-    : isError
-    ? 'bg-[#EF4444]'
-    : isPaused
-    ? 'bg-[#F59E0B]'
-    : 'bg-[#3B82F6]';
+  const host = item.domain || extractHost(item.url);
 
   const rawSegments = item.segments ?? [];
   const hasRealSegments = rawSegments.length > 0;
@@ -140,15 +176,21 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
         );
         let done = 0;
         let total = 0;
+        let allCompleted = true;
+        let pctSum = 0;
         for (let i = startIdx; i < endIdx; i++) {
           const s = rawSegments[i];
-          done += Math.max(0, s.currentOffset - s.startOffset);
-          total += Math.max(1, s.endOffset - s.startOffset + 1);
+          const span = Math.max(1, s.endOffset - s.startOffset + 1);
+          const segDone = Math.max(0, s.currentOffset - s.startOffset);
+          done += segDone;
+          total += span;
+          if (!s.isCompleted && segDone < span) allCompleted = false;
+          pctSum += s.isCompleted ? 100 : (s.progressPercentage ?? Math.round((segDone / span) * 100));
         }
-        return {
-          index: lane,
-          percent: isCompleted ? 100 : Math.min(100, Math.round((done / Math.max(1, total)) * 100)),
-        };
+        const computedPct = Math.round((done / Math.max(1, total)) * 100);
+        const avgPct = Math.round(pctSum / Math.max(1, endIdx - startIdx));
+        const pct = isCompleted || allCompleted ? 100 : Math.min(100, Math.max(computedPct, avgPct));
+        return { index: lane, percent: pct };
       })
     : Array.from({ length: laneCount }).map((_, idx) => ({
         index: idx,
@@ -156,12 +198,12 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
       }));
 
   const speedTextColor = isCompleted
-    ? 'text-[#34D399]'
+    ? 'text-ink-success-bright'
     : isError
-    ? 'text-[#F87171]'
+    ? 'text-ink-danger-bright'
     : isPaused
-    ? 'text-[#A1A1AA]'
-    : 'text-[#60A5FA]';
+    ? 'text-text-secondary'
+    : 'text-accent-text';
 
   const speedDisplay = isError
     ? '—'
@@ -172,9 +214,11 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
     : fluidSpeedText;
 
   const activeSpeedCapKb =
-    speedLimiterMode === 'global' && globalSpeedLimitKb
+    item.speedLimitKb && item.speedLimitKb > 0
+      ? item.speedLimitKb
+      : speedLimiterMode === 'global' && globalSpeedLimitKb && globalSpeedLimitKb > 0 && getMockScenario() === null
       ? globalSpeedLimitKb
-      : item.speedLimitKb || null;
+      : null;
 
   const handlePrimaryAction = () => {
     if (isCompleted) {
@@ -186,71 +230,102 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
     }
   };
 
+  const primaryActionLabel = isCompleted
+    ? 'Open Containing Folder'
+    : isError
+    ? 'Refresh Download Link'
+    : isDownloading
+    ? 'Pause Download'
+    : 'Resume Download';
+
+  const itemCls =
+    'w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-text-primary hover:bg-bg-hover flex items-center gap-2 transition-colors text-left';
+
   return (
-    <motion.div
-      layout
+    <motion.section
+      aria-label="Active download details"
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={springDefault}
-      className="rheow-card-elevated px-[18px] py-4 flex items-center justify-between gap-0 shrink-0"
+      transition={resolveMotionTransition(springDefault)}
+      className="rheow-card-elevated px-[18px] py-4 flex items-center justify-between gap-0 shrink-0 select-none"
     >
       {/* Left: File Type Badge + Info + Multi-Segment Progress + Meta */}
       <div className="flex items-center gap-[14px] flex-1 min-w-0">
         <FileTypeBadge category={item.category} size="hero" />
 
         <div className="flex flex-col gap-[5px] flex-1 min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 h-[19px]">
             <h2
-              className="text-[14px] font-semibold tracking-[-0.005em] text-[#F4F4F5] truncate"
+              className="text-[14px] leading-[19px] font-semibold tracking-[-0.005em] text-text-primary truncate"
               title={item.fileName}
             >
               {item.fileName}
             </h2>
             {activeSpeedCapKb ? (
-              <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-[#2E1A00] border border-[#D97706]/50 text-[#FBBF24] shrink-0">
-                Cap {activeSpeedCapKb >= 1024 ? `${(activeSpeedCapKb / 1024).toFixed(1)} MB/s` : `${activeSpeedCapKb} KB/s`}
+              <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-[5px] bg-surface-warning-badge border border-status-warning/50 text-ink-warning-bright shrink-0">
+                Cap{' '}
+                {activeSpeedCapKb >= 1024
+                  ? `${(activeSpeedCapKb / 1024).toFixed(1)} MB/s`
+                  : `${activeSpeedCapKb} KB/s`}
               </span>
             ) : null}
           </div>
 
-          <div className="text-[12px] text-[#A1A1AA] truncate">
+          <div className="text-[12px] leading-[17px] h-[17px] text-text-secondary truncate">
             <span>{host}</span>
-            <span className="mx-1.5 text-[#52525B]">·</span>
+            <span aria-hidden="true" className="mx-1.5 text-border-control">·</span>
             <span className="font-mono">
-              {formatBytes(item.downloadedSize)} of{' '}
-              {item.totalSize > 0 ? formatBytes(item.totalSize) : 'Unknown'} ({progressPercent}%)
+              {formatHeroSizeText(item.downloadedSize, item.totalSize, isError)} ({progressPercent}%)
             </span>
           </div>
 
-          {/* Segmented Progress Strip */}
-          <div className="flex items-center gap-1 w-full max-w-[480px] h-1 mt-0.5">
-            {segments.map((seg) => (
-              <div
-                key={seg.index}
-                className="flex-1 h-1 rounded-full bg-[#686873] overflow-hidden"
-              >
+          {/* 8-Lane Segmented Progress Strip (8 x 56x4px) */}
+          <div
+            role="progressbar"
+            aria-label={`Download progress for ${item.fileName}`}
+            aria-valuenow={progressPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="flex items-center gap-1 w-full max-w-[476px] h-1"
+          >
+            {segments.map((seg) => {
+              const fillColor = isError
+                ? 'bg-status-danger'
+                : isPaused
+                ? 'bg-status-warning'
+                : isCompleted || seg.percent >= 100
+                ? 'bg-status-success'
+                : 'bg-accent-primary';
+              return (
                 <div
-                  className={`h-full rounded-full transition-all duration-200 ${segmentColor}`}
-                  style={{ width: `${seg.percent}%` }}
-                />
-              </div>
-            ))}
+                  key={seg.index}
+                  className="flex-1 h-1 rounded-full bg-track overflow-hidden"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${fillColor}`}
+                    style={{ width: `${seg.percent}%` }}
+                  />
+                </div>
+              );
+            })}
           </div>
 
           {/* Contextual Meta Row */}
-          <div className="flex items-center gap-2 text-[12px] leading-tight min-w-0 truncate">
+          <div className="flex items-center gap-2 text-[12px] leading-[16px] h-4 min-w-0 truncate">
             {isError ? (
               <>
-                <span className="font-mono text-[#F87171] truncate">
-                  {item.status === 'cancelled' ? 'Transfer Cancelled' : 'HTTP Link Expired or Failed'}
+                <span className="font-mono text-ink-danger-bright truncate">
+                  {item.status === 'cancelled'
+                    ? 'Transfer Cancelled'
+                    : item.errorMessage || 'HTTP 403 Expired Link'}
                 </span>
                 {onRefreshLink && (
                   <>
-                    <span className="text-[#52525B]">·</span>
+                    <span aria-hidden="true" className="text-border-control">·</span>
                     <button
                       type="button"
                       onClick={() => onRefreshLink(item)}
-                      className="text-[#FBBF24] hover:underline font-medium shrink-0"
+                      className="text-ink-warning-bright hover:underline font-medium shrink-0"
                     >
                       Refresh Link Available
                     </button>
@@ -259,19 +334,21 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
               </>
             ) : isCompleted ? (
               <>
-                <span className="font-mono text-[#8B8B94]">Completed</span>
-                <span className="text-[#52525B]">·</span>
-                <span className="text-[#8B8B94] truncate">Saved to {item.destinationPath}</span>
+                <span className="font-mono text-text-muted">Completed</span>
+                <span aria-hidden="true" className="text-border-control">·</span>
+                <span className="text-text-muted truncate">Saved to {item.destinationPath}</span>
               </>
             ) : (
               <>
-                <span className="font-mono text-[#8B8B94]">
+                <span className="font-mono text-text-muted">
                   {isPaused ? `Paused at ${progressPercent}%` : `ETA: ${item.eta || '--:--'}`}
                 </span>
-                <span className="text-[#52525B]">·</span>
+                <span aria-hidden="true" className="text-border-control">·</span>
                 <span
                   className={
-                    item.supportsRange === false ? 'text-[#FBBF24]' : 'text-[#34D399]'
+                    item.supportsRange === false
+                      ? 'text-ink-warning-bright'
+                      : 'text-ink-success-bright'
                   }
                 >
                   {item.supportsRange === false ? 'Single Stream' : 'Resume Supported'}
@@ -283,9 +360,9 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
       </div>
 
       {/* Vertical Hairline Divider */}
-      <div className="w-px h-14 bg-[#1E1E22] mx-[18px] shrink-0" />
+      <div className="w-px h-14 bg-border-divider mx-[18px] shrink-0" />
 
-      {/* Right: Speed + Status Badge + Streamlined Action Buttons */}
+      {/* Right: Speed + Status Badge + Streamlined 28x28 Action Buttons */}
       <div className="flex items-center gap-4 shrink-0">
         <div className="flex flex-col items-end gap-1.5 min-w-[92px]">
           <span className={`font-mono text-[16px] font-semibold leading-tight ${speedTextColor}`}>
@@ -295,118 +372,97 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
         </div>
 
         <div className="flex items-center gap-3 relative" ref={menuRef}>
-          <button
-            type="button"
+          <Button
+            variant="icon"
+            size="md"
             onClick={handlePrimaryAction}
-            title={
-              isCompleted
-                ? 'Open Folder'
-                : isError
-                ? 'Refresh Download Link'
-                : isDownloading
-                ? 'Pause'
-                : 'Resume'
-            }
-            aria-label={
-              isCompleted
-                ? 'Open Folder'
-                : isError
-                ? 'Refresh Download Link'
-                : isDownloading
-                ? 'Pause'
-                : 'Resume'
-            }
-            className="w-7 h-7 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] hover:bg-[#1F1F24] text-[#F4F4F5] flex items-center justify-center transition-colors"
+            title={primaryActionLabel}
+            aria-label={primaryActionLabel}
           >
             {isCompleted ? (
-              <FolderOpen size={13} strokeWidth={1.8} />
+              <FolderOpen size={13} strokeWidth={1.75} aria-hidden="true" />
             ) : isError ? (
-              <RefreshCw size={13} strokeWidth={1.8} />
+              <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
             ) : isDownloading ? (
-              <Pause size={13} strokeWidth={1.8} />
+              <Pause size={13} strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <Play size={13} strokeWidth={1.8} />
+              <Play size={13} strokeWidth={1.75} aria-hidden="true" />
             )}
-          </button>
+          </Button>
 
-          <button
-            type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            title="More options"
-            aria-label="More options"
-            className="w-7 h-7 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] hover:bg-[#1F1F24] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center transition-colors"
+          <Button
+            variant="icon"
+            size="md"
+            aria-label="More download actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
           >
-            <MoreHorizontal size={14} strokeWidth={1.8} />
-          </button>
+            <MoreHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
+          </Button>
 
           <AnimatePresence>
             {menuOpen && (
               <motion.div
+                role="menu"
+                aria-label="Active download actions"
                 variants={POPOVER_VARIANTS}
                 initial="initial"
                 animate="animate"
                 exit="exit"
-                transition={springSnappy}
+                transition={resolveMotionTransition(springSnappy)}
                 style={{ transformOrigin: 'top right' }}
-                className="rheow-popover-glass absolute right-0 top-9 w-[224px] rounded-[12px] p-[6px] flex flex-col gap-[2px] z-40"
+                className="rheow-popover-glass absolute right-0 top-9 w-[224px] rounded-lg p-[6px] flex flex-col gap-[2px] z-50"
               >
-                {onRefreshLink && (
+                {onRefreshLink && !isCompleted && (
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setMenuOpen(false);
                       onRefreshLink(item);
                     }}
-                    className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#60A5FA] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
+                    className="w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-accent-text hover:bg-bg-hover flex items-center gap-2 transition-colors text-left"
                   >
-                    <RefreshCw size={13} strokeWidth={1.75} className="text-[#60A5FA] shrink-0" />
+                    <RefreshCw size={13} strokeWidth={1.75} className="text-accent-text shrink-0" aria-hidden="true" />
                     <span>Refresh Download Link…</span>
                   </button>
                 )}
+
+                {!isCompleted && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLimitSpeedClick(item);
+                    }}
+                    className={itemCls}
+                  >
+                    <Gauge size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                    <span>Limit Speed…</span>
+                  </button>
+                )}
+
+                <div className="h-px bg-border-divider my-[3px]" />
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onLimitSpeedClick(item);
-                  }}
-                  className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
-                >
-                  <Gauge size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
-                  <span>Limit Speed…</span>
-                </button>
-                <div className="h-px bg-[#1E1E22] my-[3px]" />
-                <button
-                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenFolder(item.destinationPath);
                   }}
-                  className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
+                  className={itemCls}
                 >
-                  <FolderOpen size={13} strokeWidth={1.75} className="text-[#F4F4F5] shrink-0" />
+                  <FolderOpen size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
                   <span>Open Containing Folder</span>
                 </button>
-                {onOpenFolderToggle && (
+
+                {onCheckResumeSupport && !isCompleted && (
                   <button
                     type="button"
-                    onClick={() => {
-                      onOpenFolderToggle(item.id, !item.openFolderOnFinish);
-                    }}
-                    className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center justify-between text-left transition-colors"
-                  >
-                    <span className="flex items-center gap-2">
-                      <CheckCircle2
-                        size={13}
-                        strokeWidth={1.75}
-                        className={item.openFolderOnFinish ? 'text-[#10B981]' : 'text-[#F4F4F5]'}
-                      />
-                      <span>Open folder on finish</span>
-                    </span>
-                  </button>
-                )}
-                {onCheckResumeSupport && (
-                  <button
-                    type="button"
+                    role="menuitem"
                     disabled={isCheckingResume}
                     onClick={async () => {
                       setIsCheckingResume(true);
@@ -417,24 +473,26 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                         setMenuOpen(false);
                       }
                     }}
-                    className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors disabled:opacity-50"
+                    className={`${itemCls} disabled:opacity-50`}
                   >
-                    <RefreshCw size={13} strokeWidth={1.75} className={`text-[#F4F4F5] shrink-0 ${isCheckingResume ? 'animate-spin' : ''}`} />
-                    <span>{isCheckingResume ? 'Checking…' : 'Check Resume Capability'}</span>
+                    <CheckCircle2 size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                    <span>{isCheckingResume ? 'Checking Resume…' : 'Check Resume Support'}</span>
                   </button>
                 )}
+
                 {onClose && (
                   <>
-                    <div className="h-px bg-[#1E1E22] my-[3px]" />
+                    <div className="h-px bg-border-divider my-[3px]" />
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         setMenuOpen(false);
                         onClose();
                       }}
-                      className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] font-normal text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#27272D] flex items-center gap-2 text-left transition-colors"
+                      className={itemCls}
                     >
-                      <X size={13} strokeWidth={1.75} className="shrink-0" />
+                      <X size={13} strokeWidth={1.75} className="text-text-secondary shrink-0" aria-hidden="true" />
                       <span>Hide Inspector</span>
                     </button>
                   </>
@@ -444,6 +502,6 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
           </AnimatePresence>
         </div>
       </div>
-    </motion.div>
+    </motion.section>
   );
 };

@@ -9,9 +9,10 @@ import {
   Trash2,
   Globe,
 } from 'lucide-react';
-import type { ActiveView, StatusViewFilter } from './Sidebar';
+import type { ActiveView, StatusViewFilter } from '../types/settings';
+import { Button } from './ui/Button';
 
-interface HeaderProps {
+export interface HeaderProps {
   activeView: ActiveView;
   statusFilter?: StatusViewFilter;
   visibleCount?: number;
@@ -36,9 +37,9 @@ interface HeaderProps {
 }
 
 /**
- * Floating 54px translucent Apple chrome (`Rheow / Top Header` from FigCraft Page 11):
- * - No left page title; contextual right-aligned 32px action buttons per screen.
- * - Positioned over the workspace so content scrolls smoothly underneath.
+ * Floating 54px translucent Apple chrome (`Rheow / Top Header` from FigCraft Page 10 & 11):
+ * - No left page title; contextual right-aligned 32px action buttons per screen (`gap-3`).
+ * - Positioned over the workspace (`h-[54px] px-6`) so content scrolls cleanly underneath.
  */
 export const Header: React.FC<HeaderProps> = ({
   activeView,
@@ -61,116 +62,122 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="flex items-center gap-3">
         {activeView === 'downloads' && (
           <>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="md"
               onClick={onTogglePauseResumeAll}
-              className="rheow-btn-secondary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={
+                isAllPaused ? (
+                  <Play size={13} strokeWidth={1.8} aria-hidden="true" />
+                ) : (
+                  <Pause size={13} strokeWidth={1.8} aria-hidden="true" />
+                )
+              }
             >
-              {isAllPaused ? <Play size={13} strokeWidth={1.8} /> : <Pause size={13} strokeWidth={1.8} />}
-              <span>{isAllPaused ? 'Resume All' : 'Pause All'}</span>
-            </button>
-            <button
-              type="button"
+              {isAllPaused ? 'Resume All' : 'Pause All'}
+            </Button>
+            <Button
+              variant="ghost"
+              size="md"
               onClick={onAddBatchClick}
-              className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<ListPlus size={13} strokeWidth={1.8} aria-hidden="true" />}
             >
-              <ListPlus size={13} strokeWidth={1.8} />
-              <span>Add Batch</span>
-            </button>
-            <button
-              type="button"
+              Add Batch
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
               onClick={onAddClick}
-              className="rheow-btn-primary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
             >
-              <Plus size={13} strokeWidth={2} />
-              <span>Add Download</span>
-            </button>
+              Add Download
+            </Button>
           </>
         )}
 
         {activeView === 'queues' && (
           <>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="md"
               onClick={onStopAllQueuesClick}
               disabled={!hasActiveQueues}
-              className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+              leftIcon={<Pause size={13} strokeWidth={1.8} aria-hidden="true" />}
             >
-              <Pause size={13} strokeWidth={1.8} />
-              <span>Stop All Queues</span>
-            </button>
-            <button
-              type="button"
+              Stop All Queues
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
               onClick={onNewQueueClick}
-              className="rheow-btn-secondary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
             >
-              <Plus size={13} strokeWidth={2} />
-              <span>New Queue</span>
-            </button>
+              New Queue
+            </Button>
           </>
         )}
 
         {activeView === 'scheduler' && (
           <>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="md"
               onClick={onRunSchedulerNow}
-              className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<Play size={13} strokeWidth={1.8} aria-hidden="true" />}
             >
-              <Play size={13} strokeWidth={1.8} />
-              <span>Run Now</span>
-            </button>
-            <button
-              type="button"
+              Run Now
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
               onClick={onAddClick}
-              className="rheow-btn-primary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
             >
-              <Plus size={13} strokeWidth={2} />
-              <span>New Schedule</span>
-            </button>
+              New Schedule
+            </Button>
           </>
         )}
 
         {activeView === 'grabber' && (
           <>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="md"
               onClick={onClearGrabber}
               disabled={grabberCount === 0}
-              className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+              leftIcon={<Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />}
             >
-              <Trash2 size={13} strokeWidth={1.8} />
-              <span>Clear List</span>
-            </button>
-            <button
-              type="button"
+              Clear List
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
               onClick={onNewGrabClick}
-              className="rheow-btn-secondary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<Globe size={13} strokeWidth={1.8} aria-hidden="true" />}
             >
-              <Globe size={13} strokeWidth={1.8} />
-              <span>New Grab</span>
-            </button>
+              New Grab
+            </Button>
           </>
         )}
 
         {activeView === 'settings' && (
           <>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="md"
               onClick={onResetSettingsDefaults}
-              className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" />}
             >
-              <RotateCcw size={13} strokeWidth={1.8} />
-              <span>Reset Defaults</span>
-            </button>
-            <button
-              type="button"
+              Reset Defaults
+            </Button>
+            <Button
+              variant="secondary"
+              size="md"
               onClick={onOpenAppDataFolder}
-              className="rheow-btn-secondary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+              leftIcon={<FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />}
             >
-              <FolderOpen size={13} strokeWidth={1.8} />
-              <span>Open App Folder</span>
-            </button>
+              Open App Folder
+            </Button>
           </>
         )}
       </div>

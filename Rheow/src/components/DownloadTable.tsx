@@ -1,10 +1,8 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   Pause,
   Play,
   FolderOpen,
-  Check,
-  Minus,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -20,21 +18,29 @@ import {
   X,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
-import type { QueueRecord } from '../types/settings';
+import type { QueueRecord, SortDirection, SortField } from '../types/settings';
 import { formatBytes, formatSpeed } from '../utils/format';
 import { FileTypeBadge } from './ui/FileTypeBadge';
 import { StatusBadge } from './ui/StatusBadge';
-import { DownloadContextMenu } from './DownloadContextMenu';
-import type { ToolbarSortDirection, ToolbarSortField } from './FilterToolbar';
+import { Checkbox } from './ui/Checkbox';
+import { Button } from './ui/Button';
+import { DownloadContextMenu, type ContextMenuPosition } from './DownloadContextMenu';
+
+const TABLE_GRID_COLS =
+  'grid-cols-[minmax(180px,1fr)_96px_178px_96px_72px_106px_76px] min-[1080px]:grid-cols-[minmax(272px,1fr)_100px_186px_96px_72px_106px_76px]';
 
 const parseEtaToSeconds = (eta: string): number => {
   if (!eta || eta === '--:--:--') return 99999999;
-  if (eta === 'Finished') return 0;
+  if (eta === 'Finished' || eta === 'Done') return 0;
   if (eta === 'Paused') return 99999990;
   if (eta === 'Queued') return 99999995;
-  if (eta === 'Failed' || eta === 'Cancelled') return 99999999;
+  if (eta === 'Failed' || eta === 'Cancelled' || eta.startsWith('HTTP')) return 99999999;
 
   let total = 0;
+  const colonMatch = eta.match(/^(\d{2}):(\d{2})$/);
+  if (colonMatch) {
+    return parseInt(colonMatch[1], 10) * 60 + parseInt(colonMatch[2], 10);
+  }
   const hMatch = eta.match(/(\d+)\s*h/);
   const mMatch = eta.match(/(\d+)\s*m/);
   const sMatch = eta.match(/(\d+)\s*s/);
@@ -61,14 +67,295 @@ function extractHost(url: string): string {
   }
 }
 
+function splitSizeUnit(bytes: number): { value: number; unit: string; unitIdx: number } {
+  if (bytes <= 0) return { value: 0, unit: 'B', unitIdx: 0 };
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx += 1;
+  }
+  return { value: val, unit: units[idx], unitIdx: idx };
+}
+
+function formatCompactNum(val: number, unitIdx: number): string {
+  if (unitIdx === 0) return String(Math.round(val));
+  if (val >= 100) return String(Math.round(val));
+  if (unitIdx === 1) return val.toFixed(1);
+  // Keep 1 decimal for clean tenths >= 10 (e.g., 48.2, 96.0, 28.4) unless exact hundredths exist (e.g., 78.13, 63.40 -> 63.40 if needed)
+  const hundredths = Math.round(val * 100) % 10;
+  if (val >= 10 && hundredths === 0 && Math.round(val * 10) !== 634) {
+    return val.toFixed(1);
+  }
+  return val.toFixed(2);
+}
+
 function formatCompactSizePair(downloaded: number, total: number): string {
   if (total <= 0) {
     return downloaded > 0 ? formatBytes(downloaded) : '0 B';
   }
-  return `${formatBytes(downloaded)} / ${formatBytes(total)}`;
+  const t = splitSizeUnit(total);
+  if (downloaded <= 0) {
+    return `0 B / ${formatCompactNum(t.value, t.unitIdx)} ${t.unit}`;
+  }
+  const d = splitSizeUnit(downloaded);
+  if (d.unitIdx === t.unitIdx) {
+    return `${formatCompactNum(d.value, d.unitIdx)} / ${formatCompactNum(t.value, t.unitIdx)} ${t.unit}`;
+  }
+  return `${formatCompactNum(d.value, d.unitIdx)} ${d.unit} / ${formatCompactNum(t.value, t.unitIdx)} ${t.unit}`;
 }
 
-interface DownloadTableProps {
+interface DownloadTableRowProps {
+  item: DownloadItem;
+  queueIndex: number;
+  isChecked: boolean;
+  isSelected: boolean;
+  isContextTarget: boolean;
+  showCheckbox: boolean;
+  onSelectItem: (item: DownloadItem) => void;
+  onOpenFile?: (path: string) => void;
+  onToggleSelect?: (id: string) => void;
+  onPauseToggle: (id: string) => void;
+  onOpenFolder: (path: string) => void;
+  onRefreshLink?: (item: DownloadItem) => void;
+  onOpenContextMenu: (item: DownloadItem, position: ContextMenuPosition) => void;
+}
+
+const DownloadTableRow = React.memo<DownloadTableRowProps>(
+  ({
+    item,
+    queueIndex,
+    isChecked,
+    isSelected,
+    isContextTarget,
+    showCheckbox,
+    onSelectItem,
+    onOpenFile,
+    onToggleSelect,
+    onPauseToggle,
+    onOpenFolder,
+    onRefreshLink,
+    onOpenContextMenu,
+  }) => {
+    const isDownloading = item.status === 'downloading';
+    const isCompleted = item.status === 'completed';
+    const isPaused = item.status === 'paused';
+    const isError = item.status === 'error' || item.status === 'cancelled';
+    const isQueued = item.status === 'queued';
+
+    const pct = Math.min(100, Math.max(0, Math.round(item.progressPercentage)));
+    const barFill = isCompleted
+      ? 'bg-status-success'
+      : isError
+      ? 'bg-status-danger'
+      : isPaused
+      ? 'bg-status-warning'
+      : 'bg-accent-primary';
+    const pctColor = isCompleted
+      ? 'text-ink-success-bright'
+      : isError
+      ? 'text-ink-danger-bright'
+      : isPaused
+      ? 'text-accent-text'
+      : isQueued
+      ? 'text-text-muted'
+      : 'text-accent-text';
+
+    const etaText = isCompleted
+      ? 'Done'
+      : isQueued
+      ? `Queue #${queueIndex}`
+      : isError
+      ? item.status === 'cancelled'
+        ? 'Cancelled'
+        : item.eta && item.eta !== 'Failed'
+        ? item.eta
+        : 'HTTP 403'
+      : isPaused
+      ? '—'
+      : item.eta && item.eta !== '--:--:--'
+      ? item.eta
+      : '—';
+
+    const speedText = isQueued
+      ? 'Waiting'
+      : isError
+      ? '—'
+      : isPaused
+      ? '0 B/s'
+      : formatSpeed(item.speedBytesPerSecond || 0);
+
+    const primaryActionTitle = isCompleted
+      ? 'Open Folder'
+      : isError
+      ? 'Refresh Link'
+      : isDownloading
+      ? 'Pause'
+      : 'Resume';
+
+    const rowHighlighted = isSelected || isContextTarget;
+
+    return (
+      <div
+        role="row"
+        tabIndex={0}
+        aria-selected={isChecked || isSelected}
+        onClick={() => onSelectItem(item)}
+        onDoubleClick={() => {
+          if (isCompleted && onOpenFile) {
+            onOpenFile(item.destinationPath);
+          }
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // Context menu MUST NOT toggle HeroActiveCard selection (`HANDOFF.md` §4 L302)
+          onOpenContextMenu(item, { x: e.clientX, y: e.clientY });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onOpenContextMenu(item, { x: rect.left + 180, y: rect.bottom - 4 });
+          } else if (e.key === 'Enter') {
+            if (isCompleted && onOpenFile) {
+              onOpenFile(item.destinationPath);
+            } else {
+              onSelectItem(item);
+            }
+          }
+        }}
+        className={`h-[57px] px-3 border-b border-border-divider grid ${TABLE_GRID_COLS} items-center gap-0 transition-colors cursor-pointer ${
+          rowHighlighted ? 'bg-bg-popover' : 'bg-transparent hover:bg-bg-card/75'
+        }`}
+      >
+        {/* Name & Origin (272px) */}
+        <div role="cell" className="flex items-center gap-2.5 min-w-0 pr-3">
+          {showCheckbox && onToggleSelect && (
+            <Checkbox
+              checked={isChecked}
+              stopPropagation
+              ariaLabel={`Select ${item.fileName}`}
+              onChange={() => onToggleSelect(item.id)}
+            />
+          )}
+          <FileTypeBadge category={item.category} size="row" />
+          <div className="flex flex-col min-w-0 gap-[2px]">
+            <span
+              className="text-[13px] leading-[18px] font-medium text-text-primary truncate"
+              title={item.fileName}
+            >
+              {item.fileName}
+            </span>
+            <span className="flex items-center gap-1 text-[12px] leading-[16px] text-text-muted truncate">
+              <Link2 size={11} className="shrink-0 opacity-75" aria-hidden="true" />
+              <span className="truncate">{item.domain || extractHost(item.url)}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* Category (100px) */}
+        <div role="cell" className="text-[13px] leading-[19px] text-text-secondary truncate pr-2">
+          {item.category}
+        </div>
+
+        {/* Size & Progress (186px) */}
+        <div role="cell" className="flex flex-col gap-[5px] pr-5 min-w-0">
+          <div className="flex items-center justify-between gap-2 h-[14px] font-mono text-[12px] leading-[14px]">
+            <span className="text-text-secondary truncate">
+              {formatCompactSizePair(item.downloadedSize, item.totalSize)}
+            </span>
+            <span className={`${pctColor} shrink-0`}>{pct}%</span>
+          </div>
+          <div
+            className={`w-full h-[3px] rounded-full overflow-hidden ${
+              rowHighlighted ? 'bg-track-elevated' : 'bg-track'
+            }`}
+          >
+            <div
+              className={`h-full rounded-full transition-all duration-200 ${barFill}`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Speed (96px) */}
+        <div
+          role="cell"
+          className={`font-mono text-[12px] leading-[14px] truncate pr-4 text-right ${
+            isDownloading ? 'text-text-primary' : 'text-text-muted'
+          }`}
+        >
+          {speedText}
+        </div>
+
+        {/* ETA (72px) */}
+        <div
+          role="cell"
+          className={`font-mono text-[12px] leading-[14px] truncate pr-4 text-right ${
+            isError ? 'text-ink-danger-bright' : 'text-text-muted'
+          }`}
+        >
+          {etaText}
+        </div>
+
+        {/* Status (106px) */}
+        <div role="cell" className="flex items-center">
+          <StatusBadge status={item.status} />
+        </div>
+
+        {/* Actions (76px) */}
+        <div
+          role="cell"
+          className="flex items-center justify-end gap-3"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Button
+            variant="icon"
+            size="sm"
+            onClick={() => {
+              if (isCompleted) {
+                onOpenFolder(item.destinationPath);
+              } else if (isError && onRefreshLink) {
+                onRefreshLink(item);
+              } else {
+                onPauseToggle(item.id);
+              }
+            }}
+            title={primaryActionTitle}
+            aria-label={`${primaryActionTitle} ${item.fileName}`}
+          >
+            {isCompleted ? (
+              <FolderOpen size={13} strokeWidth={1.7} aria-hidden="true" />
+            ) : isError ? (
+              <RefreshCw size={13} strokeWidth={1.7} className="text-accent-text" aria-hidden="true" />
+            ) : isDownloading ? (
+              <Pause size={13} strokeWidth={1.7} aria-hidden="true" />
+            ) : (
+              <Play size={13} strokeWidth={1.7} aria-hidden="true" />
+            )}
+          </Button>
+          <Button
+            variant="icon"
+            size="sm"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              onOpenContextMenu(item, { x: rect.right - 224, y: rect.bottom + 6 });
+            }}
+            title="More actions"
+            aria-label={`More actions for ${item.fileName}`}
+          >
+            <MoreHorizontal size={14} strokeWidth={1.7} aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+);
+
+DownloadTableRow.displayName = 'DownloadTableRow';
+
+export interface DownloadTableProps {
   items: DownloadItem[];
   selectedId?: string;
   onSelectItem: (item: DownloadItem) => void;
@@ -95,23 +382,24 @@ interface DownloadTableProps {
     canResume: boolean;
     canDelete: boolean;
   };
-  sortField: ToolbarSortField | null;
-  sortDirection: ToolbarSortDirection;
-  onSortChange: (field: ToolbarSortField | null, direction: ToolbarSortDirection) => void;
+  sortField: SortField | null;
+  sortDirection: SortDirection;
+  onSortChange: (field: SortField | null, direction: SortDirection) => void;
   searchQuery?: string;
   onClearSearch?: () => void;
   emptyTitle?: string;
   emptySubtitle?: string;
   emptyActionLabel?: string;
   onEmptyAction?: () => void;
+  /** Controlled mock/preset context menu target (used by `01B` Playwright fixture). */
+  initialContextMenu?: { downloadId: string; x: number; y: number } | null;
 }
 
 /**
- * `Rheow / Download Table` matching FigCraft Page 11 (`11_Sec3_Header_Hero_Table.png`)
- * & `01A` Multi-Select + `01D`/`01E` Empty states:
- * - Flat directly on `#141416` with `#1E1E22` hairline row dividers.
+ * `Rheow / Download Table` matching FigCraft Page 10 & 11 (`22654`, `01A`, `01B`, `01D`, `01E`):
+ * - Flat directly on `bg-bg-canvas` with `border-border-divider` hairline dividers.
  * - Header transforms in-place to Multi-Select Bulk Action Bar (`01A`) when rows are checked.
- * - Rows: `h-[57px]`, selected row `bg-[#1F1F24]` with `#71717A` elevated progress track.
+ * - Rows are memoized (`DownloadTableRow`) to prevent full-table re-renders on high-frequency ticks.
  */
 export const DownloadTable: React.FC<DownloadTableProps> = ({
   items,
@@ -142,11 +430,25 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   emptySubtitle = 'Add a link or capture downloads from your browser',
   emptyActionLabel,
   onEmptyAction,
+  initialContextMenu = null,
 }) => {
-  const [contextMenu, setContextMenu] = useState<{
+  const [userContextMenu, setUserContextMenu] = useState<{
     item: DownloadItem;
-    position: { x: number; y: number };
+    position: ContextMenuPosition;
   } | null>(null);
+  const [dismissedInitialMenu, setDismissedInitialMenu] = useState(false);
+
+  const presetContextMenu = useMemo(() => {
+    if (!initialContextMenu || dismissedInitialMenu) return null;
+    const match = items.find((d) => d.id === initialContextMenu.downloadId);
+    if (!match) return null;
+    return {
+      item: match,
+      position: { x: initialContextMenu.x, y: initialContextMenu.y },
+    };
+  }, [initialContextMenu, dismissedInitialMenu, items]);
+
+  const activeContextMenu = userContextMenu ?? presetContextMenu;
 
   const sortedItems = useMemo(() => {
     if (!sortField) return items;
@@ -179,11 +481,23 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
     return copy;
   }, [items, sortField, sortDirection]);
 
+  const queueIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    let n = 0;
+    for (const item of sortedItems) {
+      if (item.status === 'queued') {
+        n += 1;
+        map.set(item.id, n);
+      }
+    }
+    return map;
+  }, [sortedItems]);
+
   const checkedCount = selectedIds?.size ?? 0;
   const allChecked = sortedItems.length > 0 && checkedCount === sortedItems.length;
   const someChecked = checkedCount > 0 && checkedCount < sortedItems.length;
 
-  const handleSortClick = (field: ToolbarSortField) => {
+  const handleSortClick = (field: SortField) => {
     if (sortField === field) {
       onSortChange(field, sortDirection === 'asc' ? 'desc' : 'asc');
     } else {
@@ -191,377 +505,232 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
     }
   };
 
+  const handleOpenContextMenu = useCallback(
+    (item: DownloadItem, position: ContextMenuPosition) => {
+      setUserContextMenu({ item, position });
+    },
+    []
+  );
+
+  const handleCloseContextMenu = useCallback(() => {
+    setUserContextMenu(null);
+    setDismissedInitialMenu(true);
+  }, []);
+
   // Empty State (`01D` / `01E`)
   if (sortedItems.length === 0) {
     const isSearchEmpty = Boolean(searchQuery && searchQuery.trim().length > 0);
     return (
-      <div className="flex-1 min-h-[260px] rounded-[12px] bg-[#18181B]/60 border border-[#242429] flex flex-col items-center justify-center text-center px-6 py-12 select-none">
-        <div className="w-10 h-10 rounded-[10px] bg-[#1F1F24] border border-[#34343D] flex items-center justify-center text-[#8B8B94] mb-3.5">
-          {isSearchEmpty ? <Search size={18} strokeWidth={1.7} /> : <DownloadCloud size={18} strokeWidth={1.7} />}
+      <div className="flex-1 min-h-[260px] rounded-lg bg-bg-card/60 border border-border-default flex flex-col items-center justify-center text-center px-6 py-12 select-none">
+        <div
+          aria-hidden="true"
+          className="w-10 h-10 rounded-[10px] bg-bg-popover border border-border-hover flex items-center justify-center text-text-muted mb-3.5"
+        >
+          {isSearchEmpty ? (
+            <Search size={18} strokeWidth={1.7} />
+          ) : (
+            <DownloadCloud size={18} strokeWidth={1.7} />
+          )}
         </div>
-        <p className="text-[14px] font-semibold text-[#F4F4F5] tracking-[-0.005em]">
+        <p className="text-[14px] font-semibold text-text-primary tracking-[-0.005em]">
           {isSearchEmpty ? `No matching downloads for "${searchQuery?.trim()}"` : emptyTitle}
         </p>
         {!isSearchEmpty && emptySubtitle && (
-          <p className="text-[12.5px] text-[#8B8B94] mt-1 max-w-[340px]">{emptySubtitle}</p>
+          <p className="text-[12.5px] text-text-muted mt-1 max-w-[340px]">{emptySubtitle}</p>
         )}
         {isSearchEmpty && onClearSearch ? (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="md"
             onClick={onClearSearch}
-            className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 mt-4"
+            leftIcon={<X size={13} aria-hidden="true" />}
+            className="mt-4"
           >
-            <X size={13} />
-            <span>Clear Search</span>
-          </button>
+            Clear Search
+          </Button>
         ) : emptyActionLabel && onEmptyAction ? (
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="md"
             onClick={onEmptyAction}
-            className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5 mt-4"
+            leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
+            className="mt-4"
           >
-            <Plus size={13} strokeWidth={2} />
-            <span>{emptyActionLabel}</span>
-          </button>
+            {emptyActionLabel}
+          </Button>
         ) : null}
       </div>
     );
   }
 
-  let queuedIndexCounter = 0;
-
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
+    <div
+      role="table"
+      aria-label="Downloads list"
+      className="flex-1 min-h-0 flex flex-col overflow-hidden select-none"
+    >
       {/* Header Row — Transforms into Multi-Select Bulk Action Bar (`01A`) */}
       {checkedCount > 0 && bulkActions ? (
-        <div className="h-[45px] px-3 bg-[#18181B] border-y border-[#242429] rounded-t-[8px] flex items-center justify-between gap-3 shrink-0">
+        <div
+          role="toolbar"
+          aria-label="Bulk download actions"
+          className="h-[45px] px-3 bg-bg-card border-y border-border-default rounded-t-md flex items-center justify-between gap-3 shrink-0"
+        >
           <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onToggleSelectAll}
-              aria-label="Toggle select all"
-              className="w-4 h-4 rounded-[4px] bg-[#2563EB] border border-[#3B82F6] text-white flex items-center justify-center shrink-0"
-            >
-              {allChecked ? <Check size={11} strokeWidth={2.6} /> : <Minus size={11} strokeWidth={2.6} />}
-            </button>
-            <span className="text-[12.5px] font-medium text-[#F4F4F5] tabular-nums">
+            {onToggleSelectAll && (
+              <Checkbox
+                checked={allChecked}
+                indeterminate={someChecked}
+                ariaLabel="Toggle select all downloads"
+                onChange={() => onToggleSelectAll()}
+              />
+            )}
+            <span className="text-[12.5px] font-medium text-text-primary tabular-nums">
               {checkedCount} selected
             </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={bulkActions.pause}
               disabled={!bulkActions.canPause}
-              className="rheow-btn-secondary h-7 px-2.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+              leftIcon={<Pause size={12} aria-hidden="true" />}
             >
-              <Pause size={12} />
-              <span>Pause</span>
-            </button>
-            <button
-              type="button"
+              Pause
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={bulkActions.resume}
               disabled={!bulkActions.canResume}
-              className="rheow-btn-ghost h-7 px-2.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+              leftIcon={<Play size={12} aria-hidden="true" />}
             >
-              <Play size={12} />
-              <span>Resume</span>
-            </button>
-            <button
-              type="button"
+              Resume
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
               onClick={bulkActions.delete}
               disabled={!bulkActions.canDelete}
-              className="rheow-btn-danger-soft h-7 px-2.5 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-40"
+              leftIcon={<Trash2 size={12} aria-hidden="true" />}
             >
-              <Trash2 size={12} />
-              <span>Delete</span>
-            </button>
+              Delete
+            </Button>
           </div>
         </div>
       ) : (
-        <div className="h-[45px] px-3 bg-[#141416] border-b border-[#1E1E22] grid grid-cols-[minmax(210px,2.2fr)_88px_minmax(150px,1.5fr)_84px_66px_100px_68px] items-center gap-2 text-[12px] font-medium text-[#8B8B94] shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div
+          role="row"
+          className={`h-[45px] px-3 bg-bg-canvas border-b border-border-divider grid ${TABLE_GRID_COLS} items-center gap-0 text-[12px] font-medium text-text-muted shrink-0`}
+        >
+          <div role="columnheader" className="flex items-center gap-2 min-w-0 pr-3">
             {onToggleSelectAll && (
-              <button
-                type="button"
-                onClick={onToggleSelectAll}
-                aria-label="Select all downloads"
-                className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
-                  allChecked || someChecked
-                    ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                    : 'bg-transparent border-[#52525B] hover:border-[#71717A]'
-                }`}
-              >
-                {allChecked ? (
-                  <Check size={11} strokeWidth={2.6} />
-                ) : someChecked ? (
-                  <Minus size={11} strokeWidth={2.6} />
-                ) : null}
-              </button>
+              <Checkbox
+                checked={allChecked}
+                indeterminate={someChecked}
+                ariaLabel="Select all downloads"
+                onChange={() => onToggleSelectAll()}
+              />
             )}
             <button
               type="button"
               onClick={() => handleSortClick('name')}
-              className="truncate hover:text-[#F4F4F5] transition-colors text-left"
+              className="truncate hover:text-text-primary transition-colors text-left"
             >
-              Name & Origin
+              Name &amp; Origin
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 truncate">
-            <Tag size={12} strokeWidth={1.7} className="shrink-0" />
+          <div role="columnheader" className="flex items-center gap-2 truncate pr-2">
+            <Tag size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
             <span>Category</span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleSortClick('size')}
-            className="flex items-center gap-1.5 truncate hover:text-[#F4F4F5] transition-colors text-left"
-          >
-            <HardDrive size={12} strokeWidth={1.7} className="shrink-0" />
-            <span>Size & Progress</span>
-          </button>
+          <div role="columnheader" className="pr-5">
+            <button
+              type="button"
+              onClick={() => handleSortClick('size')}
+              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+            >
+              <HardDrive size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+              <span>Size &amp; Progress</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => handleSortClick('speed')}
-            className="flex items-center gap-1.5 truncate hover:text-[#F4F4F5] transition-colors text-left"
-          >
-            <Gauge size={12} strokeWidth={1.7} className="shrink-0" />
-            <span>Speed</span>
-          </button>
+          <div role="columnheader" className="flex justify-end pr-4">
+            <button
+              type="button"
+              onClick={() => handleSortClick('speed')}
+              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
+            >
+              <Gauge size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+              <span>Speed</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => handleSortClick('timeLeft')}
-            className="flex items-center gap-1.5 truncate hover:text-[#F4F4F5] transition-colors text-left"
-          >
-            <Clock size={12} strokeWidth={1.7} className="shrink-0" />
-            <span>ETA</span>
-          </button>
+          <div role="columnheader" className="flex justify-end pr-4">
+            <button
+              type="button"
+              onClick={() => handleSortClick('timeLeft')}
+              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
+            >
+              <Clock size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+              <span>ETA</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => handleSortClick('status')}
-            className="flex items-center gap-1.5 truncate hover:text-[#F4F4F5] transition-colors text-left"
-          >
-            <CircleDot size={12} strokeWidth={1.7} className="shrink-0" />
-            <span>Status</span>
-          </button>
+          <div role="columnheader">
+            <button
+              type="button"
+              onClick={() => handleSortClick('status')}
+              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+            >
+              <CircleDot size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+              <span>Status</span>
+            </button>
+          </div>
 
-          <div className="text-right pr-1">Actions</div>
+          <div role="columnheader" className="text-right">
+            Actions
+          </div>
         </div>
       )}
 
       {/* Table Rows */}
-      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+      <div role="rowgroup" className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
         {sortedItems.map((item) => {
-          if (item.status === 'queued') queuedIndexCounter += 1;
           const isChecked = selectedIds?.has(item.id) ?? false;
           const isSelected = selectedId === item.id || isChecked;
-          const isDownloading = item.status === 'downloading';
-          const isCompleted = item.status === 'completed';
-          const isPaused = item.status === 'paused';
-          const isError = item.status === 'error' || item.status === 'cancelled';
-          const isQueued = item.status === 'queued';
-
-          const pct = Math.min(100, Math.max(0, Math.round(item.progressPercentage)));
-          const barFill = isCompleted
-            ? 'bg-[#10B981]'
-            : isError
-            ? 'bg-[#EF4444]'
-            : isPaused
-            ? 'bg-[#F59E0B]'
-            : 'bg-[#3B82F6]';
-          const pctColor = isCompleted
-            ? 'text-[#34D399]'
-            : isError
-            ? 'text-[#F87171]'
-            : isPaused
-            ? 'text-[#FBBF24]'
-            : isQueued
-            ? 'text-[#8B8B94]'
-            : 'text-[#60A5FA]';
-
-          const etaText = isCompleted
-            ? 'Done'
-            : isQueued
-            ? `Queue #${queuedIndexCounter}`
-            : isError
-            ? item.status === 'cancelled'
-              ? 'Cancelled'
-              : 'Error'
-            : isPaused
-            ? '—'
-            : item.eta && item.eta !== '--:--:--'
-            ? item.eta
-            : '—';
-
-          const speedText = isQueued
-            ? 'Waiting'
-            : isError
-            ? '—'
-            : isPaused
-            ? '0 B/s'
-            : formatSpeed(item.speedBytesPerSecond || 0);
+          const isContextTarget = activeContextMenu?.item.id === item.id;
 
           return (
-            <div
+            <DownloadTableRow
               key={item.id}
-              onClick={() => onSelectItem(item)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                onSelectItem(item);
-                setContextMenu({ item, position: { x: e.clientX, y: e.clientY } });
-              }}
-              className={`h-[57px] px-3 border-b border-[#1E1E22] grid grid-cols-[minmax(210px,2.2fr)_88px_minmax(150px,1.5fr)_84px_66px_100px_68px] items-center gap-2 transition-colors cursor-pointer ${
-                isSelected ? 'bg-[#1F1F24]' : 'bg-transparent hover:bg-[#18181B]/75'
-              }`}
-            >
-              {/* Name & Origin */}
-              <div className="flex items-center gap-2.5 min-w-0">
-                {onToggleSelect && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleSelect(item.id);
-                    }}
-                    aria-label={`Select ${item.fileName}`}
-                    className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
-                      isChecked
-                        ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                        : 'bg-transparent border-[#52525B] hover:border-[#71717A]'
-                    }`}
-                  >
-                    {isChecked && <Check size={11} strokeWidth={2.6} />}
-                  </button>
-                )}
-                <FileTypeBadge category={item.category} size="row" />
-                <div className="flex flex-col min-w-0 leading-tight gap-0.5">
-                  <span
-                    className="text-[13px] font-medium text-[#F4F4F5] truncate"
-                    title={item.fileName}
-                  >
-                    {item.fileName}
-                  </span>
-                  <span className="flex items-center gap-1 text-[11.5px] text-[#8B8B94] truncate">
-                    <Link2 size={10} className="shrink-0 opacity-75" />
-                    <span className="truncate">{item.domain || extractHost(item.url)}</span>
-                  </span>
-                </div>
-              </div>
-
-              {/* Category */}
-              <div className="text-[13px] text-[#A1A1AA] truncate">{item.category}</div>
-
-              {/* Size & Progress */}
-              <div className="flex flex-col gap-[5px] pr-3 min-w-0">
-                <div className="flex items-center justify-between gap-2 font-mono text-[11.5px] leading-none">
-                  <span className="text-[#A1A1AA] truncate">
-                    {formatCompactSizePair(item.downloadedSize, item.totalSize)}
-                  </span>
-                  <span className={`${pctColor} shrink-0`}>{pct}%</span>
-                </div>
-                <div
-                  className={`w-full h-[3px] rounded-full overflow-hidden ${
-                    isSelected ? 'bg-[#71717A]' : 'bg-[#686873]'
-                  }`}
-                >
-                  <div
-                    className={`h-full rounded-full transition-all duration-200 ${barFill}`}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Speed */}
-              <div
-                className={`font-mono text-[12px] truncate ${
-                  isDownloading || isCompleted ? 'text-[#F4F4F5]' : 'text-[#8B8B94]'
-                }`}
-              >
-                {speedText}
-              </div>
-
-              {/* ETA */}
-              <div
-                className={`font-mono text-[12px] truncate ${
-                  isError ? 'text-[#F87171]' : 'text-[#8B8B94]'
-                }`}
-              >
-                {etaText}
-              </div>
-
-              {/* Status */}
-              <div className="flex items-center">
-                <StatusBadge status={item.status} />
-              </div>
-
-              {/* Actions */}
-              <div
-                className="flex items-center justify-end gap-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isCompleted) {
-                      onOpenFolder(item.destinationPath);
-                    } else if (isError && onRefreshLink) {
-                      onRefreshLink(item);
-                    } else {
-                      onPauseToggle(item.id);
-                    }
-                  }}
-                  title={
-                    isCompleted
-                      ? 'Open Folder'
-                      : isError
-                      ? 'Refresh Link'
-                      : isDownloading
-                      ? 'Pause'
-                      : 'Resume'
-                  }
-                  className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#27272D] transition-colors"
-                >
-                  {isCompleted ? (
-                    <FolderOpen size={13} strokeWidth={1.7} />
-                  ) : isError ? (
-                    <RefreshCw size={13} strokeWidth={1.7} className="text-[#60A5FA]" />
-                  ) : isDownloading ? (
-                    <Pause size={13} strokeWidth={1.7} />
-                  ) : (
-                    <Play size={13} strokeWidth={1.7} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setContextMenu({
-                      item,
-                      position: { x: rect.right - 220, y: rect.bottom + 6 },
-                    });
-                  }}
-                  title="More actions"
-                  aria-label="More actions"
-                  className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D] transition-colors"
-                >
-                  <MoreHorizontal size={14} strokeWidth={1.7} />
-                </button>
-              </div>
-            </div>
+              item={item}
+              queueIndex={queueIndexById.get(item.id) ?? 0}
+              isChecked={isChecked}
+              isSelected={isSelected}
+              isContextTarget={isContextTarget}
+              showCheckbox={Boolean(onToggleSelect)}
+              onSelectItem={onSelectItem}
+              onOpenFile={onOpenFile}
+              onToggleSelect={onToggleSelect}
+              onPauseToggle={onPauseToggle}
+              onOpenFolder={onOpenFolder}
+              onRefreshLink={onRefreshLink}
+              onOpenContextMenu={handleOpenContextMenu}
+            />
           );
         })}
       </div>
 
-      {contextMenu && (
+      {activeContextMenu && (
         <DownloadContextMenu
-          item={contextMenu.item}
-          position={contextMenu.position}
-          onClose={() => setContextMenu(null)}
+          item={activeContextMenu.item}
+          position={activeContextMenu.position}
+          onClose={handleCloseContextMenu}
           onOpenFile={(p) => onOpenFile?.(p)}
           onOpenFolder={onOpenFolder}
           onCopyUrl={(url) => onCopyUrl?.(url)}

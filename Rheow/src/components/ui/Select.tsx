@@ -1,14 +1,14 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useId } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Check } from 'lucide-react';
-import { springSnappy, POPOVER_VARIANTS } from '../../utils/motion';
+import { POPOVER_VARIANTS, resolveMotionTransition, springSnappy } from '../../utils/motion';
 
 export interface SelectOption<T extends string | number = string> {
   value: T;
   label: string;
 }
 
-interface SelectProps<T extends string | number = string> {
+export interface SelectProps<T extends string | number = string> {
   value: T;
   options: Array<SelectOption<T>>;
   onChange: (value: T) => void;
@@ -20,9 +20,10 @@ interface SelectProps<T extends string | number = string> {
 }
 
 /**
- * Custom Mintify Bites Select matching FigCraft (`26997`, `29361`, `40213`, `31742`):
- * - `bg-[#141416] border-[#71717A] rounded-[8px]` trigger with centered label & `12px #8B8B94` chevron
- * - `.rheow-popover-glass` dropdown with `h-[30px]` rows (eliminates Windows native `<select>` quirks)
+ * Custom Mintify Bites Select matching FigCraft (`02A`, `04A`, `05A`, `06B`):
+ * - `bg-bg-canvas border-border-input rounded-md` trigger with centered label & `12px` chevron
+ * - `.rheow-popover-glass` dropdown with `h-[30px]` rows (eliminates Windows native `<select>`)
+ * - Full keyboard navigation (ArrowUp/Down/Home/End/Enter/Space/Escape) & ARIA combobox semantics
  */
 export function Select<T extends string | number = string>({
   value,
@@ -35,17 +36,33 @@ export function Select<T extends string | number = string>({
   align = 'left',
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listboxId = useId();
+
+  const selectedIndex = options.findIndex((o) => o.value === value);
+  const current = options[selectedIndex] ?? options[0];
+
+  const openMenu = () => {
+    setHighlightedIndex(selectedIndex >= 0 ? selectedIndex : 0);
+    setOpen(true);
+  };
 
   useEffect(() => {
     if (!open) return;
+
     const onPointerDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -55,27 +72,75 @@ export function Select<T extends string | number = string>({
     };
   }, [open]);
 
-  const current = options.find((o) => o.value === value) ?? options[0];
+  const commitIndex = (idx: number) => {
+    const opt = options[idx];
+    if (!opt) return;
+    onChange(opt.value);
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (disabled || options.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!open) {
+        openMenu();
+      } else {
+        setHighlightedIndex((prev) => (prev + 1) % options.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) {
+        openMenu();
+      } else {
+        setHighlightedIndex((prev) => (prev - 1 + options.length) % options.length);
+      }
+    } else if (e.key === 'Home' && open) {
+      e.preventDefault();
+      setHighlightedIndex(0);
+    } else if (e.key === 'End' && open) {
+      e.preventDefault();
+      setHighlightedIndex(options.length - 1);
+    } else if ((e.key === 'Enter' || e.key === ' ') && open) {
+      e.preventDefault();
+      if (highlightedIndex >= 0) commitIndex(highlightedIndex);
+    }
+  };
+
+  const activeOptionId =
+    open && highlightedIndex >= 0 ? `${listboxId}-opt-${highlightedIndex}` : undefined;
 
   return (
     <div ref={rootRef} className="relative inline-flex shrink-0">
       <button
+        ref={triggerRef}
         id={id}
         type="button"
         role="combobox"
+        aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={activeOptionId}
         aria-label={ariaLabel}
         disabled={disabled}
-        onClick={() => !disabled && setOpen((v) => !v)}
-        className={`pl-3 pr-2.5 rounded-[8px] bg-[#141416] border ${
-          open ? 'border-[#3B82F6]' : 'border-[#71717A] hover:border-[#A1A1AA]'
-        } text-[12px] font-normal text-[#F4F4F5] flex items-center justify-between gap-2.5 transition-colors whitespace-nowrap disabled:opacity-45 ${className}`}
+        onClick={() => {
+          if (disabled) return;
+          if (open) setOpen(false);
+          else openMenu();
+        }}
+        onKeyDown={handleTriggerKeyDown}
+        className={`pl-3 pr-2.5 rounded-md bg-bg-canvas border ${
+          open ? 'border-accent-primary' : 'border-border-input hover:border-text-secondary'
+        } text-[12px] font-normal text-text-primary flex items-center justify-between gap-2.5 transition-colors whitespace-nowrap select-none disabled:opacity-45 ${className}`}
       >
         <span className="truncate">{current?.label ?? String(value)}</span>
         <ChevronDown
           size={12}
           strokeWidth={1.8}
-          className={`text-[#8B8B94] shrink-0 transition-transform duration-150 ${
+          aria-hidden="true"
+          className={`text-text-muted shrink-0 transition-transform duration-150 ${
             open ? 'rotate-180' : ''
           }`}
         />
@@ -84,37 +149,41 @@ export function Select<T extends string | number = string>({
       <AnimatePresence>
         {open && !disabled && (
           <motion.div
+            id={listboxId}
             role="listbox"
+            aria-label={ariaLabel}
             variants={POPOVER_VARIANTS}
             initial="initial"
             animate="animate"
             exit="exit"
-            transition={springSnappy}
+            transition={resolveMotionTransition(springSnappy)}
             style={{ transformOrigin: align === 'right' ? 'top right' : 'top left' }}
             className={`rheow-popover-glass absolute top-[calc(100%+6px)] ${
               align === 'right' ? 'right-0' : 'left-0'
-            } min-w-full w-max max-h-[220px] overflow-y-auto custom-scrollbar rounded-[10px] p-[5px] flex flex-col gap-[2px] z-50`}
+            } min-w-full w-max max-h-[220px] overflow-y-auto custom-scrollbar rounded-popover p-[5px] flex flex-col gap-[2px] z-50`}
           >
-            {options.map((opt) => {
+            {options.map((opt, idx) => {
               const selected = opt.value === value;
+              const highlighted = idx === highlightedIndex;
               return (
                 <button
                   key={String(opt.value)}
+                  id={`${listboxId}-opt-${idx}`}
                   type="button"
                   role="option"
                   aria-selected={selected}
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
-                  className={`w-full h-[30px] px-2.5 rounded-[6px] text-[12px] flex items-center justify-between gap-4 transition-colors text-left whitespace-nowrap ${
-                    selected
-                      ? 'bg-[#27272D] text-[#F4F4F5] font-medium'
-                      : 'text-[#F4F4F5] font-normal hover:bg-[#27272D]/70'
+                  onMouseEnter={() => setHighlightedIndex(idx)}
+                  onClick={() => commitIndex(idx)}
+                  className={`w-full h-[30px] px-2.5 rounded-sm text-[12px] flex items-center justify-between gap-4 transition-colors text-left whitespace-nowrap select-none ${
+                    selected || highlighted
+                      ? 'bg-bg-hover text-text-primary font-medium'
+                      : 'text-text-primary font-normal hover:bg-bg-hover/70'
                   }`}
                 >
                   <span>{opt.label}</span>
-                  {selected && <Check size={12} className="text-[#60A5FA] shrink-0" />}
+                  {selected && (
+                    <Check size={12} strokeWidth={2.2} className="text-accent-text shrink-0" aria-hidden="true" />
+                  )}
                 </button>
               );
             })}

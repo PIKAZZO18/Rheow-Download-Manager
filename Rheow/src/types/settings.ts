@@ -23,6 +23,7 @@ export const DEFAULT_CATEGORY_SUBFOLDERS: Record<CategorySubfolderKey, string> =
 export type SpeedLimiterMode = 'per_download' | 'global';
 export type SegmentationMode = 'dynamic' | 'fixed';
 
+/** Matches Rust `settings::EngineSettings` (`#[serde(rename_all = "camelCase")]`). */
 export interface RheowSettings {
   maxConnections: number; // 1, 2, 4, 8, 16, 24, 32
   connectionSpeedPreset: ConnectionSpeedPreset;
@@ -48,8 +49,15 @@ export interface RheowSettings {
   validateResumeHeaders: boolean;
 }
 
+/** Return shape of Rust `load_settings` (`LoadedSettings`). */
+export interface LoadedSettings {
+  settings: RheowSettings;
+  stored: boolean;
+}
+
 export type SchedulerActionOnFinish = 'none' | 'shutdown' | 'sleep' | 'quit';
 
+/** Matches Rust `settings::SchedulerSettings` (`#[serde(rename_all = "camelCase")]`). */
 export interface SchedulerSettings {
   enabled: boolean;
   startTime: string; // "HH:MM" e.g. "02:00"
@@ -70,22 +78,116 @@ export const DEFAULT_SCHEDULER_SETTINGS: SchedulerSettings = {
   targetQueueId: 'main',
 };
 
+export type QueueDownloadOrder = 'fifo' | 'smallest';
+
+/** Matches Rust `db::QueueRecord` (`#[serde(rename_all = "camelCase")]`). */
 export interface QueueRecord {
   id: string;
   name: string;
   maxConcurrent: number;
   autoStart: boolean;
-  downloadOrder: 'fifo' | 'smallest';
+  downloadOrder: QueueDownloadOrder;
   isRunning: boolean;
   createdAt: string;
 }
 
+/** Matches Rust `QueueDetails` (`#[serde(rename_all = "camelCase")]`). */
 export interface QueueDetails {
   isRunning: boolean;
   activeCount: number;
   queuedCount: number;
   maxConcurrent: number;
 }
+
+/** Arguments for Rust `create_queue`. */
+export interface CreateQueueParams {
+  name: string;
+  maxConcurrent: number;
+  autoStart: boolean;
+  downloadOrder: QueueDownloadOrder;
+}
+
+/** Arguments for Rust `update_queue`. */
+export interface UpdateQueueParams {
+  id: string;
+  name?: string | null;
+  maxConcurrent?: number | null;
+  autoStart?: boolean | null;
+  downloadOrder?: QueueDownloadOrder | null;
+}
+
+/** Exact snake_case serde DTO from Rust `server::BridgeLastRequest`. */
+export interface BridgeLastRequest {
+  method: string;
+  path: string;
+  at: string;
+}
+
+/** Exact snake_case serde DTO from Rust `server::BridgeStatus`. */
+export interface BridgeStatus {
+  running: boolean;
+  host: string;
+  port: number;
+  endpoint: string;
+  request_count: number;
+  extension_connected: boolean;
+  last_request: BridgeLastRequest | null;
+}
+
+/** Exact snake_case serde DTO from Rust `get_browser_integration_status`. */
+export interface BrowserIntegrationStatus {
+  bridge: BridgeStatus;
+  extension_path: string | null;
+  extension_setup_path: string | null;
+  extension_version: string | null;
+}
+
+/** Exact snake_case serde DTO from Rust `prepare_browser_extension` / `open_extension_folder`. */
+export interface ExtensionSetupInfo {
+  path: string;
+  version: string | null;
+  copied: boolean;
+}
+
+/** Exact snake_case serde DTO from Rust `detect_browser_for_extension` / `open_browser_for_extension`. */
+export interface BrowserLaunchInfo {
+  browser: string;
+  extensions_url: string;
+}
+
+/** Payload emitted by Rust `queue-status-changed` event. */
+export interface QueueStatusChangedPayload {
+  queueId?: string;
+  isRunning?: boolean;
+  maxConcurrent?: number;
+  queuedCount?: number;
+}
+
+/** Payload emitted by Rust `scheduler-event` event. */
+export interface SchedulerEventPayload {
+  type: 'started' | 'stopped' | 'all_completed' | string;
+  time: string;
+  message: string;
+}
+
+/** Payload emitted by Rust `scheduler-post-finish-countdown` event. */
+export interface SchedulerPostFinishCountdownPayload {
+  action: SchedulerActionOnFinish;
+  seconds: number;
+}
+
+export type ActiveView = 'downloads' | 'queues' | 'scheduler' | 'grabber' | 'settings';
+export type StatusViewFilter = 'all' | 'downloading' | 'completed' | 'paused' | 'queued';
+export type SortField =
+  | 'speed'
+  | 'name'
+  | 'size'
+  | 'progress'
+  | 'date'
+  | 'status'
+  | 'timeLeft'
+  | 'createdAt';
+export type SortDirection = 'asc' | 'desc';
 
 export const DEFAULT_SETTINGS: RheowSettings = {
   maxConnections: 8,
@@ -115,7 +217,8 @@ export const CONNECTION_COUNT_OPTIONS = [1, 2, 4, 8, 16, 24, 32] as const;
 export function withSettingsDefaults(
   partial?: Partial<RheowSettings> | null
 ): RheowSettings {
-  let defaultDownloadPath = partial?.defaultDownloadPath?.trim() ?? DEFAULT_SETTINGS.defaultDownloadPath;
+  let defaultDownloadPath =
+    partial?.defaultDownloadPath?.trim() ?? DEFAULT_SETTINGS.defaultDownloadPath;
   if (defaultDownloadPath.toLowerCase() === 'c:\\downloads') {
     defaultDownloadPath = '';
   }

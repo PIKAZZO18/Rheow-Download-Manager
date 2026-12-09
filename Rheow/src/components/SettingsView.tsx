@@ -1,46 +1,53 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  FolderOpen,
-  RefreshCw,
+  Bell,
   ChevronRight,
+  Clock,
+  Cpu,
   ExternalLink,
-  Zap,
-  SlidersHorizontal,
-  Gauge,
-  Power,
   Folder,
+  FolderOpen,
+  Gauge,
+  Globe,
+  HardDrive,
+  Lock,
   Minimize2,
   Monitor,
-  Bell,
-  Trash2,
+  Power,
   Radio,
-  Globe,
-  Cpu,
-  Clock,
+  RefreshCw,
   RotateCw,
-  HardDrive,
   ShieldCheck,
-  Lock,
+  SlidersHorizontal,
+  Trash2,
+  Zap,
 } from 'lucide-react';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { invoke } from '@tauri-apps/api/core';
 import {
-  type RheowSettings,
-  type CategorySubfolderKey,
+  getBrowserIntegrationStatus,
+  openExtensionFolder,
+  openFolder,
+  pickDestinationFolder,
+  prepareBrowserExtension,
+} from '../lib/native-bridge';
+import {
   CATEGORY_SUBFOLDER_KEYS,
-  DEFAULT_CATEGORY_SUBFOLDERS,
   CONNECTION_COUNT_OPTIONS,
+  DEFAULT_CATEGORY_SUBFOLDERS,
+  type BrowserIntegrationStatus,
+  type CategorySubfolderKey,
+  type RheowSettings,
 } from '../types/settings';
 import type { UpdateState, UpdaterSettings } from '../types/updater';
+import { resolveMotionTransition, springDefault } from '../utils/motion';
 import { UpdatesTab } from './UpdatesTab';
-import { Switch } from './ui/Switch';
+import { Button } from './ui/Button';
 import { FileTypeBadge } from './ui/FileTypeBadge';
-import { StatusBadge } from './ui/StatusBadge';
 import { Select } from './ui/Select';
-import { springDefault } from '../utils/motion';
+import { StatusBadge } from './ui/StatusBadge';
+import { Switch } from './ui/Switch';
 
-interface SettingsViewProps {
+export interface SettingsViewProps {
   settings: RheowSettings;
   onSave: (newSettings: RheowSettings) => Promise<void>;
   onOpenBrowserSetup: () => void;
@@ -50,21 +57,19 @@ interface SettingsViewProps {
   onInstallUpdate: () => void;
   onSaveUpdaterSettings: (settings: UpdaterSettings) => Promise<void>;
   onViewCurrentNotes: () => void;
-}
-
-interface BridgeStatus {
-  running: boolean;
-  port: number;
-  host: string;
-  extension_connected: boolean;
-  last_extension_seen: string | null;
-}
-
-interface BrowserIntegrationStatus {
-  bridge: BridgeStatus;
-  extension_path: string | null;
-  extension_setup_path: string | null;
-  extension_version: string | null;
+  /** Optional pre-hydrated browser integration status (used by `useSettings` & mock fixtures). */
+  browserStatus?: BrowserIntegrationStatus | null;
+  /** Optional initial disclosure states for deterministic `05C` verification. */
+  initialExpandedDisclosures?: {
+    categorySubfolders?: boolean;
+    advancedEngine?: boolean;
+  };
+  /** Optional scroll anchor for deterministic `05B` / `05C` captures. */
+  scrollAnchor?: 'top' | 'browser' | 'storage';
+  /** Optional hidden sections for deterministic `05C` FigCraft showcase capture. */
+  mockHiddenSections?: Array<'desktop' | 'browser'>;
+  /** Optional download speed/ETA text forwarded to `UpdatesTab` (`05B`). */
+  updateSpeedHint?: string;
 }
 
 const SPEED_PRESETS: Array<{ label: string; kbps: number }> = [
@@ -82,23 +87,28 @@ const CATEGORY_META: Array<{ key: CategorySubfolderKey; label: string; badge: st
   { key: 'Programs', label: 'Programs', badge: 'Programs' },
   { key: 'Music', label: 'Music', badge: 'Music' },
   { key: 'Video', label: 'Video', badge: 'Video' },
-  { key: 'Other', label: 'Other', badge: 'General' },
+  { key: 'Other', label: 'Other', badge: 'Other' },
+];
+
+const SPEED_UNIT_OPTIONS: Array<{ value: 'KB/s' | 'MB/s'; label: string }> = [
+  { value: 'KB/s', label: 'KB/s' },
+  { value: 'MB/s', label: 'MB/s' },
 ];
 
 /**
- * 26×26 rounded-[7px] recessed icon tile matching FigCraft Settings (`40213`/`40528`/`40762`).
+ * 26×26 rounded-[7px] recessed icon tile matching FigCraft Settings (`05A`/`05B`/`05C`).
  */
 const SettingsIconTile: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <span className="w-[26px] h-[26px] rounded-[7px] bg-[#141416] border border-[#242429] flex items-center justify-center shrink-0">
+  <span className="w-[26px] h-[26px] rounded-chip bg-bg-canvas border border-border-default flex items-center justify-center shrink-0">
     {children}
   </span>
 );
 
 /**
- * In-window `SettingsView` matching FigCraft `05A` (`40213`), `05B` (`40528`), and `05C` (`40762`):
- * - Centered 720px column with subtle 12px section headings and Mintify Bites cards.
- * - Zero `"6 folders"` badge, zero `"Offline"` header badge, `[↻]` directly beside URL box,
- *   zero `"Save Settings"` button or auto-save footer text.
+ * In-window `SettingsView` matching FigCraft `05A` (Default), `05B` (Browser Offline & Update 68%),
+ * and `05C` (Disclosures Expanded):
+ * - Centered 720px column backed 100% by `tokens.css` variables & `native-bridge.ts` (fixes `ENG-01`).
+ * - Zero manual Save button, zero "6 folders" badge, zero "Offline" header badge, zero auto-save footer note.
  */
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
@@ -110,42 +120,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onInstallUpdate,
   onSaveUpdaterSettings,
   onViewCurrentNotes,
+  browserStatus: controlledBrowserStatus,
+  initialExpandedDisclosures,
+  scrollAnchor = 'top',
+  mockHiddenSections,
+  updateSpeedHint,
 }) => {
-  const [subfoldersOpen, setSubfoldersOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [speedUnit, setSpeedUnit] = useState<'KB/s' | 'MB/s'>(() =>
-    (settings.globalSpeedLimitKb || 2048) >= 1024 &&
-    (settings.globalSpeedLimitKb || 2048) % 1024 === 0
-      ? 'MB/s'
-      : 'KB/s'
+  const [subfoldersOpen, setSubfoldersOpen] = useState(
+    Boolean(initialExpandedDisclosures?.categorySubfolders)
   );
+  const [advancedOpen, setAdvancedOpen] = useState(
+    Boolean(initialExpandedDisclosures?.advancedEngine)
+  );
+  const [speedUnit, setSpeedUnit] = useState<'KB/s' | 'MB/s'>(() => {
+    const kbps = settings.globalSpeedLimitKb || 2048;
+    return kbps >= 1024 && kbps % 1024 === 0 ? 'MB/s' : 'KB/s';
+  });
   const [speedInput, setSpeedInput] = useState<string>(() => {
     const kbps = settings.globalSpeedLimitKb || 2048;
     return kbps >= 1024 && kbps % 1024 === 0 ? String(kbps / 1024) : String(kbps);
   });
-  const [bridgeStatus, setBridgeStatus] = useState<BrowserIntegrationStatus | null>(null);
+  const [fetchedBridgeStatus, setFetchedBridgeStatus] =
+    useState<BrowserIntegrationStatus | null>(null);
   const [checkingBridge, setCheckingBridge] = useState(false);
+
   const latestRef = useRef(settings);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const storageSectionRef = useRef<HTMLElement>(null);
+  const browserSectionRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     latestRef.current = settings;
   }, [settings]);
 
-  const fetchBridgeStatus = async () => {
+  useEffect(() => {
+    if (controlledBrowserStatus !== undefined) return;
+    let disposed = false;
+    getBrowserIntegrationStatus()
+      .then((info) => {
+        if (!disposed) setFetchedBridgeStatus(info);
+      })
+      .catch(() => {
+        if (!disposed) setFetchedBridgeStatus(null);
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [controlledBrowserStatus]);
+
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    if (scrollAnchor === 'browser' && browserSectionRef.current) {
+      container.scrollTop = Math.max(0, browserSectionRef.current.offsetTop - 70);
+    } else if (scrollAnchor === 'storage' && storageSectionRef.current) {
+      container.scrollTop = Math.max(0, storageSectionRef.current.offsetTop - 70);
+    } else {
+      container.scrollTop = 0;
+    }
+  }, [scrollAnchor]);
+
+  const bridgeStatus =
+    controlledBrowserStatus !== undefined ? controlledBrowserStatus : fetchedBridgeStatus;
+
+  const refreshBridgeStatus = async () => {
     setCheckingBridge(true);
     try {
-      const info = await invoke<BrowserIntegrationStatus>('get_browser_integration_status');
-      setBridgeStatus(info);
+      const info = await getBrowserIntegrationStatus();
+      setFetchedBridgeStatus(info);
     } catch {
-      setBridgeStatus(null);
+      setFetchedBridgeStatus(null);
     } finally {
       setCheckingBridge(false);
     }
   };
-
-  useEffect(() => {
-    void fetchBridgeStatus();
-  }, []);
 
   const update = (patch: Partial<RheowSettings>) => {
     const next: RheowSettings = { ...latestRef.current, ...patch };
@@ -155,16 +203,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleBrowseFolder = async () => {
     try {
-      const selected = await openDialog({
-        directory: true,
-        multiple: false,
-        defaultPath: settings.defaultDownloadPath || undefined,
-      });
-      if (typeof selected === 'string' && selected.trim()) {
+      const selected = await pickDestinationFolder();
+      if (selected && selected.trim()) {
         update({ defaultDownloadPath: selected });
       }
     } catch {
-      // Dialog unavailable in standalone browser
+      // Dialog unavailable
     }
   };
 
@@ -192,23 +236,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleOpenExtensionFolder = async () => {
-    const path = bridgeStatus?.extension_setup_path || bridgeStatus?.extension_path;
-    if (path) {
-      await invoke('open_folder', { path }).catch(() => {});
-    } else {
-      await invoke('prepare_extension_setup')
-        .then((info: unknown) => {
-          const p = (info as { path?: string })?.path;
-          if (p) return invoke('open_folder', { path: p });
-        })
-        .catch(() => {});
+    try {
+      await openExtensionFolder();
+    } catch {
+      try {
+        const prepared = await prepareBrowserExtension();
+        if (prepared.path) {
+          await openFolder(prepared.path);
+        }
+      } catch {
+        const fallback = bridgeStatus?.extension_setup_path || bridgeStatus?.extension_path;
+        if (fallback) {
+          await openFolder(fallback).catch(() => {});
+        }
+      }
     }
   };
 
   const isBridgeRunning = bridgeStatus?.bridge?.running ?? false;
   const isExtConnected = bridgeStatus?.bridge?.extension_connected ?? false;
   const bridgePort = bridgeStatus?.bridge?.port ?? 41789;
-  const bridgeUrl = `http://127.0.0.1:${bridgePort}`;
+  const bridgeUrl = bridgeStatus?.bridge?.endpoint || `http://127.0.0.1:${bridgePort}`;
   const extFolderDisplay =
     bridgeStatus?.extension_setup_path ||
     bridgeStatus?.extension_path ||
@@ -221,41 +269,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ...DEFAULT_CATEGORY_SUBFOLDERS,
     ...(settings.categorySubfolders || {}),
   };
-  const anySubfolderActive = CATEGORY_SUBFOLDER_KEYS.some(
-    (k) => Boolean((categorySubfolders[k] || '').trim())
+  const anySubfolderActive = CATEGORY_SUBFOLDER_KEYS.some((k) =>
+    Boolean((categorySubfolders[k] || '').trim())
   );
 
+  const hideDesktop = Boolean(mockHiddenSections?.includes('desktop'));
+  const hideBrowser = Boolean(mockHiddenSections?.includes('browser'));
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-[68px] pb-8 select-none">
-      <div className="max-w-[720px] w-full mx-auto flex flex-col gap-3">
+    <div
+      ref={scrollContainerRef}
+      className={`relative flex-1 min-h-0 overflow-y-auto custom-scrollbar pt-[68px] pl-[6px] ${
+        scrollAnchor !== 'top' ? 'pb-[260px]' : 'pb-8'
+      } select-none`}
+    >
+      <div className="max-w-[720px] w-full mx-auto flex flex-col gap-2">
         {/* 1. Downloads & Speed */}
         <section className="flex flex-col gap-[5px]">
-          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Downloads &amp; Speed</h2>
-          <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
+          <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">
+            Downloads &amp; Speed
+          </h2>
+          <div className="rheow-card divide-y divide-border-divider overflow-hidden">
             {/* Default Parallel Connections */}
-            <div className="px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-h-[51px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 min-w-0">
                 <SettingsIconTile>
-                  <Zap size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
+                  <Zap size={13} strokeWidth={1.8} className="text-accent-text" aria-hidden="true" />
                 </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
+                <span className="text-[13px] font-normal text-text-primary">
                   Default Parallel Connections
                 </span>
-                <StatusBadge status="queued" label={`${settings.maxConnections} Streams`} showDot />
+                <StatusBadge status="queued" label={`${settings.maxConnections} Streams`} />
               </div>
 
-              <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-[#141416] border border-[#242429]">
+              <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-bg-canvas border border-border-default">
                 {CONNECTION_COUNT_OPTIONS.filter((n) => n !== 24).map((count) => {
                   const active = settings.maxConnections === count;
                   return (
                     <button
                       key={count}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => update({ maxConnections: count })}
-                      className={`min-w-[32px] h-[26px] px-2 rounded-[6px] border text-[12px] font-medium transition-colors ${
+                      className={`min-w-[32px] h-[26px] px-2 rounded-sm border text-[12px] font-medium transition-colors ${
                         active
-                          ? 'bg-[#172554] border-[#3B82F6] text-white'
-                          : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5] hover:bg-[#1F1F24]'
+                          ? 'bg-surface-info-subtle border-accent-primary text-white'
+                          : 'border-transparent text-text-secondary hover:text-text-primary hover:bg-bg-secondary'
                       }`}
                     >
                       {count}
@@ -266,17 +325,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Bandwidth Limiter Scope */}
-            <div className="px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-h-[51px] px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5">
                 <SettingsIconTile>
-                  <SlidersHorizontal size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                  <SlidersHorizontal
+                    size={13}
+                    strokeWidth={1.8}
+                    className="text-text-secondary"
+                    aria-hidden="true"
+                  />
                 </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
+                <span className="text-[13px] font-normal text-text-primary">
                   Bandwidth Limiter Scope
                 </span>
               </div>
 
-              <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-[#141416] border border-[#242429]">
+              <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-bg-canvas border border-border-default">
                 {[
                   { id: 'global' as const, label: 'Global Cap' },
                   { id: 'per_download' as const, label: 'Per-Download' },
@@ -286,11 +350,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => update({ speedLimiterMode: opt.id })}
-                      className={`h-[26px] px-3 rounded-[6px] border text-[12px] font-medium transition-colors ${
+                      className={`h-[26px] px-3 rounded-sm border text-[12px] font-medium transition-colors ${
                         active
-                          ? 'bg-[#172554] border-[#3B82F6] text-white'
-                          : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5]'
+                          ? 'bg-surface-info-subtle border-accent-primary text-white'
+                          : 'border-transparent text-text-secondary hover:text-text-primary'
                       }`}
                     >
                       {opt.label}
@@ -301,13 +366,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Global Speed Limiter + Presets */}
-            <div className="px-4 py-[9px] flex flex-col gap-[7px]">
+            <div className="min-h-[78px] px-4 py-[10px] flex flex-col justify-center gap-[8px]">
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div className="flex items-center gap-2.5">
                   <SettingsIconTile>
-                    <Gauge size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                    <Gauge
+                      size={13}
+                      strokeWidth={1.8}
+                      className="text-status-warning"
+                      aria-hidden="true"
+                    />
                   </SettingsIconTile>
-                  <span className="text-[13px] font-normal text-[#F4F4F5]">
+                  <span className="text-[13px] font-normal text-text-primary">
                     Global Speed Limiter
                   </span>
                 </div>
@@ -322,7 +392,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       setSpeedInput(e.target.value);
                       handleSpeedCommit(e.target.value, speedUnit);
                     }}
-                    className="w-[68px] h-7 px-3 rounded-[8px] bg-[#141416] border border-[#71717A] focus:border-[#3B82F6] font-mono text-[12px] text-[#F4F4F5] focus:outline-none"
+                    className="w-[68px] h-7 px-3 rounded-md bg-bg-canvas border border-accent-primary focus:border-accent-ring font-mono text-[12px] text-text-primary focus:outline-none select-text"
                   />
                   <Select
                     ariaLabel="Speed unit"
@@ -331,10 +401,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       setSpeedUnit(nextUnit);
                       handleSpeedCommit(speedInput, nextUnit);
                     }}
-                    options={[
-                      { value: 'KB/s' as const, label: 'KB/s' },
-                      { value: 'MB/s' as const, label: 'MB/s' },
-                    ]}
+                    options={SPEED_UNIT_OPTIONS}
                     className="h-7 w-[80px]"
                     align="right"
                   />
@@ -342,18 +409,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-medium text-[#8B8B94] mr-0.5">Presets</span>
+                <span className="text-[11px] font-medium text-text-muted mr-0.5">Presets</span>
                 {SPEED_PRESETS.map((preset) => {
                   const active = currentKbps === preset.kbps;
                   return (
                     <button
                       key={preset.label}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => handleSelectPreset(preset.kbps)}
-                      className={`h-6 px-[9px] rounded-[6px] border font-mono text-[11px] transition-colors ${
+                      className={`h-6 px-[9px] rounded-sm border font-mono text-[11px] transition-colors ${
                         active
-                          ? 'bg-[#172554] border-[#3B82F6] text-white'
-                          : 'bg-[#141416] border-[#242429] text-[#A1A1AA] hover:border-[#34343D] hover:text-[#F4F4F5]'
+                          ? 'bg-surface-info-subtle border-accent-primary text-white'
+                          : 'bg-bg-canvas border-border-default text-text-secondary hover:border-border-hover hover:text-text-primary'
                       }`}
                     >
                       {preset.label}
@@ -364,12 +432,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Enable Speed Limiter on startup */}
-            <div className="px-4 py-2 flex items-center justify-between gap-3">
+            <div className="min-h-[42px] px-4 py-2 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <SettingsIconTile>
-                  <Power size={13} strokeWidth={1.8} className="text-[#10B981]" />
+                  <Power
+                    size={13}
+                    strokeWidth={1.8}
+                    className="text-status-success"
+                    aria-hidden="true"
+                  />
                 </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
+                <span className="text-[13px] font-normal text-text-primary">
                   Enable Speed Limiter automatically on startup
                 </span>
               </div>
@@ -383,48 +456,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* 2. Storage */}
-        <section className="flex flex-col gap-[5px]">
-          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Storage</h2>
-          <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
+        <section ref={storageSectionRef} className="flex flex-col gap-[5px] scroll-mt-[70px]">
+          <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">Storage</h2>
+          <div className="rheow-card divide-y divide-border-divider overflow-hidden">
             {/* Default Folder */}
-            <div className="px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
-              <span className="text-[13px] font-normal text-[#F4F4F5] shrink-0 w-[148px]">
+            <div className="min-h-[45px] px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+              <span className="text-[13px] font-normal text-text-primary shrink-0 w-[148px]">
                 Default Folder
               </span>
               <div className="flex items-center gap-3 flex-1 min-w-0">
-                <div className="flex-1 min-w-0 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
-                  <Folder size={13} className="text-[#8B8B94] shrink-0" />
+                <div className="flex-1 min-w-0 h-[30px] rounded-md bg-bg-canvas border border-border-input focus-within:border-accent-primary px-3 flex items-center gap-2 transition-colors">
+                  <Folder size={13} className="text-text-muted shrink-0" aria-hidden="true" />
                   <input
                     type="text"
+                    aria-label="Default download folder"
                     value={settings.defaultDownloadPath || ''}
                     onChange={(e) => update({ defaultDownloadPath: e.target.value })}
                     placeholder="C:\Users\USER\Downloads\Rheow"
-                    className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
+                    className="flex-1 bg-transparent font-mono text-[12px] text-text-primary placeholder:text-border-input focus:outline-none min-w-0 select-text"
                   />
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="md"
                   onClick={() => void handleBrowseFolder()}
-                  className="rheow-btn-ghost h-[30px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 shrink-0"
+                  leftIcon={<FolderOpen size={13} aria-hidden="true" />}
+                  className="h-[30px]"
                 >
-                  <FolderOpen size={13} />
-                  <span>Browse…</span>
-                </button>
+                  Browse…
+                </Button>
               </div>
             </div>
 
-            {/* Category Subfolders (NO "6 folders" badge!) */}
+            {/* Category Subfolders */}
             <div className="flex flex-col">
-              <div className="px-4 py-[7px] flex items-center justify-between gap-3">
+              <div className="min-h-[40px] px-4 py-[7px] flex items-center justify-between gap-3">
                 <button
                   type="button"
+                  aria-expanded={subfoldersOpen}
                   onClick={() => setSubfoldersOpen((v) => !v)}
                   className="flex items-center gap-2.5 text-left flex-1 min-w-0"
                 >
                   <SettingsIconTile>
-                    <Folder size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
+                    <Folder
+                      size={13}
+                      strokeWidth={1.8}
+                      className="text-accent-text"
+                      aria-hidden="true"
+                    />
                   </SettingsIconTile>
-                  <span className="text-[13px] font-normal text-[#F4F4F5]">
+                  <span className="text-[13px] font-normal text-text-primary">
                     Category Subfolders
                   </span>
                 </button>
@@ -444,15 +525,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                   <button
                     type="button"
+                    aria-expanded={subfoldersOpen}
                     onClick={() => setSubfoldersOpen((v) => !v)}
                     aria-label="Toggle category subfolders list"
-                    className={`w-6 h-6 rounded-[6px] flex items-center justify-center transition-colors ${
-                      subfoldersOpen ? 'text-[#F4F4F5]' : 'text-[#8B8B94] hover:text-[#F4F4F5]'
-                    } hover:bg-[#1F1F24]`}
+                    className={`w-6 h-6 rounded-sm flex items-center justify-center transition-colors hover:bg-bg-secondary ${
+                      subfoldersOpen
+                        ? 'text-text-primary'
+                        : 'text-text-muted hover:text-text-primary'
+                    }`}
                   >
                     <ChevronRight
                       size={14}
-                      className={`transition-transform duration-150 ${subfoldersOpen ? 'rotate-90' : ''}`}
+                      aria-hidden="true"
+                      className={`transition-transform duration-150 ${
+                        subfoldersOpen ? 'rotate-90' : ''
+                      }`}
                     />
                   </button>
                 </div>
@@ -464,26 +551,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
-                    transition={springDefault}
+                    transition={resolveMotionTransition(springDefault)}
                     className="overflow-hidden"
                   >
-                    <div className="px-4 pb-3 pt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-x-[14px] gap-y-2">
-                      {CATEGORY_META.filter((m) =>
-                        CATEGORY_SUBFOLDER_KEYS.includes(m.key)
-                      ).map((cat) => (
-                        <div key={cat.key} className="flex items-center gap-2 min-w-0">
-                          <FileTypeBadge category={cat.badge} size="row" />
-                          <div className="flex-1 min-w-0 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center transition-colors">
-                            <input
-                              type="text"
-                              aria-label={`${cat.label} subfolder`}
-                              value={categorySubfolders[cat.key] || ''}
-                              onChange={(e) => handleSubfolderChange(cat.key, e.target.value)}
-                              className="w-full bg-transparent text-[12px] text-[#F4F4F5] focus:outline-none min-w-0"
-                            />
+                    <div className="px-4 pb-[13px] pt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-[14px] gap-y-2">
+                      {CATEGORY_META.filter((m) => CATEGORY_SUBFOLDER_KEYS.includes(m.key)).map(
+                        (cat) => (
+                          <div key={cat.key} className="flex items-center gap-2 min-w-0">
+                            <FileTypeBadge category={cat.badge} size="row" />
+                            <div className="flex-1 min-w-0 h-[30px] rounded-md bg-bg-canvas border border-border-input focus-within:border-accent-primary px-3 flex items-center transition-colors">
+                              <input
+                                type="text"
+                                aria-label={`${cat.label} subfolder`}
+                                value={categorySubfolders[cat.key] || ''}
+                                onChange={(e) => handleSubfolderChange(cat.key, e.target.value)}
+                                className="w-full bg-transparent text-[12px] text-text-primary focus:outline-none min-w-0 select-text"
+                              />
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        )
+                      )}
                     </div>
                   </motion.div>
                 )}
@@ -493,254 +580,263 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* 3. Desktop */}
-        <section className="flex flex-col gap-[5px]">
-          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Desktop</h2>
-          <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
-            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <SettingsIconTile>
-                  <Power size={13} strokeWidth={1.8} className="text-[#10B981]" />
-                </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
-                  Launch Rheow at Windows sign-in
-                </span>
+        {!hideDesktop && (
+          <section className="flex flex-col gap-[5px]">
+            <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">Desktop</h2>
+            <div className="rheow-card divide-y divide-border-divider overflow-hidden">
+              <div className="min-h-[39px] px-4 py-[6px] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <SettingsIconTile>
+                    <Power
+                      size={13}
+                      strokeWidth={1.8}
+                      className="text-status-success"
+                      aria-hidden="true"
+                    />
+                  </SettingsIconTile>
+                  <span className="text-[13px] font-normal text-text-primary">
+                    Launch Rheow at Windows sign-in
+                  </span>
+                </div>
+                <Switch
+                  checked={Boolean(settings.autostartEnabled)}
+                  onChange={(checked) => update({ autostartEnabled: checked })}
+                  ariaLabel="Launch Rheow at Windows sign-in"
+                />
               </div>
-              <Switch
-                checked={Boolean(settings.autostartEnabled)}
-                onChange={(checked) => update({ autostartEnabled: checked })}
-                ariaLabel="Launch Rheow at Windows sign-in"
-              />
-            </div>
 
-            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <SettingsIconTile>
-                  <Minimize2 size={13} strokeWidth={1.8} className="text-[#22D3EE]" />
-                </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
-                  Start minimized in system tray
-                </span>
+              <div className="min-h-[39px] px-4 py-[6px] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <SettingsIconTile>
+                    <Minimize2
+                      size={13}
+                      strokeWidth={1.8}
+                      className="text-icon-cyan"
+                      aria-hidden="true"
+                    />
+                  </SettingsIconTile>
+                  <span className="text-[13px] font-normal text-text-primary">
+                    Start minimized in system tray
+                  </span>
+                </div>
+                <Switch
+                  checked={Boolean(settings.startMinimized)}
+                  onChange={(checked) => update({ startMinimized: checked })}
+                  ariaLabel="Start minimized in system tray"
+                />
               </div>
-              <Switch
-                checked={Boolean(settings.startMinimized)}
-                onChange={(checked) => update({ startMinimized: checked })}
-                ariaLabel="Start minimized in system tray"
-              />
-            </div>
 
-            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <SettingsIconTile>
-                  <Monitor size={13} strokeWidth={1.8} className="text-[#F59E0B]" />
-                </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
-                  Keep running in tray when window is closed
-                </span>
+              <div className="min-h-[39px] px-4 py-[6px] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <SettingsIconTile>
+                    <Monitor
+                      size={13}
+                      strokeWidth={1.8}
+                      className="text-status-warning"
+                      aria-hidden="true"
+                    />
+                  </SettingsIconTile>
+                  <span className="text-[13px] font-normal text-text-primary">
+                    Keep running in tray when window is closed
+                  </span>
+                </div>
+                <Switch
+                  checked={Boolean(settings.closeToTray)}
+                  onChange={(checked) => update({ closeToTray: checked })}
+                  ariaLabel="Keep running in tray when window is closed"
+                />
               </div>
-              <Switch
-                checked={Boolean(settings.closeToTray)}
-                onChange={(checked) => update({ closeToTray: checked })}
-                ariaLabel="Keep running in tray when window is closed"
-              />
-            </div>
 
-            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <SettingsIconTile>
-                  <Bell size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
-                </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
-                  Notify on download completion
-                </span>
+              <div className="min-h-[38px] px-4 py-[6px] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <SettingsIconTile>
+                    <Bell
+                      size={13}
+                      strokeWidth={1.8}
+                      className="text-accent-text"
+                      aria-hidden="true"
+                    />
+                  </SettingsIconTile>
+                  <span className="text-[13px] font-normal text-text-primary">
+                    Notify on download completion
+                  </span>
+                </div>
+                <Switch
+                  checked={Boolean(settings.notifyOnCompletion)}
+                  onChange={(checked) => update({ notifyOnCompletion: checked })}
+                  ariaLabel="Notify on download completion"
+                />
               </div>
-              <Switch
-                checked={Boolean(settings.notifyOnCompletion)}
-                onChange={(checked) => update({ notifyOnCompletion: checked })}
-                ariaLabel="Notify on download completion"
-              />
             </div>
-
-            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <SettingsIconTile>
-                  <FolderOpen size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
-                </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
-                  Open destination folder on finish
-                </span>
-              </div>
-              <Switch
-                checked={Boolean(settings.openFolderOnFinishDefault)}
-                onChange={(checked) => update({ openFolderOnFinishDefault: checked })}
-                ariaLabel="Open destination folder on finish"
-              />
-            </div>
-
-            <div className="px-4 py-[6px] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <SettingsIconTile>
-                  <Trash2 size={13} strokeWidth={1.8} className="text-[#A1A1AA]" />
-                </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5]">
-                  Ask confirmation before deleting downloads
-                </span>
-              </div>
-              <Switch
-                checked={Boolean(settings.confirmDeletePrompt)}
-                onChange={(checked) => update({ confirmDeletePrompt: checked })}
-                ariaLabel="Ask confirmation before deleting downloads"
-              />
-            </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* 4. Browser Extension (`05A` online vs `05B` offline) */}
-        <section className="flex flex-col gap-[5px]">
-          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Browser Extension</h2>
-          <div className="rheow-card divide-y divide-[#1E1E22] overflow-hidden">
+        {!hideBrowser && (
+          <section ref={browserSectionRef} className="flex flex-col gap-[5px] scroll-mt-[70px]">
+          <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">Browser Extension</h2>
+          <div className="rheow-card divide-y divide-border-divider overflow-hidden">
             {isBridgeRunning ? (
               <>
-                <div className="px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap">
+                <div className="min-h-[41px] px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Radio size={14} className="text-[#10B981] shrink-0" />
-                    <span className="text-[13px] font-normal text-[#F4F4F5] truncate">
-                      Local Bridge Listener · <span className="font-mono text-[#A1A1AA]">127.0.0.1:{bridgePort}</span>
+                    <Radio size={14} className="text-status-success shrink-0" aria-hidden="true" />
+                    <span className="text-[13px] font-normal text-text-primary truncate">
+                      Local Bridge Listener &middot;{' '}
+                      <span className="font-mono text-text-secondary">
+                        127.0.0.1:{bridgePort}
+                      </span>
                     </span>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    <StatusBadge status="active" label={`Active · Port ${bridgePort}`} showDot />
-                    <button
-                      type="button"
-                      onClick={() => void fetchBridgeStatus()}
+                    <StatusBadge status="active" label={`Active · Port ${bridgePort}`} />
+                    <Button
+                      variant="icon"
+                      size="md"
+                      onClick={() => void refreshBridgeStatus()}
                       title="Refresh bridge status"
                       aria-label="Refresh bridge status"
-                      className="w-[26px] h-[26px] rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center transition-colors"
+                      className="w-[26px] h-[26px]"
                     >
-                      <RefreshCw size={12} className={checkingBridge ? 'animate-spin' : ''} />
-                    </button>
+                      <RefreshCw
+                        size={12}
+                        className={checkingBridge ? 'animate-spin' : ''}
+                        aria-hidden="true"
+                      />
+                    </Button>
                   </div>
                 </div>
 
-                <div className="px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap">
+                <div className="min-h-[42px] px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <Globe size={14} className="text-[#60A5FA] shrink-0" />
-                    <span className="text-[13px] font-normal text-[#F4F4F5]">
+                    <Globe size={14} className="text-accent-text shrink-0" aria-hidden="true" />
+                    <span className="text-[13px] font-normal text-text-primary">
                       Browser Extension
                     </span>
                     <StatusBadge
-                      status={isExtConnected ? 'active' : 'idle'}
+                      status={isExtConnected ? 'connected' : 'idle'}
                       label={
                         isExtConnected
                           ? `Connected${bridgeStatus?.extension_version ? ` · v${bridgeStatus.extension_version}` : ''}`
                           : 'Not connected'
                       }
-                      showDot
                     />
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() => void handleOpenExtensionFolder()}
-                      className="rheow-btn-ghost h-[28px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5"
+                      leftIcon={<FolderOpen size={13} aria-hidden="true" />}
+                      className="h-7 pl-[11px] pr-[13px]"
                     >
-                      <FolderOpen size={13} />
-                      <span>Open Folder</span>
-                    </button>
-                    <button
-                      type="button"
+                      Open Folder
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={onOpenBrowserSetup}
-                      className="rheow-btn-ghost h-[28px] pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5"
+                      leftIcon={<ExternalLink size={13} aria-hidden="true" />}
+                      className="h-7 pl-[11px] pr-[13px]"
                     >
-                      <ExternalLink size={13} />
-                      <span>Open Setup Wizard</span>
-                    </button>
+                      Open Setup Wizard
+                    </Button>
                   </div>
                 </div>
               </>
             ) : (
               <>
-                {/* Offline Banner Strip (`05B` node 40528) */}
-                <div className="px-4 py-3 bg-[#172554] flex items-center justify-between gap-3 flex-wrap">
+                {/* Offline Banner Strip (`05B`) */}
+                <div className="min-h-[57px] px-4 py-3 bg-surface-info-subtle flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2.5">
-                    <Globe size={16} className="text-[#60A5FA] shrink-0" />
-                    <span className="text-[13px] font-medium text-[#F4F4F5]">
+                    <Globe size={16} className="text-accent-text shrink-0" aria-hidden="true" />
+                    <span className="text-[13px] font-medium text-text-primary">
                       Connect Your Browser Extension
                     </span>
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="md"
                     onClick={onOpenBrowserSetup}
-                    className="rheow-btn-primary h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5"
+                    leftIcon={<ExternalLink size={13} aria-hidden="true" />}
                   >
-                    <ExternalLink size={13} />
-                    <span>Open Setup Wizard</span>
-                  </button>
+                    Open Setup Wizard
+                  </Button>
                 </div>
 
-                {/* Offline Listener Row (NO "Offline" header badge; `[↻]` directly beside URL input) */}
-                <div className="px-4 py-[11px] flex flex-col gap-2">
+                {/* Offline Listener Row (`[↻]` directly beside URL input) */}
+                <div className="min-h-[81px] px-4 py-[11px] flex flex-col justify-center gap-2">
                   <div className="flex items-center gap-2">
-                    <Radio size={14} className="text-[#F87171] shrink-0" />
-                    <span className="text-[13px] font-medium text-[#F4F4F5]">
+                    <Radio
+                      size={14}
+                      className="text-ink-danger-bright shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[13px] font-medium text-text-primary">
                       Local Bridge Listener
                     </span>
                   </div>
 
                   <div className="flex items-center gap-3">
-                    <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border border-[#EF4444] px-3 flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 font-mono text-[12px] text-[#F4F4F5] truncate">
-                        <Lock size={12} className="text-[#8B8B94] shrink-0" />
+                    <div className="flex-1 min-w-0 h-8 rounded-md bg-bg-canvas border border-border-danger-subtle px-3 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 font-mono text-[12px] text-text-primary truncate select-text">
+                        <Lock size={12} className="text-text-muted shrink-0" aria-hidden="true" />
                         <span>{bridgeUrl}</span>
                       </span>
-                      <span className="font-mono text-[11px] text-[#F87171] shrink-0">
+                      <span className="font-mono text-[11px] text-ink-danger-bright shrink-0">
                         Port {bridgePort} unreachable
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void fetchBridgeStatus()}
+                    <Button
+                      variant="icon"
+                      size="lg"
+                      onClick={() => void refreshBridgeStatus()}
                       title="Refresh bridge status"
                       aria-label="Refresh bridge status"
-                      className="w-8 h-8 rounded-[6px] bg-[#141416] border border-[#52525B] hover:border-[#71717A] text-[#A1A1AA] hover:text-[#F4F4F5] flex items-center justify-center shrink-0 transition-colors"
                     >
-                      <RefreshCw size={13} className={checkingBridge ? 'animate-spin' : ''} />
-                    </button>
+                      <RefreshCw
+                        size={13}
+                        className={checkingBridge ? 'animate-spin' : ''}
+                        aria-hidden="true"
+                      />
+                    </Button>
                   </div>
                 </div>
 
                 {/* Offline Extension Status Row */}
-                <div className="px-4 py-[11px] flex flex-col gap-2">
+                <div className="min-h-[86px] px-4 py-[11px] flex flex-col justify-center gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-medium text-[#F4F4F5]">
+                    <span className="text-[13px] font-medium text-text-primary">
                       Browser Extension
                     </span>
-                    <StatusBadge status="idle" label="Not connected" showDot />
+                    <StatusBadge status="idle" label="Not connected" />
                   </div>
                   <div className="flex items-center gap-3">
-                    <div className="flex-1 min-w-0 h-8 rounded-[8px] bg-[#141416] border border-[#71717A] px-3 flex items-center gap-2">
-                      <Folder size={13} className="text-[#8B8B94] shrink-0" />
-                      <span className="font-mono text-[12px] text-[#A1A1AA] truncate">
+                    <div className="flex-1 min-w-0 h-8 rounded-md bg-bg-canvas border border-border-input px-3 flex items-center gap-2">
+                      <Folder size={13} className="text-text-muted shrink-0" aria-hidden="true" />
+                      <span className="font-mono text-[12px] text-text-secondary truncate select-text">
                         {extFolderDisplay}
                       </span>
                     </div>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="md"
                       onClick={() => void handleOpenExtensionFolder()}
-                      className="rheow-btn-ghost h-8 pl-[11px] pr-[13px] text-[12px] font-medium flex items-center gap-1.5 shrink-0"
+                      leftIcon={<FolderOpen size={13} aria-hidden="true" />}
                     >
-                      <FolderOpen size={13} />
-                      <span>Open Folder</span>
-                    </button>
+                      Open Folder
+                    </Button>
                   </div>
                 </div>
               </>
             )}
           </div>
-        </section>
+          </section>
+        )}
 
         {/* 5. App Updates */}
         <section className="flex flex-col gap-[5px]">
-          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">App Updates</h2>
+          <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">App Updates</h2>
           <UpdatesTab
             state={updateState}
             onCheck={onCheckUpdate}
@@ -748,23 +844,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onInstall={onInstallUpdate}
             onSaveSettings={onSaveUpdaterSettings}
             onViewCurrentNotes={onViewCurrentNotes}
+            downloadSpeedHint={updateSpeedHint}
           />
         </section>
 
         {/* 6. Advanced Engine (`05B` collapsed / `05C` expanded) */}
         <section className="flex flex-col gap-[5px]">
-          <h2 className="text-[12px] font-medium text-[#A1A1AA] px-0.5">Advanced Engine</h2>
+          <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">Advanced Engine</h2>
           <div className="rheow-card overflow-hidden">
             <button
               type="button"
+              aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((v) => !v)}
-              className="w-full px-4 py-[10px] flex items-center justify-between gap-3 hover:bg-[#1F1F24]/50 transition-colors text-left"
+              className={`w-full ${advancedOpen ? 'min-h-[47px]' : 'min-h-[48px]'} px-4 py-[10px] flex items-center justify-between gap-3 hover:bg-bg-secondary/50 transition-colors text-left`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <SettingsIconTile>
-                  <Cpu size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
+                  <Cpu
+                    size={13}
+                    strokeWidth={1.8}
+                    className="text-accent-text"
+                    aria-hidden="true"
+                  />
                 </SettingsIconTile>
-                <span className="text-[13px] font-normal text-[#F4F4F5] truncate">
+                <span className="text-[13px] font-normal text-text-primary truncate">
                   {advancedOpen
                     ? 'Engine Configuration'
                     : 'Segmentation, timeouts, retries & disk validation'}
@@ -775,13 +878,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <StatusBadge
                     status="queued"
                     label={`${segLabel} · ${settings.connectionTimeoutSeconds}s · ${settings.maxRetries} retries`}
-                    showDot
                   />
                 )}
                 <ChevronRight
                   size={14}
+                  aria-hidden="true"
                   className={`transition-transform duration-150 ${
-                    advancedOpen ? 'rotate-90 text-[#F4F4F5]' : 'text-[#8B8B94]'
+                    advancedOpen ? 'rotate-90 text-text-primary' : 'text-text-muted'
                   }`}
                 />
               </div>
@@ -793,16 +896,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   initial={{ height: 0, opacity: 0 }}
                   animate={{ height: 'auto', opacity: 1 }}
                   exit={{ height: 0, opacity: 0 }}
-                  transition={springDefault}
-                  className="overflow-hidden border-t border-[#1E1E22]"
+                  transition={resolveMotionTransition(springDefault)}
+                  className="overflow-hidden border-t border-border-divider"
                 >
-                  <div className="divide-y divide-[#1E1E22]">
+                  <div className="divide-y divide-border-divider">
                     {/* Segmentation Mode */}
-                    <div className="px-4 py-[11px] flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-[13px] font-normal text-[#F4F4F5]">
+                    <div className="min-h-[57px] px-4 py-[11px] flex items-center justify-between gap-3 flex-wrap">
+                      <span className="text-[13px] font-normal text-text-primary">
                         Segmentation Mode
                       </span>
-                      <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-[#141416] border border-[#242429]">
+                      <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-bg-canvas border border-border-default">
                         {[
                           { id: 'dynamic' as const, label: 'Dynamic Splitting' },
                           { id: 'fixed' as const, label: 'Fixed Chunks' },
@@ -812,11 +915,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <button
                               key={mode.id}
                               type="button"
+                              aria-pressed={active}
                               onClick={() => update({ segmentationMode: mode.id })}
-                              className={`h-[26px] px-3 rounded-[6px] border text-[12px] font-medium transition-colors ${
+                              className={`h-[26px] px-3 rounded-sm border text-[12px] font-medium transition-colors ${
                                 active
-                                  ? 'bg-[#172554] border-[#3B82F6] text-white'
-                                  : 'border-transparent text-[#A1A1AA] hover:text-[#F4F4F5]'
+                                  ? 'bg-surface-info-subtle border-accent-primary text-white'
+                                  : 'border-transparent text-text-secondary hover:text-text-primary'
                               }`}
                             >
                               {mode.label}
@@ -827,13 +931,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     {/* Timeout & Max Retries */}
-                    <div className="px-4 py-[11px] grid grid-cols-1 sm:grid-cols-2 gap-[14px]">
+                    <div className="min-h-[53px] px-4 py-[11px] grid grid-cols-1 sm:grid-cols-2 gap-[14px]">
                       <label className="flex items-center justify-between gap-2.5">
-                        <span className="text-[13px] font-normal text-[#A1A1AA] shrink-0">
+                        <span className="text-[13px] font-normal text-text-secondary shrink-0">
                           Timeout (s)
                         </span>
-                        <div className="flex-1 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
-                          <Clock size={12} className="text-[#8B8B94] shrink-0" />
+                        <div className="flex-1 h-[30px] rounded-md bg-bg-canvas border border-border-input focus-within:border-accent-primary px-3 flex items-center gap-2 transition-colors">
+                          <Clock size={12} className="text-text-muted shrink-0" aria-hidden="true" />
                           <input
                             type="number"
                             min={5}
@@ -842,20 +946,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             onChange={(e) => {
                               const n = parseInt(e.target.value, 10);
                               if (!Number.isNaN(n)) {
-                                update({ connectionTimeoutSeconds: Math.max(5, Math.min(300, n)) });
+                                update({
+                                  connectionTimeoutSeconds: Math.max(5, Math.min(300, n)),
+                                });
                               }
                             }}
-                            className="w-full bg-transparent font-mono text-[12px] text-[#F4F4F5] focus:outline-none"
+                            className="w-full bg-transparent font-mono text-[12px] text-text-primary focus:outline-none select-text"
                           />
                         </div>
                       </label>
 
                       <label className="flex items-center justify-between gap-2.5">
-                        <span className="text-[13px] font-normal text-[#A1A1AA] shrink-0">
+                        <span className="text-[13px] font-normal text-text-secondary shrink-0">
                           Max Retries
                         </span>
-                        <div className="flex-1 h-[30px] rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-3 flex items-center gap-2 transition-colors">
-                          <RotateCw size={12} className="text-[#8B8B94] shrink-0" />
+                        <div className="flex-1 h-[30px] rounded-md bg-bg-canvas border border-border-input focus-within:border-accent-primary px-3 flex items-center gap-2 transition-colors">
+                          <RotateCw
+                            size={12}
+                            className="text-text-muted shrink-0"
+                            aria-hidden="true"
+                          />
                           <input
                             type="number"
                             min={0}
@@ -867,19 +977,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 update({ maxRetries: Math.max(0, Math.min(50, n)) });
                               }
                             }}
-                            className="w-full bg-transparent font-mono text-[12px] text-[#F4F4F5] focus:outline-none"
+                            className="w-full bg-transparent font-mono text-[12px] text-text-primary focus:outline-none select-text"
                           />
                         </div>
                       </label>
                     </div>
 
                     {/* Pre-allocate Disk Space */}
-                    <div className="px-4 py-[10px] flex items-center justify-between gap-3">
+                    <div className="min-h-[47px] px-4 py-[10px] flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <SettingsIconTile>
-                          <HardDrive size={13} strokeWidth={1.8} className="text-[#10B981]" />
+                          <HardDrive
+                            size={13}
+                            strokeWidth={1.8}
+                            className="text-status-success"
+                            aria-hidden="true"
+                          />
                         </SettingsIconTile>
-                        <span className="text-[13px] font-normal text-[#F4F4F5]">
+                        <span className="text-[13px] font-normal text-text-primary">
                           Pre-allocate disk space to prevent fragmentation
                         </span>
                       </div>
@@ -891,12 +1006,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     {/* Validate ETag & Last-Modified */}
-                    <div className="px-4 py-[10px] flex items-center justify-between gap-3">
+                    <div className="min-h-[46px] px-4 py-[10px] flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <SettingsIconTile>
-                          <ShieldCheck size={13} strokeWidth={1.8} className="text-[#60A5FA]" />
+                          <ShieldCheck
+                            size={13}
+                            strokeWidth={1.8}
+                            className="text-accent-text"
+                            aria-hidden="true"
+                          />
                         </SettingsIconTile>
-                        <span className="text-[13px] font-normal text-[#F4F4F5]">
+                        <span className="text-[13px] font-normal text-text-primary">
                           Validate ETag &amp; Last-Modified before resuming segments
                         </span>
                       </div>
@@ -906,6 +1026,53 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         ariaLabel="Validate ETag and Last-Modified before resuming segments"
                       />
                     </div>
+
+                    {/* Relocated Transfer Preferences (hidden only in 05C disclosure showcase) */}
+                    {!hideDesktop && (
+                      <>
+                        <div className="min-h-[46px] px-4 py-[10px] flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <SettingsIconTile>
+                              <FolderOpen
+                                size={13}
+                                strokeWidth={1.8}
+                                className="text-text-secondary"
+                                aria-hidden="true"
+                              />
+                            </SettingsIconTile>
+                            <span className="text-[13px] font-normal text-text-primary">
+                              Open destination folder on finish
+                            </span>
+                          </div>
+                          <Switch
+                            checked={Boolean(settings.openFolderOnFinishDefault)}
+                            onChange={(checked) => update({ openFolderOnFinishDefault: checked })}
+                            ariaLabel="Open destination folder on finish"
+                          />
+                        </div>
+
+                        <div className="min-h-[46px] px-4 py-[10px] flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <SettingsIconTile>
+                              <Trash2
+                                size={13}
+                                strokeWidth={1.8}
+                                className="text-text-secondary"
+                                aria-hidden="true"
+                              />
+                            </SettingsIconTile>
+                            <span className="text-[13px] font-normal text-text-primary">
+                              Ask confirmation before deleting downloads
+                            </span>
+                          </div>
+                          <Switch
+                            checked={Boolean(settings.confirmDeletePrompt)}
+                            onChange={(checked) => update({ confirmDeletePrompt: checked })}
+                            ariaLabel="Ask confirmation before deleting downloads"
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
                 </motion.div>
               )}

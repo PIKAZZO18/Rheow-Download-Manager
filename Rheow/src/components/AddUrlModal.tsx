@@ -1,53 +1,84 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Globe, X, Link2, User, KeyRound, Eye, EyeOff, ArrowRight } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
-import { ModalDialog } from './ui/ModalDialog';
+import { ArrowRight, Eye, EyeOff, Globe, Link2, Lock, User } from 'lucide-react';
+import { nativeBridge } from '../lib/native-bridge';
+import { Button } from './ui/Button';
+import { Checkbox } from './ui/Checkbox';
+import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
 
-interface AddUrlModalProps {
+export interface AddUrlModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (params: { url: string; username?: string; password?: string }) => void;
+  initialUrl?: string;
+  initialUseAuth?: boolean;
+  initialUsername?: string;
+  initialPassword?: string;
+  initialError?: string | null;
 }
 
-/**
- * `AddUrlModal` matching FigCraft `06A` & `06L` (`R06A_Modals_Add_Setup.png` & `M03_Modals_Extra1.png`).
- */
-export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSubmit }) => {
-  const [url, setUrl] = useState('');
-  const [useAuth, setUseAuth] = useState(false);
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+type AddUrlModalBodyProps = Omit<AddUrlModalProps, 'isOpen'>;
+
+const AddUrlModalBody: React.FC<AddUrlModalBodyProps> = ({
+  onClose,
+  onSubmit,
+  initialUrl,
+  initialUseAuth = false,
+  initialUsername = '',
+  initialPassword = '',
+  initialError = null,
+}) => {
+  const [url, setUrl] = useState(initialUrl ?? '');
+  const [useAuth, setUseAuth] = useState(initialUseAuth);
+  const [username, setUsername] = useState(initialUsername);
+  const [password, setPassword] = useState(initialPassword);
   const [showPassword, setShowPassword] = useState(false);
-  const [urlError, setUrlError] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(initialError);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
     let active = true;
+    let focusTimer: number | undefined;
+
+    if (initialUrl !== undefined) {
+      if (!initialError) {
+        focusTimer = window.setTimeout(() => {
+          const el = inputRef.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(0, 0);
+          el.scrollLeft = 0;
+        }, 40);
+      }
+      return () => {
+        if (focusTimer !== undefined) window.clearTimeout(focusTimer);
+      };
+    }
+
     const tryClipboard = async () => {
       try {
-        const clip = await invoke<string>('read_clipboard_text');
+        const clip = await nativeBridge.readClipboardText();
         if (active && clip && /^(https?|ftp):\/\//i.test(clip.trim())) {
           setUrl(clip.trim());
         }
       } catch {
-        // Fallback when not in Tauri
+        // Ignore clipboard read failures
       }
       if (active) {
-        window.setTimeout(() => inputRef.current?.focus(), 40);
+        focusTimer = window.setTimeout(() => inputRef.current?.focus(), 40);
       }
     };
     void tryClipboard();
     return () => {
       active = false;
+      if (focusTimer !== undefined) window.clearTimeout(focusTimer);
     };
-  }, [isOpen]);
+  }, [initialUrl, initialError]);
 
   const handlePaste = async () => {
     try {
       let text = '';
       try {
-        text = await invoke<string>('read_clipboard_text');
+        text = await nativeBridge.readClipboardText();
       } catch {
         text = await navigator.clipboard.readText();
       }
@@ -82,112 +113,119 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
   };
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="add-url-title" maxWidthClass="w-[540px]">
-      {/* Header (`31369`) */}
-      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
-            <Globe size={14} strokeWidth={1.8} />
-          </span>
-          <h1 id="add-url-title" className="text-[14px] font-semibold text-[#F4F4F5]">
-            Add New Download
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
-        >
-          <X size={13} />
-        </button>
-      </div>
+    <>
+      <ModalHeader
+        title="Add New Download"
+        titleId="add-url-title"
+        icon={<Globe size={14} strokeWidth={1.8} />}
+        iconTone="blue"
+        onClose={onClose}
+        className="py-[14px]"
+      />
 
-      {/* Form Body */}
-      <form onSubmit={handleSubmit}>
-        <div className="p-5 flex flex-col gap-3.5">
+      <form onSubmit={handleSubmit} noValidate>
+        <div className={`p-5 flex flex-col ${urlError ? 'gap-[14px]' : 'gap-4'}`}>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
-              <label htmlFor="add-url-input" className="text-[12px] font-medium text-[#A1A1AA]">
+              <label
+                htmlFor="add-url-input"
+                className="text-[12px] font-medium leading-[16px] text-text-secondary"
+              >
                 Download URL
               </label>
               <button
                 type="button"
                 onClick={() => void handlePaste()}
-                className="text-[11.5px] font-medium text-[#60A5FA] hover:text-[#93C5FD] transition-colors"
+                className="text-[12px] font-medium leading-[16px] text-accent-text hover:text-ink-info-light transition-colors"
               >
                 Paste from clipboard
               </button>
             </div>
 
             <div
-              className={`h-[36px] rounded-[8px] bg-[#141416] border px-3 flex items-center gap-2 transition-colors ${
+              className={`h-[36px] rounded-md bg-bg-canvas border px-3 flex items-center gap-2 transition-colors ${
                 urlError
-                  ? 'border-[#EF4444] focus-within:border-[#EF4444]'
-                  : 'border-[#71717A] focus-within:border-[#3B82F6]'
+                  ? 'border-status-danger focus-within:border-status-danger'
+                  : 'border-accent-primary focus-within:border-accent-primary'
               }`}
             >
-              <Link2 size={13} className="text-[#60A5FA] shrink-0" />
+              <Link2
+                size={13}
+                strokeWidth={1.8}
+                aria-hidden="true"
+                className={`shrink-0 ${urlError ? 'text-ink-danger-bright' : 'text-accent-text'}`}
+              />
               <input
                 ref={inputRef}
                 id="add-url-input"
                 type="text"
                 value={url}
+                aria-invalid={Boolean(urlError)}
+                aria-describedby={urlError ? 'add-url-error' : undefined}
                 onChange={(e) => {
                   setUrl(e.target.value);
                   if (urlError) setUrlError(null);
                 }}
-                placeholder="https://releases.ubuntu.com/24.04/ubuntu-24.04-desktop-amd64.iso"
-                className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
+                placeholder="https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso"
+                className="flex-1 bg-transparent font-mono text-[12px] leading-[16px] text-text-primary placeholder:text-border-input focus:outline-none min-w-0 select-text"
               />
             </div>
 
             {urlError && (
-              <p className="text-[12px] text-[#F87171]">{urlError}</p>
+              <p
+                id="add-url-error"
+                role="alert"
+                className="text-[12px] font-medium leading-[16px] text-ink-danger-bright"
+              >
+                {urlError}
+              </p>
             )}
           </div>
 
-          {/* HTTP Auth Block (`31369` AuthCard) */}
-          <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex flex-col gap-3">
-            <label className="flex items-center gap-2.5 text-[12.5px] font-medium text-[#F4F4F5] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={useAuth}
-                onChange={(e) => setUseAuth(e.target.checked)}
-                className="w-4 h-4 rounded accent-[#2563EB]"
-              />
-              <span>Use HTTP authentication</span>
-            </label>
+          <div className="rounded-lg bg-bg-card border border-border-default p-[14px] flex flex-col gap-3">
+            <Checkbox
+              id="add-url-use-auth"
+              checked={useAuth}
+              onChange={setUseAuth}
+              label="Use HTTP authentication"
+              className="p-1"
+            />
 
             {useAuth && (
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="h-8 rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
-                  <User size={12} className="text-[#8B8B94] shrink-0" />
+                <div className="h-8 rounded-md bg-bg-canvas border border-border-input focus-within:border-accent-primary px-3 flex items-center gap-2 transition-colors">
+                  <User size={13} strokeWidth={1.8} className="text-text-muted shrink-0" aria-hidden="true" />
                   <input
                     type="text"
+                    aria-label="Username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Username"
-                    className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
+                    className="flex-1 bg-transparent text-[13px] text-text-primary placeholder:text-border-input focus:outline-none min-w-0 select-text"
                   />
                 </div>
 
-                <div className="h-8 rounded-[8px] bg-[#141416] border border-[#71717A] focus-within:border-[#3B82F6] px-2.5 flex items-center gap-2">
-                  <KeyRound size={12} className="text-[#8B8B94] shrink-0" />
+                <div className="h-8 rounded-md bg-bg-canvas border border-border-input focus-within:border-accent-primary px-3 flex items-center gap-2 transition-colors">
+                  <Lock size={13} strokeWidth={1.8} className="text-text-muted shrink-0" aria-hidden="true" />
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    aria-label="Password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] placeholder:text-[#71717A] focus:outline-none min-w-0"
+                    className="flex-1 bg-transparent font-mono text-[12px] text-text-primary placeholder:text-border-input focus:outline-none min-w-0 select-text"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="text-[#8B8B94] hover:text-[#F4F4F5]"
+                    className="text-text-muted hover:text-text-primary transition-colors shrink-0"
                   >
-                    {showPassword ? <EyeOff size={12} /> : <Eye size={12} />}
+                    {showPassword ? (
+                      <EyeOff size={13} strokeWidth={1.8} aria-hidden="true" />
+                    ) : (
+                      <Eye size={13} strokeWidth={1.8} aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -195,24 +233,35 @@ export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, onClose, onSub
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
-          >
+        <ModalFooter align="end" className="gap-3">
+          <Button variant="ghost" size="md" onClick={onClose} className="px-3">
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
             type="submit"
-            className="rheow-btn-primary h-8 px-4 text-[12px] font-medium flex items-center gap-1.5"
+            leftIcon={<ArrowRight size={13} strokeWidth={2} aria-hidden="true" />}
           >
-            <ArrowRight size={13} />
-            <span>Continue</span>
-          </button>
-        </div>
+            Continue
+          </Button>
+        </ModalFooter>
       </form>
+    </>
+  );
+};
+
+/**
+ * `AddUrlModal` matching FigCraft `06A` (`31043`) and `06L` (`36044`).
+ */
+export const AddUrlModal: React.FC<AddUrlModalProps> = ({ isOpen, ...props }) => {
+  if (!isOpen) return null;
+
+  const resetKey = `${props.initialUrl ?? ''}|${String(props.initialUseAuth ?? false)}|${props.initialUsername ?? ''}|${props.initialError ?? ''}`;
+
+  return (
+    <ModalDialog isOpen={isOpen} onClose={props.onClose} titleId="add-url-title" maxWidthClass="w-[540px]">
+      <AddUrlModalBody key={resetKey} {...props} />
     </ModalDialog>
   );
 };

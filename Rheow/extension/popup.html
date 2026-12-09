@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- [IMPROVISED - DS COMPLIANT]: Browser extension popup is absent from FigCraft Page 10;
+     aligned 100% to Mintify Bites Dark semantic tokens (src/styles/tokens.css) per approved BG-07. -->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -7,27 +9,39 @@
   <title>Rheow</title>
   <style>
     :root {
-      --canvas: #09090b;
-      --paper: #141416;
-      --elevated: #1f1f24;
-      --ash: #27272a;
-      --smoke: #3f3f46;
-      --ink: #f4f4f5;
-      --steel: #a1a1aa;
-      --fog: #71717a;
-      --silver: #52525b;
-      --blue: #2563eb;
-      --mint: rgba(16, 185, 129, 0.16);
-      --green: #34d399;
+      /* Mintify Bites Dark Semantic Tokens (from .figcraft-sync/tokens.json) */
+      --color-background: #141416;
+      --color-canvas: #111113;
+      --color-card: #18181b;
+      --color-popover: #1f1f24;
+      --color-bg-hover: #27272d;
+      --color-border: #242429;
+      --color-border-divider: #1e1e22;
+      --color-border-hover: #34343d;
+      --color-border-control: #52525b;
+      --color-border-input-strong: #71717a;
+      --color-border-zinc: #3f3f46;
 
-      --radius-outer: 14px;
-      --radius-card: 10px;
-      --radius-input: 8px;
-      --radius-button: 8px;
-      --radius-pill: 9999px;
+      --color-foreground: #f4f4f5;
+      --color-text-secondary: #a1a1aa;
+      --color-muted-foreground: #8b8b94;
+
+      --color-primary: #2563eb;
+      --color-primary-hover: #1d4ed8;
+      --color-primary-accent: #3b82f6;
+      --color-ring: #3b82f6;
+
+      --color-badge-green-bg: #002719;
+      --color-success: #10b981;
+      --color-success-bright: #34d399;
+
+      --radius-lg: 12px;
+      --radius-md: 8px;
+      --radius-sm: 6px;
+      --radius-full: 9999px;
 
       --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --font-mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     }
@@ -39,28 +53,28 @@
     }
 
     html {
-      background: var(--canvas);
+      background: var(--color-canvas);
       color-scheme: dark;
     }
 
     body {
       width: 352px;
       padding: 8px;
-      background: var(--canvas);
-      color: var(--ink);
+      background: var(--color-canvas);
+      color: var(--color-foreground);
       font-family: var(--font-sans);
       font-size: 13px;
-      line-height: 1.43;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
       user-select: none;
     }
 
     .popup-card {
-      background: var(--paper);
-      border: 1px solid var(--ash);
-      border-radius: var(--radius-outer);
+      background: var(--color-background);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
       padding: 14px 14px 12px;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.07);
     }
 
     .header {
@@ -69,7 +83,7 @@
       justify-content: space-between;
       gap: 8px;
       padding-bottom: 11px;
-      border-bottom: 1px solid var(--ash);
+      border-bottom: 1px solid var(--color-border-divider);
     }
 
     .brand {
@@ -92,21 +106,22 @@
       font-size: 13px;
       font-weight: 600;
       letter-spacing: -0.01em;
-      color: var(--ink);
+      color: var(--color-foreground);
     }
 
     .status-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      height: 22px;
+      height: 24px;
       padding: 0 8px;
-      border: 1px solid var(--ash);
-      border-radius: var(--radius-pill);
-      background: var(--elevated);
-      color: var(--steel);
+      border: 1px solid var(--color-border-control);
+      border-radius: var(--radius-sm);
+      background: var(--color-popover);
+      color: var(--color-text-secondary);
       font-size: 11px;
       font-weight: 500;
+      line-height: 1;
       white-space: nowrap;
       transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out),
         color 0.18s var(--ease-out);
@@ -116,26 +131,27 @@
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: var(--fog);
+      background: var(--color-muted-foreground);
       transition: background-color 0.18s var(--ease-out);
     }
 
     .status-pill.online {
-      background: var(--mint);
-      border-color: rgba(16, 185, 129, 0.35);
-      color: var(--green);
+      background: var(--color-badge-green-bg);
+      border-color: var(--color-success);
+      color: var(--color-success-bright);
     }
 
     .status-pill.online .status-dot {
-      background: var(--green);
+      background: var(--color-success);
     }
 
     .card {
-      margin-top: 11px;
+      margin-top: 12px;
       padding: 12px 14px;
-      background: var(--elevated);
-      border: 1px solid var(--ash);
-      border-radius: var(--radius-card);
+      background: var(--color-card);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
     }
 
     .setting {
@@ -148,7 +164,7 @@
     .setting + .setting {
       margin-top: 10px;
       padding-top: 10px;
-      border-top: 1px solid var(--ash);
+      border-top: 1px solid var(--color-border-divider);
     }
 
     .setting-copy {
@@ -159,15 +175,15 @@
     }
 
     .setting-label {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--ink);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--color-foreground);
       cursor: pointer;
     }
 
     .setting-hint {
       font-size: 11px;
-      color: var(--fog);
+      color: var(--color-muted-foreground);
       text-wrap: pretty;
     }
 
@@ -195,11 +211,12 @@
 
     .slider {
       position: relative;
-      width: 34px;
+      width: 36px;
       height: 20px;
-      border-radius: var(--radius-pill);
-      background: var(--smoke);
-      transition: background-color 0.16s var(--ease-out);
+      border-radius: var(--radius-full);
+      background: var(--color-bg-hover);
+      border: 1px solid var(--color-border-zinc);
+      transition: background-color 0.16s var(--ease-out), border-color 0.16s var(--ease-out);
       pointer-events: none;
     }
 
@@ -208,8 +225,8 @@
       position: absolute;
       top: 2px;
       left: 2px;
-      width: 16px;
-      height: 16px;
+      width: 14px;
+      height: 14px;
       border-radius: 50%;
       background: #ffffff;
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -217,87 +234,89 @@
     }
 
     .switch input:checked + .slider {
-      background: var(--blue);
+      background: var(--color-primary);
+      border-color: var(--color-primary-accent);
     }
 
     .switch input:checked + .slider::before {
-      transform: translateX(14px);
+      transform: translateX(16px);
     }
 
     .switch input:focus-visible + .slider {
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35);
+      outline: 2px solid var(--color-ring);
+      outline-offset: 1px;
     }
 
     .quick-send {
       display: flex;
       gap: 8px;
-      margin-top: 11px;
+      margin-top: 12px;
     }
 
     #quickUrl {
       flex: 1;
       min-width: 0;
-      height: 34px;
+      height: 32px;
       padding: 0 10px;
-      background: var(--canvas);
-      border: 1px solid var(--smoke);
-      border-radius: var(--radius-input);
-      color: var(--ink);
+      background: var(--color-card);
+      border: 1px solid var(--color-border-input-strong);
+      border-radius: var(--radius-md);
+      color: var(--color-foreground);
       font-family: var(--font-sans);
       font-size: 12px;
       outline: none;
       user-select: text;
-      transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out);
+      transition: border-color 0.15s var(--ease-out), background-color 0.15s var(--ease-out);
     }
 
     #quickUrl::placeholder {
-      color: var(--fog);
+      color: var(--color-muted-foreground);
     }
 
     #quickUrl:hover {
-      border-color: #52525b;
+      border-color: var(--color-text-secondary);
     }
 
     #quickUrl:focus-visible {
-      border-color: var(--blue);
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+      border-color: var(--color-ring);
+      outline: none;
     }
 
     .btn-primary {
-      height: 34px;
+      height: 32px;
       min-width: 64px;
       padding: 0 14px;
-      background: var(--blue);
-      border: 1px solid var(--blue);
-      border-radius: var(--radius-button);
+      background: linear-gradient(180deg, var(--color-primary) 0%, var(--color-primary-hover) 100%);
+      border: 1px solid rgba(96, 165, 250, 0.25);
+      border-radius: var(--radius-md);
       color: #ffffff;
       font-family: var(--font-sans);
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       cursor: pointer;
-      transition: background-color 0.15s var(--ease-out), transform 0.1s var(--ease-out),
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.31), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      transition: filter 0.12s var(--ease-out), transform 0.09s var(--ease-out),
         opacity 0.15s var(--ease-out);
     }
 
     .btn-primary:hover:not(:disabled) {
-      background: #1d4ed8;
-      border-color: #1d4ed8;
+      filter: brightness(1.08);
     }
 
     .btn-primary:active:not(:disabled) {
-      transform: scale(0.97);
+      transform: scale(0.975);
     }
 
     .btn-primary:focus-visible {
-      outline: none;
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35);
+      outline: 2px solid var(--color-ring);
+      outline-offset: 1px;
     }
 
     .btn-primary:disabled {
       opacity: 0.55;
-      cursor: default;
+      cursor: not-allowed;
     }
 
     .footer {
@@ -306,9 +325,10 @@
       justify-content: center;
       gap: 6px;
       margin-top: 10px;
-      color: var(--fog);
+      color: var(--color-muted-foreground);
       font-family: var(--font-mono);
       font-size: 11px;
+      font-variant-numeric: tabular-nums;
       letter-spacing: 0.02em;
     }
 
@@ -316,12 +336,15 @@
       width: 2px;
       height: 2px;
       border-radius: 50%;
-      background: var(--fog);
+      background: var(--color-muted-foreground);
     }
 
     @media (prefers-reduced-motion: reduce) {
       * {
         transition-duration: 0.01ms !important;
+      }
+      .btn-primary:active:not(:disabled) {
+        transform: none !important;
       }
     }
   </style>
@@ -332,7 +355,7 @@
       <div class="brand">
         <div class="logo" aria-hidden="true">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="22" height="22" role="img" aria-label="Rheow Logo">
-            <rect x="4" y="4" width="248" height="248" rx="52" fill="#141416" stroke="#27272a" stroke-width="7" />
+            <rect x="4" y="4" width="248" height="248" rx="52" fill="#1f1f24" stroke="#34343d" stroke-width="7" />
             <g transform="translate(18, 18) scale(0.859375)">
               <g fill="none" stroke-linecap="round" stroke-linejoin="round">
                 <path stroke="#3b82f6" stroke-width="28" d="M 102 48 L 168 114" />

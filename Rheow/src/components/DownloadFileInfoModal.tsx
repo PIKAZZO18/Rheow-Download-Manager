@@ -1,27 +1,34 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Download,
-  X,
-  Copy,
   Check,
-  FolderOpen,
   Clock,
-  Loader2,
+  Copy,
+  Download,
+  Folder,
+  FolderOpen,
+  Globe,
   HardDrive,
   Lock,
 } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { DownloadCategory } from '../types/download';
+import { nativeBridge } from '../lib/native-bridge';
+import type { BrowserAddDownloadPayload, DownloadCategory } from '../types/download';
 import {
   resolveCategoryPathPreview,
   type QueueRecord,
 } from '../types/settings';
 import { formatBytes } from '../utils/format';
-import { ModalDialog } from './ui/ModalDialog';
+import { Button } from './ui/Button';
+import { Checkbox } from './ui/Checkbox';
 import { FileTypeBadge } from './ui/FileTypeBadge';
-import { StatusBadge } from './ui/StatusBadge';
+import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
 import { Select } from './ui/Select';
+import { StatusBadge } from './ui/StatusBadge';
+
+export interface DownloadFileInfoDiskWarning {
+  requiredBytes: number;
+  freeBytes: number;
+  driveLabel: string;
+}
 
 export interface DownloadFileInfoModalProps {
   isOpen: boolean;
@@ -34,14 +41,13 @@ export interface DownloadFileInfoModalProps {
   openFolderOnFinishDefault?: boolean;
   queues?: QueueRecord[];
   defaultQueueId?: string;
-  initialData?: {
-    url?: string;
-    filename?: string;
-    cookie?: string;
-    referer?: string;
-    totalSize?: number;
-    destinationPath?: string;
-  } | null;
+  initialData?: BrowserAddDownloadPayload | null;
+  initialCategoryLabel?: string;
+  initialProbing?: boolean;
+  initialSupportsRange?: boolean;
+  initialSizeUnknown?: boolean;
+  initialOpenFolderOnFinish?: boolean;
+  initialDiskWarning?: DownloadFileInfoDiskWarning | null;
   onStartDownload: (params: {
     url: string;
     filename: string;
@@ -62,16 +68,6 @@ export interface DownloadFileInfoModalProps {
   }) => void;
 }
 
-interface ProbeResponse {
-  url: string;
-  filename: string;
-  category: string;
-  total_size: number;
-  supports_range: boolean;
-  etag?: string;
-  last_modified?: string;
-}
-
 const CATEGORY_LIST: DownloadCategory[] = [
   'Programs',
   'Compressed',
@@ -84,7 +80,19 @@ const CATEGORY_LIST: DownloadCategory[] = [
 function normalizeCategory(raw?: string): DownloadCategory {
   if (!raw) return 'Other';
   const match = CATEGORY_LIST.find((c) => c.toLowerCase() === raw.toLowerCase());
-  return match || 'Other';
+  return match ?? 'Other';
+}
+
+function guessCategoryFromFilename(name: string): DownloadCategory {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz'].includes(ext)) return 'Compressed';
+  if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'iso'].includes(ext)) return 'Programs';
+  if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'wmv'].includes(ext)) return 'Video';
+  if (['pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'txt', 'epub'].includes(ext)) {
+    return 'Documents';
+  }
+  if (['mp3', 'flac', 'wav', 'aac', 'ogg', 'm4a'].includes(ext)) return 'Music';
+  return 'Other';
 }
 
 function deriveFilenameFromUrl(url: string): string {
@@ -93,16 +101,20 @@ function deriveFilenameFromUrl(url: string): string {
     const seg = u.pathname.split('/').filter(Boolean).pop();
     if (seg) return decodeURIComponent(seg);
   } catch {
-    // Ignore
+    // Ignore invalid URL
   }
   return 'download.bin';
 }
 
-/**
- * `DownloadFileInfoModal` matching FigCraft `06B`, `06M` (Single-Stream), and `06R` (Pre-flight Disk Warning).
- */
-export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
-  isOpen,
+function formatBadgeBytes(bytes: number): string {
+  if (bytes <= 0) return 'Size Unknown';
+  const formatted = formatBytes(bytes);
+  return formatted.replace(/\.00\s+(MB|GB|TB)$/, ' $1');
+}
+
+type DownloadFileInfoBodyProps = Omit<DownloadFileInfoModalProps, 'isOpen'>;
+
+const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
   onClose,
   isQueueMode = false,
   defaultSegmentCount = 8,
@@ -113,23 +125,23 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
   queues = [],
   defaultQueueId = 'main',
   initialData,
+  initialCategoryLabel,
+  initialProbing,
+  initialSupportsRange,
+  initialSizeUnknown,
+  initialOpenFolderOnFinish,
+  initialDiskWarning = null,
   onStartDownload,
 }) => {
-  const url = initialData?.url || '';
-  const [filename, setFilename] = useState(initialData?.filename || deriveFilenameFromUrl(url));
-  const [category, setCategory] = useState<DownloadCategory>('Programs');
-  const [savePath, setSavePath] = useState(initialData?.destinationPath || '');
-  const [customDir, setCustomDir] = useState<string | null>(null);
-  const [totalSize, setTotalSize] = useState<number>(initialData?.totalSize || 0);
-  const [supportsRange, setSupportsRange] = useState<boolean>(true);
-  const [etag, setEtag] = useState<string | undefined>();
-  const [lastModified, setLastModified] = useState<string | undefined>();
-  const [isProbing, setIsProbing] = useState(false);
-  const [openFolderOnFinish, setOpenFolderOnFinish] = useState(openFolderOnFinishDefault);
-  const [selectedQueueId, setSelectedQueueId] = useState(defaultQueueId);
-  const [freeDiskBytes, setFreeDiskBytes] = useState<number | null>(null);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-  const probeIdRef = useRef(0);
+  const url = initialData?.url ?? '';
+  const resolvedInitName = initialData?.filename || deriveFilenameFromUrl(url);
+  const guessedCat = guessCategoryFromFilename(resolvedInitName);
+
+  const isDeterministicPreset =
+    initialProbing !== undefined ||
+    initialSupportsRange !== undefined ||
+    initialSizeUnknown !== undefined ||
+    initialDiskWarning !== null;
 
   const buildDestPath = useCallback(
     (cat: DownloadCategory, name: string, dirOverride: string | null): string => {
@@ -147,44 +159,73 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
     [defaultDownloadPath, categorySubfolders]
   );
 
-  // Run HTTP probe on open
+  const [filename, setFilename] = useState(resolvedInitName);
+  const [category, setCategory] = useState<DownloadCategory>(guessedCat);
+  const [savePath, setSavePath] = useState(
+    () => initialData?.destinationPath || buildDestPath(guessedCat, resolvedInitName, null)
+  );
+  const [customDir, setCustomDir] = useState<string | null>(null);
+  const [totalSize, setTotalSize] = useState<number>(
+    initialSizeUnknown ? -1 : (initialData?.totalSize ?? 0)
+  );
+  const [supportsRange, setSupportsRange] = useState<boolean>(initialSupportsRange ?? true);
+  const [etag, setEtag] = useState<string | undefined>();
+  const [lastModified, setLastModified] = useState<string | undefined>();
+  const [isProbing, setIsProbing] = useState<boolean>(
+    isDeterministicPreset ? (initialProbing ?? false) : Boolean(url)
+  );
+  const [openFolderOnFinish, setOpenFolderOnFinish] = useState<boolean>(
+    initialOpenFolderOnFinish ?? openFolderOnFinishDefault
+  );
+  const [selectedQueueId, setSelectedQueueId] = useState(defaultQueueId);
+  const [freeDiskBytes, setFreeDiskBytes] = useState<number | null>(
+    initialDiskWarning ? initialDiskWarning.freeBytes : null
+  );
+  const [diskWarningOverride, setDiskWarningOverride] =
+    useState<DownloadFileInfoDiskWarning | null>(initialDiskWarning);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const probeIdRef = useRef(0);
+
   useEffect(() => {
-    if (!isOpen || !url) return;
+    if (!url || isDeterministicPreset) return;
     const myId = ++probeIdRef.current;
-    const initName = initialData?.filename || deriveFilenameFromUrl(url);
-    setFilename(initName);
-    setTotalSize(initialData?.totalSize || 0);
-    setSupportsRange(true);
-    setCustomDir(null);
-    setOpenFolderOnFinish(openFolderOnFinishDefault);
-    setSelectedQueueId(defaultQueueId);
-    setSavePath(
-      initialData?.destinationPath || buildDestPath('Other', initName, null)
-    );
 
     const runProbe = async () => {
-      setIsProbing(true);
       try {
-        const res = await invoke<ProbeResponse>('probe_url', {
+        const res = await nativeBridge.probeDownload({
           url,
           cookie: initialData?.cookie ?? null,
           referer: initialData?.referer ?? null,
           timeoutSeconds: connectionTimeoutSeconds,
         });
         if (probeIdRef.current !== myId) return;
-        const resolvedName = initialData?.filename || res.filename || initName;
-        const resolvedCat = normalizeCategory(res.category);
-        setFilename(resolvedName);
-        setCategory(resolvedCat);
+        const nextName = initialData?.filename || res.filename || resolvedInitName;
+        const nextCat = normalizeCategory(res.category);
+        setFilename(nextName);
+        setCategory(nextCat);
         setTotalSize(res.total_size || 0);
         setSupportsRange(res.supports_range !== false);
-        setEtag(res.etag);
-        setLastModified(res.last_modified);
-        setSavePath(
-          initialData?.destinationPath || buildDestPath(resolvedCat, resolvedName, null)
-        );
+        setEtag(res.etag ?? undefined);
+        setLastModified(res.last_modified ?? undefined);
+        if (!initialData?.destinationPath) {
+          try {
+            const defaultDest = await nativeBridge.getDefaultDestination({
+              category: nextCat,
+              filename: nextName,
+              basePath: defaultDownloadPath || null,
+              categorySubfolders: categorySubfolders ?? null,
+            });
+            if (probeIdRef.current === myId) {
+              setSavePath(defaultDest);
+            }
+          } catch {
+            if (probeIdRef.current === myId) {
+              setSavePath(buildDestPath(nextCat, nextName, null));
+            }
+          }
+        }
       } catch {
-        // Keep initial values on probe failure
+        // Preserve initial values on probe error
       } finally {
         if (probeIdRef.current === myId) setIsProbing(false);
       }
@@ -192,28 +233,25 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
 
     void runProbe();
   }, [
-    isOpen,
     url,
+    isDeterministicPreset,
+    resolvedInitName,
     initialData?.filename,
-    initialData?.totalSize,
     initialData?.destinationPath,
     initialData?.cookie,
     initialData?.referer,
     connectionTimeoutSeconds,
-    openFolderOnFinishDefault,
-    defaultQueueId,
+    defaultDownloadPath,
+    categorySubfolders,
     buildDestPath,
   ]);
 
-  // Pre-flight disk space check (`06R`)
   useEffect(() => {
-    if (!isOpen || !savePath) {
-      setFreeDiskBytes(null);
-      return;
-    }
+    if (!savePath || diskWarningOverride) return;
     let active = true;
     const dirOnly = savePath.replace(/[\\/][^\\/]+$/, '') || savePath;
-    invoke<number>('get_free_disk_space', { path: dirOnly })
+    nativeBridge
+      .getFreeDiskSpace(dirOnly)
       .then((free) => {
         if (active) setFreeDiskBytes(free);
       })
@@ -223,25 +261,25 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
     return () => {
       active = false;
     };
-  }, [isOpen, savePath]);
+  }, [savePath, diskWarningOverride]);
 
-  if (!isOpen) return null;
-
+  const effectiveRequiredBytes = diskWarningOverride?.requiredBytes ?? totalSize;
+  const effectiveFreeBytes = diskWarningOverride?.freeBytes ?? (savePath ? freeDiskBytes : null);
   const isInsufficientDisk =
-    freeDiskBytes !== null && totalSize > 0 && freeDiskBytes < totalSize;
+    effectiveFreeBytes !== null &&
+    effectiveRequiredBytes > 0 &&
+    effectiveFreeBytes < effectiveRequiredBytes;
   const isSingleStream = !supportsRange;
+  const isSizeUnknown = Boolean(initialSizeUnknown) || totalSize <= 0;
   const driveMatch = savePath.match(/^([A-Za-z]:)/);
-  const driveLabel = driveMatch ? `OS (${driveMatch[1]})` : 'target drive';
+  const driveLabel =
+    diskWarningOverride?.driveLabel ?? (driveMatch ? `OS (${driveMatch[1]})` : 'target drive');
 
   const handleBrowseFolder = async () => {
     try {
-      const dirOnly = savePath.replace(/[\\/][^\\/]+$/, '');
-      const selected = await openDialog({
-        directory: true,
-        multiple: false,
-        defaultPath: dirOnly || defaultDownloadPath || undefined,
-      });
+      const selected = await nativeBridge.pickDestinationFolder();
       if (typeof selected === 'string' && selected.trim()) {
+        setDiskWarningOverride(null);
         setCustomDir(selected);
         setSavePath(buildDestPath(category, filename, selected));
       }
@@ -257,11 +295,15 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
 
   const handleCopyUrl = async () => {
     try {
-      await navigator.clipboard.writeText(url);
+      try {
+        await nativeBridge.copyTextToClipboard(url);
+      } catch {
+        await navigator.clipboard.writeText(url);
+      }
       setCopiedUrl(true);
       window.setTimeout(() => setCopiedUrl(false), 1600);
     } catch {
-      // Ignore
+      // Ignore clipboard error
     }
   };
 
@@ -272,11 +314,11 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
       filename: filename.trim() || deriveFilenameFromUrl(url),
       category,
       destinationPath: savePath,
-      totalSize,
+      totalSize: totalSize > 0 ? totalSize : 0,
       segmentCount: supportsRange ? defaultSegmentCount : 1,
       openFolderOnFinish,
-      cookie: initialData?.cookie,
-      referer: initialData?.referer,
+      cookie: initialData?.cookie ?? undefined,
+      referer: initialData?.referer ?? undefined,
       etag,
       lastModified,
       downloadLater,
@@ -286,51 +328,37 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
     onClose();
   };
 
-  return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="file-info-title" maxWidthClass="w-[580px]">
-      {/* Header (`31742` / `42279`) */}
-      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`w-7 h-7 rounded-[7px] border border-[#242429] flex items-center justify-center ${
-              isSingleStream
-                ? 'bg-[#451A03] text-[#FBBF24]'
-                : 'bg-[#172554] text-[#60A5FA]'
-            }`}
-          >
-            <Download size={14} strokeWidth={1.8} />
-          </span>
-          <h1 id="file-info-title" className="text-[14px] font-semibold text-[#F4F4F5]">
-            Download File Info
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
-        >
-          <X size={13} />
-        </button>
-      </div>
+  const categoryOptions = CATEGORY_LIST.map((cat) => ({
+    value: cat,
+    label: cat === category && initialCategoryLabel ? initialCategoryLabel : cat,
+  }));
 
-      {/* Body */}
-      <div className="p-5 flex flex-col gap-4">
-        {/* Top File Summary Card (`31742` identity) */}
-        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex items-center gap-3.5">
+  return (
+    <>
+      <ModalHeader
+        title="Download File Info"
+        titleId="file-info-title"
+        icon={<Download size={14} strokeWidth={1.8} />}
+        iconTone={isSingleStream ? 'amber' : 'blue'}
+        onClose={onClose}
+        className="py-[14px]"
+      />
+
+      <div className="p-5 flex flex-col gap-[14px]">
+        <div className="rounded-lg bg-bg-card border border-border-default p-[14px] flex items-center gap-[14px]">
           <FileTypeBadge category={category} size="hero" />
           <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="h-6 px-2 rounded-[6px] bg-[#232329] border border-[#6C6C75] text-[11px] font-medium text-[#A1A1AA] inline-flex items-center">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="h-6 px-2 rounded-sm bg-bg-muted border border-badge-neutral-border text-[11px] font-medium text-text-secondary inline-flex items-center leading-none">
                 {category}
               </span>
-              <span className="h-6 px-2 rounded-[6px] bg-[#232329] border border-[#6C6C75] font-mono text-[11px] text-[#A1A1AA] inline-flex items-center">
-                {totalSize > 0 ? formatBytes(totalSize) : 'Size Unknown'}
+              <span className="h-6 px-2 rounded-sm bg-bg-muted border border-badge-neutral-border text-[11px] font-medium text-text-secondary inline-flex items-center leading-none tabular-nums">
+                {isSizeUnknown ? 'Size Unknown' : formatBadgeBytes(totalSize)}
               </span>
               <StatusBadge
                 status={isSingleStream ? 'paused' : 'completed'}
                 label={isSingleStream ? 'Single Stream Only' : 'Direct Resume Supported'}
-                showDot
+                showDot={false}
               />
             </div>
             <input
@@ -341,41 +369,63 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
                 setFilename(e.target.value);
                 setSavePath(buildDestPath(category, e.target.value, customDir));
               }}
-              className="w-full bg-transparent text-[13.5px] font-semibold text-[#F4F4F5] focus:outline-none truncate"
+              className="w-full bg-transparent text-[14px] font-semibold leading-[19px] text-text-primary focus:outline-none truncate select-text"
             />
           </div>
         </div>
 
-        {/* Source URL */}
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-medium text-[#A1A1AA]">Source URL</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-medium leading-[16px] text-text-secondary">
+              Source URL
+            </span>
             {isProbing && (
-              <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[#60A5FA]">
-                <Loader2 size={11} className="animate-spin" />
-                <span>Inspecting server headers…</span>
+              <span className="text-[12px] font-medium leading-[16px] text-accent-text">
+                Inspecting server headers…
               </span>
             )}
           </div>
-          <div className="h-[34px] rounded-[8px] bg-[#141416] border border-[#71717A] px-3 flex items-center gap-2">
-            <Lock size={12} className="text-[#8B8B94] shrink-0" />
-            <span className="flex-1 font-mono text-[12px] text-[#A1A1AA] truncate">{url}</span>
+          <div className="h-[34px] rounded-md bg-bg-canvas border border-border-input px-3 flex items-center gap-2">
+            {isProbing || !url.toLowerCase().startsWith('https://') ? (
+              <Globe
+                size={13}
+                strokeWidth={1.8}
+                className="text-text-muted shrink-0"
+                aria-hidden="true"
+              />
+            ) : (
+              <Lock
+                size={13}
+                strokeWidth={1.8}
+                className="text-text-muted shrink-0"
+                aria-hidden="true"
+              />
+            )}
+            <span className="flex-1 font-mono text-[12px] text-text-primary truncate select-text">
+              {url}
+            </span>
             <button
               type="button"
               onClick={() => void handleCopyUrl()}
               title="Copy URL"
               aria-label="Copy URL"
-              className="text-[#8B8B94] hover:text-[#F4F4F5] p-1 rounded shrink-0"
+              className="text-text-muted hover:text-text-primary rounded-xs transition-colors shrink-0 inline-flex items-center justify-center"
             >
-              {copiedUrl ? <Check size={12} className="text-[#10B981]" /> : <Copy size={12} />}
+              {copiedUrl ? (
+                <Check size={13} strokeWidth={2} className="text-status-success" aria-hidden="true" />
+              ) : (
+                <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
+              )}
             </button>
           </div>
         </div>
 
-        {/* Category + Save To Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-[164px_1fr] gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-3">
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="file-info-cat" className="text-[12px] font-medium text-[#A1A1AA]">
+            <label
+              htmlFor="file-info-cat"
+              className="text-[12px] font-medium leading-[16px] text-text-secondary"
+            >
               Category
             </label>
             <Select
@@ -383,46 +433,54 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
               ariaLabel="Category"
               value={category}
               onChange={(val) => handleCategoryChange(val)}
-              options={CATEGORY_LIST.map((cat) => ({ value: cat, label: cat }))}
+              options={categoryOptions}
               className="h-[34px] w-full"
             />
           </div>
 
           <div className="flex flex-col gap-1.5 min-w-0">
-            <label htmlFor="file-info-path" className="text-[12px] font-medium text-[#A1A1AA]">
+            <label
+              htmlFor="file-info-path"
+              className="text-[12px] font-medium leading-[16px] text-text-secondary"
+            >
               Save To
             </label>
             <div
-              className={`h-[34px] rounded-[8px] bg-[#141416] border px-3 flex items-center gap-2 transition-colors ${
+              className={`h-[34px] rounded-md bg-bg-canvas border px-3 flex items-center gap-2 transition-colors ${
                 isInsufficientDisk
-                  ? 'border-[#EF4444]'
-                  : 'border-[#71717A] focus-within:border-[#3B82F6]'
+                  ? 'border-status-danger'
+                  : 'border-border-input focus-within:border-accent-primary'
               }`}
             >
               <input
                 id="file-info-path"
                 type="text"
                 value={savePath}
-                onChange={(e) => setSavePath(e.target.value)}
-                className="flex-1 bg-transparent font-mono text-[12px] text-[#F4F4F5] focus:outline-none min-w-0"
+                onChange={(e) => {
+                  setDiskWarningOverride(null);
+                  setSavePath(e.target.value);
+                }}
+                className="flex-1 bg-transparent font-mono text-[12px] text-text-primary focus:outline-none min-w-0 select-text"
               />
               <button
                 type="button"
                 onClick={() => void handleBrowseFolder()}
                 title="Browse folder"
                 aria-label="Browse folder"
-                className="text-[#8B8B94] hover:text-[#F4F4F5] p-1 rounded shrink-0"
+                className="text-text-muted hover:text-text-primary rounded-xs transition-colors shrink-0 inline-flex items-center justify-center"
               >
-                <FolderOpen size={13} />
+                <Folder size={13} strokeWidth={1.8} aria-hidden="true" />
               </button>
             </div>
           </div>
         </div>
 
-        {/* Optional Target Queue Selector when multiple queues exist */}
-        {queues.length > 1 && (
+        {isQueueMode && queues.length > 1 && (
           <div className="flex items-center justify-between gap-3">
-            <label htmlFor="file-info-queue" className="text-[12px] font-medium text-[#A1A1AA]">
+            <label
+              htmlFor="file-info-queue"
+              className="text-[12px] font-medium text-text-secondary"
+            >
               Target Queue
             </label>
             <Select
@@ -437,71 +495,119 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
           </div>
         )}
 
-        {/* `06R` Pre-flight Disk Warning Banner (`42279` DiskWarning) */}
-        {isInsufficientDisk && freeDiskBytes !== null && (
-          <div className="rounded-[10px] bg-[#3F1518] border border-[#EF4444] px-3 py-2.5 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 text-[12px] text-[#FCA5A5] min-w-0">
-              <HardDrive size={14} className="text-[#F87171] shrink-0" />
-              <span className="truncate">
-                Requires {formatBytes(totalSize)} · Only {formatBytes(freeDiskBytes)} free on{' '}
-                {driveLabel}
+        {isInsufficientDisk && effectiveFreeBytes !== null && (
+          <div
+            role="alert"
+            className="rounded-[10px] bg-surface-danger-subtle border border-border-danger-subtle px-3 py-2.5 flex items-center justify-between gap-2.5"
+          >
+            <div className="flex items-center gap-2 text-[12px] font-normal text-ink-danger-light min-w-0">
+              <HardDrive
+                size={14}
+                strokeWidth={1.8}
+                className="text-ink-danger-bright shrink-0"
+                aria-hidden="true"
+              />
+              <span className="truncate tabular-nums">
+                Requires {formatBytes(effectiveRequiredBytes)} · Only{' '}
+                {formatBytes(effectiveFreeBytes)} free on {driveLabel}
               </span>
             </div>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => void handleBrowseFolder()}
-              className="h-[28px] px-2.5 rounded-[8px] bg-[#18181B] border border-[#52525B] hover:border-[#71717A] text-[#F4F4F5] text-[11.5px] font-medium flex items-center gap-1.5 shrink-0 transition-colors"
+              leftIcon={<FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />}
+              className="h-7 rounded-md pl-[11px] pr-[13px] text-[12px]"
             >
-              <FolderOpen size={12} />
-              <span>Change Folder</span>
-            </button>
+              Change Folder
+            </Button>
           </div>
         )}
       </div>
 
-      {/* Footer */}
-      <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-between gap-3 flex-wrap">
-        <label className="flex items-center gap-2 text-[12px] text-[#A1A1AA] cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={openFolderOnFinish}
-            onChange={(e) => setOpenFolderOnFinish(e.target.checked)}
-            className="w-4 h-4 rounded accent-[#2563EB]"
-          />
-          <span>Open folder on finish</span>
-        </label>
+      <ModalFooter align="between">
+        <Checkbox
+          id="file-info-open-folder"
+          checked={openFolderOnFinish}
+          onChange={setOpenFolderOnFinish}
+          label="Open folder on finish"
+          className="p-1"
+        />
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="md"
             disabled={isInsufficientDisk}
             onClick={() => handleStart(true)}
-            className="rheow-btn-ghost h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-45"
+            leftIcon={<Clock size={13} strokeWidth={1.8} aria-hidden="true" />}
+            style={
+              isInsufficientDisk
+                ? {
+                    background: 'var(--tok-btn-disabled-bg)',
+                    borderColor: 'var(--tok-border-zinc)',
+                    color: 'var(--tok-btn-disabled-text)',
+                    opacity: 1,
+                  }
+                : undefined
+            }
           >
-            <Clock size={12} />
-            <span>Download Later</span>
-          </button>
-          <button
-            type="button"
+            Download Later
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
             disabled={isInsufficientDisk}
             onClick={() => handleStart(isQueueMode)}
-            className={`h-8 px-4 rounded-[8px] text-[12px] font-medium flex items-center gap-1.5 ${
+            leftIcon={<Download size={13} strokeWidth={1.8} aria-hidden="true" />}
+            style={
               isInsufficientDisk
-                ? 'bg-[#1E293B] border border-[#334155] text-[#94A3B8] cursor-not-allowed'
-                : 'rheow-btn-primary'
-            }`}
+                ? {
+                    background: 'var(--tok-btn-primary-disabled-bg)',
+                    borderColor: 'var(--tok-btn-primary-disabled-border)',
+                    color: 'var(--tok-btn-primary-disabled-text)',
+                    boxShadow: 'none',
+                    opacity: 1,
+                  }
+                : undefined
+            }
           >
-            <Download size={12} />
-            <span>
-              {isQueueMode
-                ? 'Add to Queue'
-                : isSingleStream
-                ? 'Start Single-Stream'
-                : 'Start Download'}
-            </span>
-          </button>
+            {isQueueMode ? 'Add to Queue' : 'Start Download'}
+          </Button>
         </div>
-      </div>
+      </ModalFooter>
+    </>
+  );
+};
+
+/**
+ * `DownloadFileInfoModal` matching FigCraft `06B` (`31416`), `06M` (`36354`), and `06R` (`42005`).
+ */
+export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
+  isOpen,
+  ...props
+}) => {
+  if (!isOpen) return null;
+
+  const resetKey = [
+    props.initialData?.url ?? '',
+    props.initialData?.filename ?? '',
+    props.initialData?.destinationPath ?? '',
+    String(props.initialProbing ?? ''),
+    String(props.initialSupportsRange ?? ''),
+    String(props.initialSizeUnknown ?? ''),
+    String(props.initialOpenFolderOnFinish ?? ''),
+    String(props.initialDiskWarning?.freeBytes ?? ''),
+  ].join('|');
+
+  return (
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={props.onClose}
+      titleId="file-info-title"
+      maxWidthClass="w-[580px]"
+    >
+      <DownloadFileInfoBody key={resetKey} {...props} />
     </ModalDialog>
   );
 };

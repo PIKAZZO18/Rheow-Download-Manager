@@ -1,10 +1,11 @@
 import React from 'react';
-import { DownloadCloud, Sparkles, Pause, X } from 'lucide-react';
+import { DownloadCloud, Pause, Sparkles } from 'lucide-react';
 import type { UpdateState } from '../types/updater';
 import { plainReleaseNotes } from '../utils/releaseNotes';
-import { ModalDialog } from './ui/ModalDialog';
+import { Button } from './ui/Button';
+import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
 
-interface UpdateInstallDialogProps {
+export interface UpdateInstallDialogProps {
   isOpen: boolean;
   state: UpdateState | null;
   onClose: () => void;
@@ -12,7 +13,7 @@ interface UpdateInstallDialogProps {
 }
 
 /**
- * `UpdateInstallDialog` matching FigCraft `06J` (`R06B_Modals_Alert_Update.png`).
+ * `UpdateInstallDialog` matching FigCraft `06J` (`34461`).
  */
 export const UpdateInstallDialog: React.FC<UpdateInstallDialogProps> = ({
   isOpen,
@@ -25,35 +26,35 @@ export const UpdateInstallDialog: React.FC<UpdateInstallDialogProps> = ({
   const active = state.activeDownloads;
   const noteLines = plainReleaseNotes(state.info.notes)
     .split('\n')
-    .map((l) => l.trim())
+    .map((line) => line.trim())
     .filter(Boolean)
     .slice(0, 4);
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="update-install-title" maxWidthClass="w-[460px]">
-      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
-            <Sparkles size={14} strokeWidth={1.8} />
-          </span>
-          <h1 id="update-install-title" className="text-[14px] font-semibold text-[#F4F4F5]">
-            Install Rheow {state.info.version}
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
-        >
-          <X size={13} />
-        </button>
-      </div>
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="update-install-title"
+      maxWidthClass="w-[460px]"
+    >
+      <ModalHeader
+        title={`Install Rheow ${state.info.version}`}
+        titleId="update-install-title"
+        icon={<Sparkles size={14} strokeWidth={1.8} />}
+        iconTone="blue"
+        onClose={onClose}
+        className="min-h-[57px] py-[14px]"
+      />
 
-      <div className="p-5 flex flex-col gap-3.5">
+      <div className="p-5 flex flex-col gap-[14px]">
         {active > 0 && (
-          <div className="rounded-[10px] bg-[#451A03] border border-[#B45309] px-3.5 py-2.5 flex items-start gap-2.5 text-[12px] text-[#FDE68A]">
-            <Pause size={14} className="text-[#FBBF24] shrink-0 mt-0.5" />
+          <div className="rounded-popover bg-surface-warning-subtle border border-border-warning-subtle p-3 flex items-center gap-2.5 text-[12px] font-normal leading-[1.45] text-ink-warning-light">
+            <Pause
+              size={15}
+              strokeWidth={1.8}
+              className="text-ink-warning-bright shrink-0"
+              aria-hidden="true"
+            />
             <span>
               {active} active download{active === 1 ? '' : 's'} will pause and resume automatically
               after restart.
@@ -61,41 +62,37 @@ export const UpdateInstallDialog: React.FC<UpdateInstallDialogProps> = ({
           </div>
         )}
 
-        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-[14px] flex flex-col gap-1.5">
-          <div className="text-[12px] font-semibold text-[#F4F4F5] mb-0.5">
-            What&apos;s New in {state.info.version}
+        <div className="rounded-lg bg-bg-card border border-border-default p-[14px] flex flex-col gap-1.5">
+          <div className="text-[12px] font-medium leading-[1.35] text-text-primary">
+            What&rsquo;s new in {state.info.version}
           </div>
           {noteLines.length > 0 ? (
             noteLines.map((line, idx) => (
-              <p key={idx} className="text-[12px] text-[#A1A1AA] leading-snug">
+              <p key={idx} className="text-[12px] font-normal leading-[1.45] text-text-secondary">
                 {line.startsWith('•') || line.startsWith('-') ? line : `• ${line}`}
               </p>
             ))
           ) : (
-            <p className="text-[12px] text-[#A1A1AA]">
+            <p className="text-[12px] font-normal leading-[1.45] text-text-secondary">
               Signed installer verified and ready to apply.
             </p>
           )}
         </div>
       </div>
 
-      <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end gap-3">
-        <button
-          type="button"
-          onClick={onClose}
-          className="rheow-btn-ghost h-8 px-3.5 text-[12px] font-medium"
-        >
+      <ModalFooter className="min-h-[57px] gap-3">
+        <Button variant="ghost" size="md" className="px-3" onClick={onClose}>
           Later
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="primary"
+          size="md"
+          leftIcon={<DownloadCloud size={13} strokeWidth={1.8} aria-hidden="true" />}
           onClick={onConfirm}
-          className="rheow-btn-primary h-8 px-3.5 text-[12px] font-medium flex items-center gap-1.5"
         >
-          <DownloadCloud size={13} />
-          <span>{active > 0 ? 'Pause All & Install' : 'Install & Restart'}</span>
-        </button>
-      </div>
+          {active > 0 ? 'Pause All & Install' : 'Install & Restart'}
+        </Button>
+      </ModalFooter>
     </ModalDialog>
   );
 };

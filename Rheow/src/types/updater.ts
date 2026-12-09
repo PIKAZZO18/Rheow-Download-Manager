@@ -1,3 +1,4 @@
+/** Matches Rust `updater::UpdatePhase` (`#[serde(rename_all = "camelCase")]`). */
 export type UpdatePhase =
   | 'idle'
   | 'checking'
@@ -9,18 +10,21 @@ export type UpdatePhase =
   | 'upToDate'
   | 'error';
 
+/** Matches Rust `updater::UpdateInfo` (`#[serde(rename_all = "camelCase")]`). */
 export interface UpdateInfo {
   version: string;
   notes: string;
   publishedAt?: string | null;
 }
 
+/** Matches Rust `updater::UpdateProgress` (`#[serde(rename_all = "camelCase")]`). */
 export interface UpdateProgress {
   downloaded: number;
   total?: number | null;
   percent: number;
 }
 
+/** Matches Rust `settings::UpdaterSettings` (`#[serde(rename_all = "camelCase")]`). */
 export interface UpdaterSettings {
   autoCheck: boolean;
   lastCheckAt?: string | null;
@@ -29,6 +33,7 @@ export interface UpdaterSettings {
   pendingNotes?: string | null;
 }
 
+/** Matches Rust `updater::UpdateState` (`#[serde(rename_all = "camelCase")]`). */
 export interface UpdateState {
   phase: UpdatePhase;
   currentVersion: string;
@@ -40,3 +45,11 @@ export interface UpdateState {
   settings: UpdaterSettings;
   dismissed: boolean;
 }
+
+export const DEFAULT_UPDATER_SETTINGS: UpdaterSettings = {
+  autoCheck: true,
+  lastCheckAt: null,
+  dismissedVersion: null,
+  pendingNotesVersion: null,
+  pendingNotes: null,
+};

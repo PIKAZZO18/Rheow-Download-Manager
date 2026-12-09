@@ -1,10 +1,11 @@
 import React from 'react';
-import { Play, Pause, ListOrdered } from 'lucide-react';
-import type { QueueRecord } from '../types/settings';
-import { StatusBadge } from './ui/StatusBadge';
+import { ListOrdered, Pause, Play } from 'lucide-react';
+import type { QueueDownloadOrder, QueueRecord } from '../types/settings';
+import { Button } from './ui/Button';
 import { Select } from './ui/Select';
+import { StatusBadge } from './ui/StatusBadge';
 
-interface QueueControlBarProps {
+export interface QueueControlBarProps {
   queue: QueueRecord;
   waitingCount: number;
   activeCount: number;
@@ -12,15 +13,20 @@ interface QueueControlBarProps {
   onPauseQueue: (queueId: string) => void;
   onUpdateQueue: (
     queueId: string,
-    patch: { maxConcurrent?: number; downloadOrder?: 'fifo' | 'smallest' }
+    patch: { maxConcurrent?: number; downloadOrder?: QueueDownloadOrder }
   ) => void;
   onAddDownloadClick?: () => void;
 }
 
+const CONCURRENCY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10].map((n) => ({
+  value: n,
+  label: `${n} ${n === 1 ? 'file' : 'files'}`,
+}));
+
 /**
- * `QueueControlBar` matching FigCraft `02A`/`02B`/`02C` (`R02_MultiQueue_Switcher.png`):
- * 56px elevated card (`#18181B`, `#34343D` border, `r=12px`), live status badge + mono stats left,
- * `Concurrency [N files v]` + `[Start Queue / Pause Queue]` right.
+ * `QueueControlBar` matching FigCraft `02A` / `02B` / `02C`:
+ * - 56px elevated card (`rheow-card-elevated`, `r=12px`), `StatusBadge` (no dot) + mono stats left
+ * - `Concurrency` `Select` + `Pause Queue` / `Start Queue` `Button` right
  */
 export const QueueControlBar: React.FC<QueueControlBarProps> = ({
   queue,
@@ -30,20 +36,21 @@ export const QueueControlBar: React.FC<QueueControlBarProps> = ({
   onPauseQueue,
   onUpdateQueue,
 }) => {
+  const isEmpty = waitingCount === 0 && activeCount === 0;
+
   return (
     <div className="rheow-card-elevated min-h-[56px] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 select-none">
       {/* Left: Status Badge & Waiting/Active Counters */}
       <div className="flex items-center gap-3.5 min-w-0">
         <StatusBadge
-          status={queue.isRunning ? 'active' : 'idle'}
+          status={queue.isRunning ? 'running' : 'idle'}
           label={queue.isRunning ? 'Queue Running' : 'Queue Idle'}
-          showDot
         />
-        <div className="flex items-center gap-2 font-mono text-[12px] text-[#A1A1AA] truncate">
-          <ListOrdered size={13} className="text-[#8B8B94] shrink-0" />
+        <div className="flex items-center gap-2 font-mono text-[12px] text-text-secondary truncate">
+          <ListOrdered size={13} strokeWidth={1.75} className="text-text-muted shrink-0" aria-hidden="true" />
           <span>{waitingCount} waiting</span>
-          <span className="text-[#52525B]">·</span>
-          <span className={activeCount > 0 ? 'text-[#F4F4F5]' : 'text-[#8B8B94]'}>
+          <span className="text-border-control" aria-hidden="true">·</span>
+          <span className={activeCount > 0 ? 'text-text-primary' : 'text-text-muted'}>
             {activeCount} active
           </span>
         </div>
@@ -51,40 +58,39 @@ export const QueueControlBar: React.FC<QueueControlBarProps> = ({
 
       {/* Right: Concurrency Select + Start/Pause Queue Button */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#8B8B94]">
+        <div className="flex items-center gap-2 text-[12px] font-medium text-text-muted">
           <span>Concurrency</span>
           <Select
             ariaLabel="Queue concurrency"
             value={queue.maxConcurrent}
             onChange={(n) => onUpdateQueue(queue.id, { maxConcurrent: n })}
-            options={[1, 2, 3, 4, 5, 6, 8, 10].map((n) => ({
-              value: n,
-              label: `${n} ${n === 1 ? 'file' : 'files'}`,
-            }))}
-            className="h-[30px] min-w-[96px]"
+            options={CONCURRENCY_OPTIONS}
+            className="h-[30px] min-w-[92px]"
             align="right"
           />
         </div>
 
         {queue.isRunning ? (
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="md"
             onClick={() => onPauseQueue(queue.id)}
-            className="rheow-btn-secondary h-[30px] px-3 text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+            leftIcon={<Pause size={12} strokeWidth={2} aria-hidden="true" />}
+            className="h-[30px] px-3"
           >
-            <Pause size={12} strokeWidth={2} />
-            <span>Pause Queue</span>
-          </button>
+            Pause Queue
+          </Button>
         ) : (
-          <button
-            type="button"
+          <Button
+            variant={isEmpty ? 'ghost' : 'primary'}
+            size="md"
+            disabled={isEmpty}
             onClick={() => onStartQueue(queue.id)}
-            disabled={waitingCount === 0 && activeCount === 0}
-            className="rheow-btn-primary h-[30px] px-3 text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            leftIcon={<Play size={12} strokeWidth={2} aria-hidden="true" />}
+            className="h-[30px] px-3"
           >
-            <Play size={12} strokeWidth={2} />
-            <span>Start Queue</span>
-          </button>
+            Start Queue
+          </Button>
         )}
       </div>
     </div>

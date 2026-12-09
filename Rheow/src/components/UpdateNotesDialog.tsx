@@ -1,24 +1,30 @@
 import React from 'react';
-import { Sparkles, X, Check } from 'lucide-react';
+import { Check, Sparkles } from 'lucide-react';
 import { plainReleaseNotes } from '../utils/releaseNotes';
-import { ModalDialog } from './ui/ModalDialog';
+import { Button } from './ui/Button';
+import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
 import { StatusBadge } from './ui/StatusBadge';
 
-interface UpdateNotesDialogProps {
+export interface UpdateNotesDialogProps {
   isOpen: boolean;
   version: string;
   notes: string;
   onClose: () => void;
 }
 
-function parseNoteEntries(raw: string): Array<{ tag?: 'Added' | 'Fixed' | 'Changed'; text: string }> {
+interface ParsedNoteEntry {
+  tag?: 'Added' | 'Fixed' | 'Changed';
+  text: string;
+}
+
+function parseNoteEntries(raw: string): ParsedNoteEntry[] {
   const clean = plainReleaseNotes(raw);
   const lines = clean
     .split('\n')
-    .map((l) => l.trim())
+    .map((line) => line.trim())
     .filter(Boolean);
 
-  const entries: Array<{ tag?: 'Added' | 'Fixed' | 'Changed'; text: string }> = [];
+  const entries: ParsedNoteEntry[] = [];
   let currentTag: 'Added' | 'Fixed' | 'Changed' | undefined;
 
   for (const line of lines) {
@@ -43,7 +49,8 @@ function parseNoteEntries(raw: string): Array<{ tag?: 'Added' | 'Fixed' | 'Chang
 }
 
 /**
- * `UpdateNotesDialog` matching FigCraft `06Q` (`M04_Modals_Extra2.png`).
+ * `UpdateNotesDialog` matching FigCraft `06Q` (`37647`).
+ * Preserves `plainReleaseNotes()` normalization from `src/utils/releaseNotes.ts`.
  */
 export const UpdateNotesDialog: React.FC<UpdateNotesDialogProps> = ({
   isOpen,
@@ -54,28 +61,23 @@ export const UpdateNotesDialog: React.FC<UpdateNotesDialogProps> = ({
   const entries = parseNoteEntries(notes);
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} titleId="update-notes-title" maxWidthClass="w-[480px]">
-      <div className="min-h-[57px] px-[18px] py-[14px] bg-[#18181B] border-b border-[#1E1E22] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-[7px] bg-[#172554] border border-[#242429] flex items-center justify-center text-[#60A5FA]">
-            <Sparkles size={14} strokeWidth={1.8} />
-          </span>
-          <h1 id="update-notes-title" className="text-[14px] font-semibold text-[#F4F4F5]">
-            What&apos;s new in Rheow {version}
-          </h1>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-[26px] h-[26px] rounded-[6px] flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#27272D]"
-        >
-          <X size={13} />
-        </button>
-      </div>
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="update-notes-title"
+      maxWidthClass="w-[480px]"
+    >
+      <ModalHeader
+        title={`What\u2019s new in Rheow ${version}`}
+        titleId="update-notes-title"
+        icon={<Sparkles size={14} strokeWidth={1.8} />}
+        iconTone="blue"
+        onClose={onClose}
+        className="min-h-[57px] py-[14px]"
+      />
 
       <div className="p-5">
-        <div className="rounded-[12px] bg-[#18181B] border border-[#242429] p-4 max-h-[280px] overflow-y-auto custom-scrollbar flex flex-col gap-2.5">
+        <div className="rounded-lg bg-bg-card border border-border-default p-4 max-h-[280px] overflow-y-auto custom-scrollbar flex flex-col gap-2">
           {entries.length > 0 ? (
             entries.map((entry, idx) => (
               <div key={idx} className="flex items-start gap-2.5">
@@ -85,34 +87,42 @@ export const UpdateNotesDialog: React.FC<UpdateNotesDialogProps> = ({
                       entry.tag === 'Added'
                         ? 'downloading'
                         : entry.tag === 'Fixed'
-                        ? 'completed'
-                        : 'queued'
+                          ? 'completed'
+                          : 'queued'
                     }
                     label={entry.tag}
-                    className="h-[20px] px-1.5 text-[10.5px] mt-0.5 shrink-0"
+                    className={`shrink-0 ${
+                      entry.tag === 'Added'
+                        ? 'min-w-[53px]'
+                        : entry.tag === 'Fixed'
+                          ? 'min-w-[47px]'
+                          : 'min-w-[66px]'
+                    }`}
                   />
                 )}
-                <p className="text-[12.5px] text-[#A1A1AA] leading-relaxed">{entry.text}</p>
+                <p className="text-[12px] font-normal leading-[1.45] text-text-secondary">
+                  {entry.text}
+                </p>
               </div>
             ))
           ) : (
-            <p className="text-[12.5px] text-[#8B8B94]">
+            <p className="text-[12px] font-normal leading-[1.45] text-text-muted">
               No release notes were provided for this version.
             </p>
           )}
         </div>
       </div>
 
-      <div className="px-[18px] py-3 bg-[#18181B] border-t border-[#1E1E22] flex items-center justify-end">
-        <button
-          type="button"
+      <ModalFooter className="min-h-[57px]">
+        <Button
+          variant="primary"
+          size="md"
+          leftIcon={<Check size={13} strokeWidth={2} aria-hidden="true" />}
           onClick={onClose}
-          className="rheow-btn-primary h-8 px-4 text-[12px] font-medium flex items-center gap-1.5"
         >
-          <Check size={13} />
-          <span>Got it</span>
-        </button>
-      </div>
+          Got It
+        </Button>
+      </ModalFooter>
     </ModalDialog>
   );
 };
