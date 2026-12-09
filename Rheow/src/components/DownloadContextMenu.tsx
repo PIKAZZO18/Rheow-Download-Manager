@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
   FileText,
@@ -22,6 +23,8 @@ import { POPOVER_VARIANTS, resolveMotionTransition, springSnappy } from '../util
 export interface ContextMenuPosition {
   x: number;
   y: number;
+  align?: 'left' | 'right';
+  anchorTop?: number;
 }
 
 export interface DownloadContextMenuProps {
@@ -77,15 +80,34 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   const isQueued = item.status === 'queued';
 
   const menuWidth = 224;
-  const estHeight = 242;
   const isMock01B = getMockScenario()?.slug === 'rheow-01b-update-banner-context-menu';
+  const [measuredHeight, setMeasuredHeight] = useState<number>(242);
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el || isMock01B) return;
+    const syncHeight = () => {
+      const h = Math.round(el.getBoundingClientRect().height);
+      if (h > 0) setMeasuredHeight(h);
+    };
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isMock01B]);
+
   const resolvedX = isMock01B ? 957 : position.x;
   const resolvedY = isMock01B ? 397 : position.y;
-  const clampedX = Math.max(8, Math.min(resolvedX, window.innerWidth - menuWidth - 8));
-  const clampedY = Math.max(8, Math.min(resolvedY, window.innerHeight - estHeight - 8));
+  const left = Math.max(8, Math.min(resolvedX, window.innerWidth - menuWidth - 8));
+  const fitsBelow = isMock01B || resolvedY + measuredHeight <= window.innerHeight - 8;
+  const top = isMock01B
+    ? 397
+    : fitsBelow
+    ? Math.max(8, resolvedY)
+    : Math.max(8, (position.anchorTop ?? resolvedY) - measuredHeight - 6);
+  const coords = { left, top, placement: (fitsBelow ? 'bottom' : 'top') as 'bottom' | 'top' };
 
   useEffect(() => {
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -107,18 +129,24 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         arr[nextIdx]?.focus();
       }
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    const handleResize = () => onClose();
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
     };
   }, [onClose]);
 
   const itemCls =
-    'w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-text-primary hover:bg-bg-hover focus:bg-bg-hover flex items-center gap-2 transition-colors text-left';
+    'w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-text-primary hover:bg-bg-hover focus-visible:bg-bg-hover flex items-center gap-2.5 transition-colors duration-100 text-left';
+  const dividerCls = 'h-px bg-border-hover/70 mx-1.5 my-1 shrink-0';
+  const originHorizontal = position.align === 'right' ? 'right' : 'left';
+  const originVertical = coords.placement === 'top' ? 'bottom' : 'top';
 
-  return (
+  const menuContent = (
     <motion.div
       ref={menuRef}
       role="menu"
@@ -130,12 +158,12 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
       transition={resolveMotionTransition(springSnappy)}
       style={{
         position: 'fixed',
-        left: clampedX,
-        top: clampedY,
+        left: coords.left,
+        top: coords.top,
         width: menuWidth,
-        transformOrigin: 'top left',
+        transformOrigin: `${originVertical} ${originHorizontal}`,
       }}
-      className="rheow-popover-glass z-50 rounded-lg p-[6px] select-none flex flex-col gap-[2px]"
+      className="rheow-popover-glass z-50 rounded-[10px] p-1.5 select-none flex flex-col gap-0.5"
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Group 1: Transfer Actions */}
@@ -147,7 +175,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
             onRefreshLink(item);
             onClose();
           }}
-          className="w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-accent-text hover:bg-bg-hover focus:bg-bg-hover flex items-center gap-2 transition-colors text-left"
+          className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-accent-text hover:bg-bg-hover focus-visible:bg-bg-hover flex items-center gap-2.5 transition-colors duration-100 text-left"
         >
           <RefreshCw size={13} strokeWidth={1.75} className="text-accent-text shrink-0" aria-hidden="true" />
           <span>Refresh Download Link…</span>
@@ -215,7 +243,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
       )}
 
       {/* Divider 1 */}
-      <div role="separator" className="h-px bg-border-divider" />
+      <div role="separator" className={dividerCls} />
 
       {/* Group 2: File, URL & Properties */}
       {isCompleted && (
@@ -288,7 +316,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
             onClick={() => setShowQueuePicker((v) => !v)}
             className={`${itemCls} justify-between`}
           >
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2.5">
               <FolderInput size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
               <span>Move to Queue</span>
             </span>
@@ -321,7 +349,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
       )}
 
       {/* Divider 2 */}
-      <div role="separator" className="h-px bg-border-divider" />
+      <div role="separator" className={dividerCls} />
 
       {/* Group 3: Destructive */}
       <button
@@ -331,11 +359,14 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
           onDelete(item.id, false);
           onClose();
         }}
-        className="w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-ink-danger-bright hover:bg-surface-danger-subtle focus:bg-surface-danger-subtle flex items-center gap-2 transition-colors text-left"
+        className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-ink-danger-bright hover:bg-surface-danger-subtle focus-visible:bg-surface-danger-subtle flex items-center gap-2.5 transition-colors duration-100 text-left"
       >
         <Trash2 size={13} strokeWidth={1.75} className="text-ink-danger-bright shrink-0" aria-hidden="true" />
         <span>Delete Download…</span>
       </button>
     </motion.div>
   );
+
+  if (typeof document === 'undefined') return menuContent;
+  return createPortal(menuContent, document.body);
 };

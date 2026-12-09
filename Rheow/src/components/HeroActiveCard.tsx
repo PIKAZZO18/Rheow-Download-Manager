@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Pause,
@@ -128,6 +129,12 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [isCheckingResume, setIsCheckingResume] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number; placement: 'bottom' | 'top' }>({
+    left: 0,
+    top: 0,
+    placement: 'bottom',
+  });
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const fluidSpeedText = useFluidSpeed(
@@ -135,23 +142,67 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
     item?.status === 'downloading'
   );
 
+  const updateMenuPosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = 224;
+    const measuredHeight = menuRef.current?.getBoundingClientRect().height || 168;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const fitsBelow = rect.bottom + 6 + measuredHeight <= window.innerHeight - 8;
+    const placement: 'bottom' | 'top' = fitsBelow ? 'bottom' : 'top';
+    const top = fitsBelow
+      ? rect.bottom + 6
+      : Math.max(8, rect.top - measuredHeight - 6);
+    setMenuPos({ left, top, placement });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    updateMenuPosition();
+  }, [menuOpen, updateMenuPosition]);
+
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        triggerRef.current &&
+        !triggerRef.current.contains(target)
+      ) {
         setMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMenuOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+        if (!items || items.length === 0) return;
+        const arr = Array.from(items);
+        const currentIdx = arr.indexOf(document.activeElement as HTMLButtonElement);
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + delta + arr.length) % arr.length;
+        arr[nextIdx]?.focus();
+      }
     };
+    const onViewportChange = () => updateMenuPosition();
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onViewportChange);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onViewportChange);
     };
-  }, [menuOpen]);
+  }, [menuOpen, updateMenuPosition]);
 
   if (!item) return null;
 
@@ -238,8 +289,10 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
     ? 'Pause Download'
     : 'Resume Download';
 
+  const hasTransferGroup = !isCompleted;
   const itemCls =
-    'w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-text-primary hover:bg-bg-hover flex items-center gap-2 transition-colors text-left';
+    'w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-text-primary hover:bg-bg-hover focus-visible:bg-bg-hover flex items-center gap-2.5 transition-colors duration-100 text-left';
+  const dividerCls = 'h-px bg-border-hover/70 mx-1.5 my-1 shrink-0';
 
   return (
     <motion.section
@@ -371,7 +424,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
           <StatusBadge status={item.status} />
         </div>
 
-        <div className="flex items-center gap-3 relative" ref={menuRef}>
+        <div className="flex items-center gap-3 relative">
           <Button
             variant="icon"
             size="md"
@@ -391,6 +444,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
           </Button>
 
           <Button
+            ref={triggerRef}
             variant="icon"
             size="md"
             aria-label="More download actions"
@@ -401,105 +455,116 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
             <MoreHorizontal size={13} strokeWidth={1.75} aria-hidden="true" />
           </Button>
 
-          <AnimatePresence>
-            {menuOpen && (
-              <motion.div
-                role="menu"
-                aria-label="Active download actions"
-                variants={POPOVER_VARIANTS}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-                transition={resolveMotionTransition(springSnappy)}
-                style={{ transformOrigin: 'top right' }}
-                className="rheow-popover-glass absolute right-0 top-9 w-[224px] rounded-lg p-[6px] flex flex-col gap-[2px] z-50"
-              >
-                {onRefreshLink && !isCompleted && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onRefreshLink(item);
+          {typeof document !== 'undefined' &&
+            createPortal(
+              <AnimatePresence>
+                {menuOpen && (
+                  <motion.div
+                    ref={menuRef}
+                    role="menu"
+                    aria-label="Active download actions"
+                    variants={POPOVER_VARIANTS}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    transition={resolveMotionTransition(springSnappy)}
+                    style={{
+                      position: 'fixed',
+                      left: menuPos.left,
+                      top: menuPos.top,
+                      width: 224,
+                      transformOrigin: menuPos.placement === 'top' ? 'bottom right' : 'top right',
                     }}
-                    className="w-full h-[30px] px-2.5 rounded-sm text-[12px] font-normal text-accent-text hover:bg-bg-hover flex items-center gap-2 transition-colors text-left"
+                    className="rheow-popover-glass rounded-[10px] p-1.5 select-none flex flex-col gap-0.5 z-50"
                   >
-                    <RefreshCw size={13} strokeWidth={1.75} className="text-accent-text shrink-0" aria-hidden="true" />
-                    <span>Refresh Download Link…</span>
-                  </button>
-                )}
+                    {onRefreshLink && !isCompleted && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onRefreshLink(item);
+                        }}
+                        className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-accent-text hover:bg-bg-hover focus-visible:bg-bg-hover flex items-center gap-2.5 transition-colors duration-100 text-left"
+                      >
+                        <RefreshCw size={13} strokeWidth={1.75} className="text-accent-text shrink-0" aria-hidden="true" />
+                        <span>Refresh Download Link…</span>
+                      </button>
+                    )}
 
-                {!isCompleted && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onLimitSpeedClick(item);
-                    }}
-                    className={itemCls}
-                  >
-                    <Gauge size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
-                    <span>Limit Speed…</span>
-                  </button>
-                )}
+                    {!isCompleted && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onLimitSpeedClick(item);
+                        }}
+                        className={itemCls}
+                      >
+                        <Gauge size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                        <span>Limit Speed…</span>
+                      </button>
+                    )}
 
-                <div className="h-px bg-border-divider my-[3px]" />
+                    {hasTransferGroup && <div role="separator" className={dividerCls} />}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenFolder(item.destinationPath);
-                  }}
-                  className={itemCls}
-                >
-                  <FolderOpen size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
-                  <span>Open Containing Folder</span>
-                </button>
-
-                {onCheckResumeSupport && !isCompleted && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={isCheckingResume}
-                    onClick={async () => {
-                      setIsCheckingResume(true);
-                      try {
-                        await onCheckResumeSupport(item.id);
-                      } finally {
-                        setIsCheckingResume(false);
-                        setMenuOpen(false);
-                      }
-                    }}
-                    className={`${itemCls} disabled:opacity-50`}
-                  >
-                    <CheckCircle2 size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
-                    <span>{isCheckingResume ? 'Checking Resume…' : 'Check Resume Support'}</span>
-                  </button>
-                )}
-
-                {onClose && (
-                  <>
-                    <div className="h-px bg-border-divider my-[3px]" />
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => {
                         setMenuOpen(false);
-                        onClose();
+                        onOpenFolder(item.destinationPath);
                       }}
                       className={itemCls}
                     >
-                      <X size={13} strokeWidth={1.75} className="text-text-secondary shrink-0" aria-hidden="true" />
-                      <span>Hide Inspector</span>
+                      <FolderOpen size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                      <span>Open Containing Folder</span>
                     </button>
-                  </>
+
+                    {onCheckResumeSupport && !isCompleted && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isCheckingResume}
+                        onClick={async () => {
+                          setIsCheckingResume(true);
+                          try {
+                            await onCheckResumeSupport(item.id);
+                          } finally {
+                            setIsCheckingResume(false);
+                            setMenuOpen(false);
+                          }
+                        }}
+                        className={`${itemCls} disabled:opacity-50`}
+                      >
+                        <CheckCircle2 size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                        <span>{isCheckingResume ? 'Checking Resume…' : 'Check Resume Support'}</span>
+                      </button>
+                    )}
+
+                    {onClose && (
+                      <>
+                        <div role="separator" className={dividerCls} />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onClose();
+                          }}
+                          className={itemCls}
+                        >
+                          <X size={13} strokeWidth={1.75} className="text-text-secondary shrink-0" aria-hidden="true" />
+                          <span>Hide Inspector</span>
+                        </button>
+                      </>
+                    )}
+                  </motion.div>
                 )}
-              </motion.div>
+              </AnimatePresence>,
+              document.body
             )}
-          </AnimatePresence>
         </div>
       </div>
     </motion.section>

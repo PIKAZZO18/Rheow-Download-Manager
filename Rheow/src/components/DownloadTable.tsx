@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
   Pause,
   Play,
@@ -340,7 +341,12 @@ const DownloadTableRow = React.memo<DownloadTableRowProps>(
             size="sm"
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
-              onOpenContextMenu(item, { x: rect.right - 224, y: rect.bottom + 6 });
+              onOpenContextMenu(item, {
+                x: rect.right - 224,
+                y: rect.bottom + 6,
+                align: 'right',
+                anchorTop: rect.top,
+              });
             }}
             title="More actions"
             aria-label={`More actions for ${item.fileName}`}
@@ -699,7 +705,13 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
       )}
 
       {/* Table Rows */}
-      <div role="rowgroup" className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+      <div
+        role="rowgroup"
+        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar"
+        onScroll={() => {
+          if (userContextMenu) handleCloseContextMenu();
+        }}
+      >
         {sortedItems.map((item) => {
           const isChecked = selectedIds?.has(item.id) ?? false;
           const isSelected = selectedId === item.id || isChecked;
@@ -726,25 +738,28 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
         })}
       </div>
 
-      {activeContextMenu && (
-        <DownloadContextMenu
-          item={activeContextMenu.item}
-          position={activeContextMenu.position}
-          onClose={handleCloseContextMenu}
-          onOpenFile={(p) => onOpenFile?.(p)}
-          onOpenFolder={onOpenFolder}
-          onCopyUrl={(url) => onCopyUrl?.(url)}
-          onPauseToggle={onPauseToggle}
-          onRedownload={(id) => onRedownload?.(id)}
-          onCancel={(id) => onCancel?.(id)}
-          onDelete={onDelete}
-          onViewDetails={onViewDetails}
-          onRefreshLink={onRefreshLink}
-          onLimitSpeed={onLimitSpeed}
-          queues={queues}
-          onMoveToQueue={onMoveToQueue}
-        />
-      )}
+      <AnimatePresence>
+        {activeContextMenu && (
+          <DownloadContextMenu
+            key={`${activeContextMenu.item.id}-${activeContextMenu.position.x}-${activeContextMenu.position.y}`}
+            item={activeContextMenu.item}
+            position={activeContextMenu.position}
+            onClose={handleCloseContextMenu}
+            onOpenFile={(p) => onOpenFile?.(p)}
+            onOpenFolder={onOpenFolder}
+            onCopyUrl={(url) => onCopyUrl?.(url)}
+            onPauseToggle={onPauseToggle}
+            onRedownload={(id) => onRedownload?.(id)}
+            onCancel={(id) => onCancel?.(id)}
+            onDelete={onDelete}
+            onViewDetails={onViewDetails}
+            onRefreshLink={onRefreshLink}
+            onLimitSpeed={onLimitSpeed}
+            queues={queues}
+            onMoveToQueue={onMoveToQueue}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };
