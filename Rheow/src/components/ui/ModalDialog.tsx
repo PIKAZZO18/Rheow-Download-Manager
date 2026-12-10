@@ -53,7 +53,7 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({
   className = '',
 }) => (
   <div
-    className={`min-h-[53px] px-[18px] py-3 bg-bg-card border-b border-border-divider flex items-center justify-between gap-3 ${className}`}
+    className={`min-h-[53px] px-[18px] py-3 bg-bg-card border-b border-border-divider flex items-center justify-between gap-3 shrink-0 ${className}`}
   >
     <div className="flex items-center gap-2.5 min-w-0">
       <span
@@ -90,7 +90,7 @@ export const ModalFooter: React.FC<ModalFooterProps> = ({
   className = '',
 }) => (
   <div
-    className={`px-[18px] py-3 bg-bg-card border-t border-border-divider flex items-center gap-2 ${
+    className={`px-[18px] py-3 bg-bg-card border-t border-border-divider flex items-center gap-2 shrink-0 ${
       align === 'between' ? 'justify-between' : 'justify-end'
     } ${className}`}
   >
@@ -157,7 +157,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         initial="initial"
         animate="animate"
         transition={resolveMotionTransition(springModal)}
-        className={`rheow-modal-glass overflow-hidden text-text-primary ${maxWidthClass} max-w-[calc(100vw-32px)]`}
+        className={`rheow-modal-glass overflow-hidden flex flex-col max-h-[calc(100vh-32px)] text-text-primary ${maxWidthClass} max-w-[calc(100vw-32px)]`}
       >
         {children}
       </motion.div>

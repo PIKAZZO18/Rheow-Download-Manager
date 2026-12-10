@@ -292,7 +292,7 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
         onClose={onClose}
       />
 
-      <div className="px-[18px] py-[14px] flex flex-col gap-3">
+      <div className="px-[18px] py-[14px] flex flex-col gap-3 min-h-0 flex-1 overflow-y-auto custom-scrollbar">
         {/* Group 1: FileOverview */}
         <div className="rounded-lg bg-bg-card border border-border-default p-3 flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
@@ -514,14 +514,16 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
         {/* Probe Error Summary (`06V`) — outside LinkCaptureCard */}
         {probeError && (
           <div className="px-0.5 pt-1 flex flex-col gap-2">
-            <div className="flex items-center gap-2 text-[12px] font-normal leading-[1.45] text-ink-danger-light">
+            <div className="flex items-start gap-2 text-[12px] font-normal leading-[1.45] text-ink-danger-light min-w-0">
               <XCircle
                 size={14}
                 strokeWidth={1.8}
-                className="text-ink-danger-bright shrink-0"
+                className="text-ink-danger-bright shrink-0 mt-[2px]"
                 aria-hidden="true"
               />
-              <span className="truncate">{probeError}</span>
+              <span className="min-w-0 break-words max-h-[84px] overflow-y-auto custom-scrollbar">
+                {probeError}
+              </span>
             </div>
             <div className="flex items-center gap-2 text-[12px] font-medium leading-[1.35] text-ink-danger-bright">
               <Layers size={14} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />

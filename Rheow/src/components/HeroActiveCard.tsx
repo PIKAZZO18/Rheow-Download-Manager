@@ -257,7 +257,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
       }));
 
   const laneGapClass =
-    laneCount <= 8 ? 'gap-1' : laneCount <= 16 ? 'gap-[2px]' : 'gap-[1.5px]';
+    laneCount <= 8 ? 'gap-1.5' : laneCount <= 16 ? 'gap-1' : 'gap-[2px]';
 
   const speedTextColor = isCompleted
     ? 'text-ink-success-bright'
@@ -321,7 +321,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
       <div className="flex items-center gap-[14px] flex-1 min-w-0">
         <FileTypeBadge category={item.category} size="hero" />
 
-        <div className="flex flex-col gap-[5px] flex-1 min-w-0">
+        <div className="flex flex-col gap-[6px] flex-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0 h-[19px]">
             <h2
               className="text-[14px] leading-[19px] font-semibold tracking-[-0.005em] text-text-primary truncate"
@@ -347,14 +347,14 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
             </span>
           </div>
 
-          {/* Multi-Segment Progress Strip (1 to 32 lanes) */}
+          {/* Multi-Segment Progress Strip (1 to 32 responsive full-width pills) */}
           <div
             role="progressbar"
             aria-label={`Download progress for ${item.fileName}`}
             aria-valuenow={progressPercent}
             aria-valuemin={0}
             aria-valuemax={100}
-            className={`flex items-center ${laneGapClass} w-full max-w-[476px] h-1`}
+            className={`flex items-center ${laneGapClass} w-full min-w-0 h-2`}
           >
             {segments.map((seg) => {
               const fillColor = isError
@@ -368,10 +368,10 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                 <div
                   key={seg.index}
                   title={`Connection #${seg.index + 1}: ${seg.percent}%`}
-                  className="flex-1 h-1 rounded-full bg-track overflow-hidden"
+                  className="flex-1 min-w-[3px] h-2 rounded-full bg-track overflow-hidden"
                 >
                   <div
-                    className={`h-full rounded-full transition-all duration-200 ${fillColor}`}
+                    className={`h-full rounded-full transition-[width] duration-150 ease-out motion-reduce:transition-none ${fillColor}`}
                     style={{ width: `${seg.percent}%` }}
                   />
                 </div>
