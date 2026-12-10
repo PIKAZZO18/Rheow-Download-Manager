@@ -586,7 +586,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="text-[13px] font-normal text-text-primary">
                   Default Parallel Connections
                 </span>
-                <StatusBadge status="queued" label={`${settings.maxConnections} Streams`} />
               </div>
 
               <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-bg-canvas border border-border-default">
@@ -1067,7 +1066,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    <StatusBadge status="active" label={`Active · Port ${bridgePort}`} />
                     <Button
                       variant="icon"
                       size="md"
