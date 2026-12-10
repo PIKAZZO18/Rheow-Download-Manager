@@ -1652,6 +1652,9 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
 
     case 'rheow-06w-properties-downloading':
     case 'rheow-06x-properties-lanes-cookie': {
+      const totalBytes = Math.round(63.4 * MB);
+      const laneBytes = Math.floor(totalBytes / 8);
+      const lanePcts = [100, 32, 18, 12, 8, 0, 0, 0];
       const propsDownloading: DownloadItem = {
         ...DL_FIREFOX,
         eTag: '"a7f3-9c10e42b-11"',
@@ -1660,7 +1663,21 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
         referer: 'https://mozilla.org/firefox/new',
         cookie:
           'session_id=9f8a2c4b71e0; cf_clearance=3e7d9a1c4b2f88e0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab',
-        segments: makeSegments(63.4 * MB, 22, 8),
+        segments: lanePcts.map((pct, i) => {
+          const start = i * laneBytes;
+          const end = i === 7 ? totalBytes - 1 : start + laneBytes - 1;
+          const span = end - start + 1;
+          const cur = pct >= 100 ? end : start + Math.round((span * pct) / 100);
+          return {
+            id: i + 1,
+            segmentIndex: i,
+            startOffset: start,
+            endOffset: end,
+            currentOffset: cur,
+            isCompleted: pct >= 100,
+            progressPercentage: pct,
+          };
+        }),
       };
       const isScrolled = slug === 'rheow-06x-properties-lanes-cookie';
       return createBaseScenario(

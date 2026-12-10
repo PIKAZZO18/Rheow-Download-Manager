@@ -93,11 +93,11 @@ function formatHttpDate(raw?: string): string {
   if (!raw || !raw.trim()) return '—';
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
-  const day = String(d.getDate()).padStart(2, '0');
-  const mon = MONTHS[d.getMonth()] ?? '';
-  const yr = d.getFullYear();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const mon = MONTHS[d.getUTCMonth()] ?? '';
+  const yr = d.getUTCFullYear();
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
   return `${day} ${mon} ${yr} ${hh}:${mm}`;
 }
 
@@ -131,7 +131,12 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = (props) => {
   if (!isOpen || !item) return null;
 
   return (
-    <ModalDialog isOpen={isOpen} onClose={onClose} maxWidthClass="w-[560px]" titleId={titleId}>
+    <ModalDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      maxWidthClass="w-[560px] h-[min(676px,calc(100vh-32px))]"
+      titleId={titleId}
+    >
       <PropertiesModalContent
         key={`${item.id}:${initialCookieRevealed ? '1' : '0'}`}
         {...props}
@@ -264,6 +269,52 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
   const chipBtnCls =
     'h-[26px] px-[9px] rounded-sm border border-border-hover bg-bg-canvas text-[11px] font-medium text-text-secondary hover:text-text-primary hover:border-border-control inline-flex items-center gap-[5px] transition-colors shrink-0 disabled:opacity-45';
 
+  // Dynamic metadata grid matching FigCraft 06W–06Z (renders always-relevant + populated fields without empty bloat)
+  const kvEntries: Array<{ label: string; value: string; colorClass?: string; mono?: boolean; title?: string }> = [
+    {
+      label: 'Connections',
+      value: laneCount === 1 ? '1 Single Stream' : `${laneCount} Parallel Streams`,
+      colorClass: 'text-text-primary',
+    },
+    {
+      label: 'Resume Support',
+      value: resumeSupportLabel,
+      colorClass: resumeSupportColor,
+    },
+  ];
+  if (isCompleted) {
+    kvEntries.push(
+      { label: 'Created', value: formatTimestamp(item.createdAt), colorClass: 'text-text-secondary', mono: true },
+      { label: 'Completed', value: formatTimestamp(item.completedAt), colorClass: 'text-ink-success-bright', mono: true },
+      { label: 'ETag', value: item.eTag || '—', colorClass: 'text-text-secondary', mono: true, title: item.eTag || undefined },
+      { label: 'Last-Modified', value: formatHttpDate(item.lastModified), colorClass: 'text-text-secondary', mono: true },
+    );
+    if (item.referer) {
+      kvEntries.push({ label: 'Referer', value: formatRefererHost(item.referer), colorClass: 'text-text-secondary', mono: true, title: item.referer });
+    }
+    if (item.authUsername) {
+      kvEntries.push({ label: 'Auth User', value: item.authUsername, colorClass: 'text-text-primary', mono: true });
+    }
+  } else {
+    kvEntries.push({ label: 'ETag', value: item.eTag || '—', colorClass: 'text-text-secondary', mono: true, title: item.eTag || undefined });
+    if (item.lastModified) {
+      kvEntries.push({ label: 'Last-Modified', value: formatHttpDate(item.lastModified), colorClass: 'text-text-secondary', mono: true });
+    }
+    if (item.authUsername) {
+      kvEntries.push({ label: 'Auth User', value: item.authUsername, colorClass: 'text-text-primary', mono: true });
+    }
+    if (!isError) {
+      kvEntries.push(
+        { label: 'Created', value: formatTimestamp(item.createdAt), colorClass: 'text-text-secondary', mono: true },
+        { label: 'Referer', value: formatRefererHost(item.referer), colorClass: 'text-text-secondary', mono: true, title: item.referer || undefined },
+      );
+    }
+  }
+  const kvRows: Array<typeof kvEntries> = [];
+  for (let i = 0; i < kvEntries.length; i += 2) {
+    kvRows.push(kvEntries.slice(i, i + 2));
+  }
+
   return (
     <>
       <ModalHeader
@@ -276,29 +327,33 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
 
       <div
         ref={bodyRef}
-        className="custom-scrollbar flex-1 min-h-0 overflow-y-auto px-[18px] py-[14px] flex flex-col gap-3 max-h-[568px]"
+        className="rheow-thin-scroll flex-1 min-h-0 overflow-y-auto pl-[18px] pr-[14px] py-[14px] flex flex-col gap-3"
       >
         {/* Section A: File Overview & 8px Responsive Segment Strip */}
-        <div className="rheow-card p-[14px] flex flex-col gap-2.5 shrink-0">
+        <div className="rheow-card p-[14px] flex flex-col gap-[10px] shrink-0">
           <div className="flex items-center justify-between gap-3 min-w-0">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <FileTypeBadge category={item.category} size="hero" />
               <div className="min-w-0 flex-1">
                 <p
-                  className="text-[13px] font-semibold text-text-primary truncate leading-snug"
+                  className="text-[13px] font-semibold text-text-primary truncate leading-[16px]"
                   title={item.fileName}
                 >
                   {item.fileName}
                 </p>
-                <p className="text-[12px] text-text-secondary truncate leading-snug">
+                <p className="text-[12px] text-text-secondary truncate leading-[15px] mt-0.5">
                   {item.category} · {queueName} · {formatCapLabel(activeCapKb)}
                 </p>
               </div>
             </div>
-            <StatusBadge status={item.status} className="shrink-0" />
+            <StatusBadge
+              status={item.status}
+              label={item.status === 'error' ? 'Error' : undefined}
+              className="shrink-0"
+            />
           </div>
 
-          <div className="flex items-center justify-between gap-3 text-[12px] font-mono">
+          <div className="flex items-center justify-between gap-3 text-[12px] font-mono leading-[15px]">
             <span className="text-text-secondary tabular-nums">
               {formatBytePair(item.downloadedSize, item.totalSize)}
             </span>
@@ -345,14 +400,14 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
 
         {/* Optional Error Summary */}
         {isError && (
-          <div className="rounded-md bg-surface-danger-subtle border border-border-danger-soft px-3 py-2.5 flex items-start gap-2 shrink-0">
+          <div className="rounded-md bg-surface-danger-subtle border border-border-danger-soft px-3 py-[10px] flex items-start gap-2 shrink-0">
             <AlertTriangle
               size={14}
               strokeWidth={1.8}
-              className="text-ink-danger-bright shrink-0 mt-0.5"
+              className="text-ink-danger-bright shrink-0 mt-[1px]"
               aria-hidden="true"
             />
-            <p className="font-mono text-[12px] text-ink-danger-bright leading-[1.4] break-words max-h-[112px] overflow-y-auto flex-1 min-w-0">
+            <p className="font-mono text-[12px] text-ink-danger-bright leading-[15px] break-words max-h-[112px] overflow-y-auto flex-1 min-w-0">
               {item.errorMessage || 'Download interrupted — refresh URL or retry to resume.'}
             </p>
           </div>
@@ -442,94 +497,38 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
 
         {/* Section C: Transfer, HTTP & Masked Cookie Metadata */}
         <div className="rheow-card overflow-hidden shrink-0">
-          <div className="grid grid-cols-2 border-b border-border-divider">
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">Connections</p>
-              <p className="text-[12px] text-text-primary mt-0.5 truncate">
-                {laneCount === 1 ? '1 Single Stream' : `${laneCount} Parallel Streams`}
-              </p>
+          {kvRows.map((pair, rIdx) => (
+            <div key={rIdx} className="grid grid-cols-2 border-b border-border-divider">
+              {pair.map((cell) => (
+                <div key={cell.label} className="px-3 py-2 min-w-0">
+                  <p className="text-[11px] font-medium text-text-muted leading-[13px]">{cell.label}</p>
+                  <p
+                    title={cell.title}
+                    className={`text-[12px] leading-[15px] mt-[2px] truncate ${
+                      cell.mono ? 'font-mono ' : ''
+                    }${cell.colorClass || 'text-text-primary'}`}
+                  >
+                    {cell.value}
+                  </p>
+                </div>
+              ))}
             </div>
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">Resume Support</p>
-              <p className={`text-[12px] mt-0.5 truncate ${resumeSupportColor}`}>
-                {resumeSupportLabel}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 border-b border-border-divider">
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">ETag</p>
-              <p
-                title={item.eTag || undefined}
-                className="font-mono text-[12px] text-text-secondary mt-0.5 truncate"
-              >
-                {item.eTag || '—'}
-              </p>
-            </div>
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">Last-Modified</p>
-              <p className="font-mono text-[12px] text-text-secondary mt-0.5 truncate">
-                {formatHttpDate(item.lastModified)}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 border-b border-border-divider">
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">Created</p>
-              <p className="font-mono text-[12px] text-text-secondary mt-0.5 truncate">
-                {formatTimestamp(item.createdAt)}
-              </p>
-            </div>
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">Referer</p>
-              <p
-                title={item.referer || undefined}
-                className="font-mono text-[12px] text-text-secondary mt-0.5 truncate"
-              >
-                {formatRefererHost(item.referer)}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 border-b border-border-divider">
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">Auth User</p>
-              <p
-                className={`text-[12px] mt-0.5 truncate ${
-                  item.authUsername ? 'font-mono text-text-primary' : 'text-text-muted'
-                }`}
-              >
-                {item.authUsername || 'None'}
-              </p>
-            </div>
-            <div className="px-3 py-2 min-w-0">
-              <p className="text-[11px] font-medium text-text-muted">Completed</p>
-              <p
-                className={`font-mono text-[12px] mt-0.5 truncate ${
-                  item.completedAt ? 'text-ink-success-bright' : 'text-text-muted'
-                }`}
-              >
-                {item.completedAt ? formatTimestamp(item.completedAt) : '—'}
-              </p>
-            </div>
-          </div>
+          ))}
 
           <div className="px-3 py-[9px] flex items-center justify-between gap-2.5 min-w-0">
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-text-muted">Cookie Header</p>
+              <p className="text-[11px] font-medium text-text-muted leading-[13px]">Cookie Header</p>
               {item.cookie ? (
                 <p
                   title={cookieRevealed ? item.cookie : undefined}
-                  className={`font-mono text-[12px] mt-0.5 truncate ${
+                  className={`font-mono text-[12px] leading-[15px] mt-[2px] truncate ${
                     cookieRevealed ? 'text-text-primary' : 'text-text-secondary'
                   }`}
                 >
                   {cookieRevealed ? item.cookie : maskCookieValue(item.cookie)}
                 </p>
               ) : (
-                <p className="text-[12px] text-text-muted mt-0.5">None</p>
+                <p className="text-[12px] leading-[15px] text-text-muted mt-[2px]">None</p>
               )}
             </div>
 
@@ -632,8 +631,8 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
         </div>
       </div>
 
-      {/* Contextual Footer */}
-      <ModalFooter align="between">
+      {/* Contextual Footer (exact 53px height matching FigCraft) */}
+      <ModalFooter align="between" className="h-[53px] py-[10px]">
         <div className="flex items-center gap-2">
           {isCompleted ? (
             <Button

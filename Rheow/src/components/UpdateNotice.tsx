@@ -71,7 +71,7 @@ export const UpdateNotice: React.FC<UpdateNoticeProps> = ({ state, onOpen, onDis
           <ul className="mt-2.5 flex flex-col gap-1">
             {noteLines.map((line, idx) => (
               <li key={idx} className="flex items-center gap-2 min-w-0">
-                <span aria-hidden="true" className="w-1 h-1 rounded-full bg-text-muted shrink-0" />
+                <span aria-hidden="true" className="w-1 h-1 rounded-full bg-border-input shrink-0" />
                 <span className="text-[12px] leading-[1.35] tracking-[0.01em] text-text-secondary truncate">
                   {line}
                 </span>

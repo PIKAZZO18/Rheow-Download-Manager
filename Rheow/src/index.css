@@ -276,6 +276,30 @@ html:has(dialog:modal) {
   }
 }
 
+/* Sleek 4px Apple-style overlay scrollbar without OS arrow buttons */
+.rheow-thin-scroll {
+  scrollbar-width: auto;
+}
+.rheow-thin-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.rheow-thin-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.rheow-thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.rheow-thin-scroll::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border-radius: 9999px;
+}
+.rheow-thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+}
+
 /* Tabular numeric enforcement */
 .tabular-nums,
 .font-mono {
