@@ -92,6 +92,10 @@ export const MOCK_FRAME_SLUGS = [
   'rheow-06t-new-queue-modal',
   'rheow-06u-refresh-link-verified-match',
   'rheow-06v-refresh-link-probe-error',
+  'rheow-06w-properties-downloading',
+  'rheow-06x-properties-lanes-cookie',
+  'rheow-06y-properties-error',
+  'rheow-06z-properties-completed',
 ] as const;
 
 export type MockFrameSlug = (typeof MOCK_FRAME_SLUGS)[number];
@@ -201,6 +205,12 @@ export type MockModalDescriptor =
       maxConcurrent: number;
       autoStart: boolean;
       downloadOrder: 'fifo' | 'smallest';
+    }
+  | {
+      kind: 'properties';
+      download: DownloadItem;
+      initialCookieRevealed?: boolean;
+      scrollToBottom?: boolean;
     };
 
 export interface MockGrabberScenario {
@@ -994,7 +1004,7 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
           phase: 'downloading',
           info: {
             version: '1.5.0',
-            notes: '• Faster HTTP/2 segment handoff & Dark Mode UI polish',
+            notes: '• Faster HTTP/2 segment handoff\n• Dark Mode UI & layout polish',
             publishedAt: '2026-12-05T10:00:00Z',
           },
           progress: {
@@ -1639,6 +1649,76 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
           },
         },
       });
+
+    case 'rheow-06w-properties-downloading':
+    case 'rheow-06x-properties-lanes-cookie': {
+      const propsDownloading: DownloadItem = {
+        ...DL_FIREFOX,
+        eTag: '"a7f3-9c10e42b-11"',
+        lastModified: 'Tue, 08 Dec 2026 14:22:00 GMT',
+        createdAt: '2026-12-10T21:14:03',
+        referer: 'https://mozilla.org/firefox/new',
+        cookie:
+          'session_id=9f8a2c4b71e0; cf_clearance=3e7d9a1c4b2f88e0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab',
+        segments: makeSegments(63.4 * MB, 22, 8),
+      };
+      const isScrolled = slug === 'rheow-06x-properties-lanes-cookie';
+      return createBaseScenario(
+        slug,
+        isScrolled
+          ? 'Rheow — 06X Properties & Segments (Lanes & Cookie)'
+          : 'Rheow — 06W Properties & Segments (Downloading)',
+        {
+          downloads: [propsDownloading, ...MODAL_BG_2_DOWNLOADS.slice(1)],
+          openModal: {
+            kind: 'properties',
+            download: propsDownloading,
+            initialCookieRevealed: isScrolled,
+            scrollToBottom: isScrolled,
+          },
+        }
+      );
+    }
+
+    case 'rheow-06y-properties-error': {
+      const propsError: DownloadItem = {
+        ...DL_DAVINCI_FAILED,
+        eTag: '"bm-dr19-88c1a"',
+        authUsername: 'studio_pro',
+        speedLimitKb: 2048,
+        errorMessage: 'HTTP 403 Expired Link across 4 segments — refresh URL to resume.',
+      };
+      return createBaseScenario(slug, 'Rheow — 06Y Properties & Segments (Error)', {
+        downloads: [propsError, ...MODAL_BG_2_DOWNLOADS.filter((d) => d.id !== DL_DAVINCI_FAILED.id)],
+        openModal: {
+          kind: 'properties',
+          download: propsError,
+        },
+      });
+    }
+
+    case 'rheow-06z-properties-completed': {
+      const propsCompleted: DownloadItem = {
+        ...DL_GO,
+        status: 'completed',
+        downloadedSize: DL_GO.totalSize,
+        progressPercentage: 100,
+        speedBytesPerSecond: 0,
+        eta: 'Done',
+        createdAt: '2026-12-10T21:11:04',
+        completedAt: '2026-12-10T21:11:19',
+        eTag: '"8b4c-go1232-win"',
+        lastModified: 'Thu, 01 Oct 2026 18:05:00 GMT',
+        segments: makeSegments(78.13 * MB, 100, 8),
+      };
+      return createBaseScenario(slug, 'Rheow — 06Z Properties & Segments (Completed)', {
+        downloads: [propsCompleted, ...MODAL_BG_2_DOWNLOADS],
+        openModal: {
+          kind: 'properties',
+          download: propsCompleted,
+        },
+      });
+    }
   }
 }
 

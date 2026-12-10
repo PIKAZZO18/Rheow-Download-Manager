@@ -60,6 +60,7 @@ export interface DownloadRecord {
   segment_count: number | null;
   supports_range: boolean;
   queue_id: string;
+  auth_username?: string | null;
   segments?: SegmentStateDto[];
 }
 
@@ -78,6 +79,7 @@ export interface DownloadItem {
   eTag?: string;
   openFolderOnFinish: boolean;
   createdAt: string;
+  completedAt?: string;
   domain: string;
   cookie?: string;
   referer?: string;
@@ -86,6 +88,7 @@ export interface DownloadItem {
   segmentCount?: number;
   supportsRange?: boolean;
   queueId?: string;
+  authUsername?: string;
   errorMessage?: string;
   segments: DownloadSegment[];
 }
@@ -367,6 +370,7 @@ export function mapDownloadRecordToItem(record: DownloadRecord): DownloadItem {
     eTag: record.etag ?? undefined,
     openFolderOnFinish: record.open_folder_on_finish,
     createdAt: record.created_at,
+    completedAt: record.completed_at ?? undefined,
     domain: extractDomainFromUrl(record.url),
     cookie: record.cookie ?? undefined,
     referer: record.referer ?? undefined,
@@ -375,6 +379,7 @@ export function mapDownloadRecordToItem(record: DownloadRecord): DownloadItem {
     segmentCount: record.segment_count ?? undefined,
     supportsRange: record.supports_range,
     queueId: record.queue_id || 'main',
+    authUsername: record.auth_username ?? undefined,
     segments: Array.isArray(record.segments)
       ? record.segments.map(mapSegmentDtoToSegment)
       : [],

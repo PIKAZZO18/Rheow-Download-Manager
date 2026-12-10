@@ -11,6 +11,18 @@ export interface UpdateNoticeProps {
   onDismiss: () => void;
 }
 
+function extractNoticeLines(rawNotes?: string | null): string[] {
+  const cleaned =
+    plainReleaseNotes(rawNotes ?? '') || 'Improvements and fixes are ready to download.';
+  const rawLines = cleaned
+    .split(/\r?\n/)
+    .flatMap((line) => line.split(/\s*•\s+/))
+    .map((line) => line.replace(/^\s*[•\-*]\s*/, '').trim())
+    .filter((line) => line.length > 0 && !/^(added|changed|fixed|security)$/i.test(line));
+
+  return rawLines.slice(0, 2);
+}
+
 /**
  * Floating bottom-right Update Notice matching FigCraft `35313` (`01F`):
  * - `w-[332px] .rheow-popover-glass rounded-[14px] px-4 py-[14px]`
@@ -21,8 +33,7 @@ export const UpdateNotice: React.FC<UpdateNoticeProps> = ({ state, onOpen, onDis
   const { info } = state;
   if (!info) return null;
 
-  const notes =
-    plainReleaseNotes(info.notes) || 'Improvements and fixes are ready to download.';
+  const noteLines = extractNoticeLines(info.notes);
 
   return (
     <motion.div
@@ -57,11 +68,18 @@ export const UpdateNotice: React.FC<UpdateNoticeProps> = ({ state, onOpen, onDis
             </div>
           </div>
 
-          <p className="mt-2 text-[12px] text-text-secondary line-clamp-2 leading-[1.35]">
-            {notes}
-          </p>
+          <ul className="mt-2.5 flex flex-col gap-1">
+            {noteLines.map((line, idx) => (
+              <li key={idx} className="flex items-center gap-2 min-w-0">
+                <span aria-hidden="true" className="w-1 h-1 rounded-full bg-text-muted shrink-0" />
+                <span className="text-[12px] leading-[1.35] tracking-[0.01em] text-text-secondary truncate">
+                  {line}
+                </span>
+              </li>
+            ))}
+          </ul>
 
-          <div className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-accent-text group-hover:underline">
+          <div className="mt-2.5 inline-flex items-center gap-1 text-[12px] font-medium text-accent-text group-hover:underline">
             <span>Release notes</span>
             <ArrowUpRight size={12} aria-hidden="true" />
           </div>

@@ -48,14 +48,9 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ state, onInstall, on
 
         <div className="flex-1 min-w-0">
           {isReady ? (
-            <div className="flex flex-col gap-0.5">
-              <p className="text-[13px] font-medium text-text-primary truncate leading-snug">
-                Rheow {info.version} is ready to install
-              </p>
-              <p className="text-[12px] text-text-secondary truncate leading-snug">
-                Signed installer verified · Restart takes ~4s
-              </p>
-            </div>
+            <p className="text-[13px] font-medium text-text-primary truncate leading-snug">
+              Rheow {info.version} is ready to install
+            </p>
           ) : (
             <div className="flex flex-col gap-[5px]">
               <div className="flex items-center justify-between gap-2">

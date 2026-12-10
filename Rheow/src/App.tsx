@@ -51,6 +51,7 @@ import { LinkExpiredPromptModal } from './components/LinkExpiredPromptModal';
 import { ShutdownCountdownModal } from './components/ShutdownCountdownModal';
 import { UpdateInstallDialog } from './components/UpdateInstallDialog';
 import { UpdateNotesDialog } from './components/UpdateNotesDialog';
+import { PropertiesModal } from './components/PropertiesModal';
 
 const SIDEBAR_COLLAPSED_KEY = 'rheow_sidebar_collapsed';
 const BROWSER_SETUP_DONE_KEY = 'rheow_browser_setup_done';
@@ -171,6 +172,9 @@ export function App() {
     if (mockModal?.kind !== 'speed-limiter') return null;
     return dl.downloads.find((d) => d.id === mockModal.downloadId) ?? dl.downloads[0] ?? null;
   });
+  const [propertiesDownloadId, setPropertiesDownloadId] = useState<string | null>(() =>
+    mockModal?.kind === 'properties' ? mockModal.download.id : null
+  );
   const [speedLimiterSettings, setSpeedLimiterSettings] = useState<SpeedLimiterSettings>(() =>
     mockModal?.kind === 'speed-limiter'
       ? {
@@ -266,16 +270,21 @@ export function App() {
     );
   }, [dl.downloads, qs.activeQueueId, searchQuery]);
 
-  const handleCopyUrl = useCallback(
-    async (url: string) => {
+  const handleCopyText = useCallback(
+    async (value: string, successToast: string) => {
       try {
-        await copyTextToClipboard(url).catch(() => navigator.clipboard.writeText(url));
-        showToast('Download link copied to clipboard');
+        await copyTextToClipboard(value).catch(() => navigator.clipboard.writeText(value));
+        showToast(successToast);
       } catch {
-        showToast('Could not copy link');
+        showToast('Clipboard copy failed');
       }
     },
     [showToast]
+  );
+
+  const handleCopyUrl = useCallback(
+    (url: string) => handleCopyText(url, 'Download link copied to clipboard'),
+    [handleCopyText]
   );
 
   const handleLimitSpeedClick = useCallback(
@@ -631,7 +640,7 @@ export function App() {
                   onSelectItem={(item) =>
                     dl.setSelectedId((prev) => (prev === item.id ? undefined : item.id))
                   }
-                  onViewDetails={(item) => dl.setSelectedId(item.id)}
+                  onViewDetails={(item) => setPropertiesDownloadId(item.id)}
                   onPauseToggle={(id) => void dl.togglePause(id)}
                   onCancel={(id) => void dl.cancelOne(id)}
                   onOpenFolder={(p) => void openFolder(p)}
@@ -687,6 +696,7 @@ export function App() {
                             onCheckResumeSupport={async (id) => {
                               await dl.checkResume(id);
                             }}
+                            onViewDetails={(item) => setPropertiesDownloadId(item.id)}
                           />
                         </motion.div>
                       )}
@@ -777,6 +787,7 @@ export function App() {
                           onCheckResumeSupport={async (id) => {
                             await dl.checkResume(id);
                           }}
+                          onViewDetails={(item) => setPropertiesDownloadId(item.id)}
                         />
                       </motion.div>
                     )}
@@ -809,7 +820,7 @@ export function App() {
                     onSelectItem={(item) =>
                       dl.setSelectedId((prev) => (prev === item.id ? undefined : item.id))
                     }
-                    onViewDetails={(item) => dl.setSelectedId(item.id)}
+                    onViewDetails={(item) => setPropertiesDownloadId(item.id)}
                     onPauseToggle={(id) => void dl.togglePause(id)}
                     onCancel={(id) => void dl.cancelOne(id)}
                     onOpenFolder={(p) => void openFolder(p)}
@@ -1135,6 +1146,49 @@ export function App() {
         notes={updater.notesContent}
         onClose={updater.closeNotesDialog}
       />
+
+      {(() => {
+        const propertiesItem = propertiesDownloadId
+          ? (dl.downloads.find((d) => d.id === propertiesDownloadId) ??
+            (mockModal?.kind === 'properties' && mockModal.download.id === propertiesDownloadId
+              ? mockModal.download
+              : null))
+          : null;
+        const propertiesQueueName =
+          qs.queues.find((q) => q.id === (propertiesItem?.queueId || 'main'))?.name ??
+          'Main Queue';
+
+        return (
+          <PropertiesModal
+            isOpen={Boolean(propertiesItem)}
+            item={propertiesItem}
+            queueName={propertiesQueueName}
+            maxConnections={settingsHook.settings.maxConnections}
+            speedLimiterMode={settingsHook.settings.speedLimiterMode}
+            globalSpeedLimitKb={settingsHook.settings.globalSpeedLimitKb}
+            enableSpeedLimiterOnStartup={settingsHook.settings.enableSpeedLimiterOnStartup}
+            isGlobalCapLive={settingsHook.isGlobalCapLive}
+            initialCookieRevealed={
+              mockModal?.kind === 'properties' ? mockModal.initialCookieRevealed : false
+            }
+            initialScrollToBottom={
+              mockModal?.kind === 'properties' ? mockModal.scrollToBottom : false
+            }
+            onClose={() => setPropertiesDownloadId(null)}
+            onCopyText={(val, toastMsg) => void handleCopyText(val, toastMsg)}
+            onOpenFolder={(p) => void openFolder(p)}
+            onOpenFile={(p) => void openFile(p)}
+            onPauseToggle={(id) => void dl.togglePause(id)}
+            onRetry={(id) => void dl.togglePause(id)}
+            onRefreshLink={(item) => {
+              dl.setRefreshModalItem(item);
+              dl.setExpiredPrompt(null);
+            }}
+            onLimitSpeed={handleLimitSpeedClick}
+            onCheckResumeSupport={(id) => dl.checkResume(id)}
+          />
+        );
+      })()}
 
       {/* Floating Bottom-Center Toast Pill (`01F`) */}
       <AnimatePresence>

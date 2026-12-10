@@ -10,10 +10,12 @@ import {
   Gauge,
   X,
   CheckCircle2,
+  Info,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import { getMockScenario } from '../lib/mock-bridge';
 import { formatBytes, formatSpeed } from '../utils/format';
+import { computeConnectionLanes } from '../utils/segments';
 import { FileTypeBadge } from './ui/FileTypeBadge';
 import { StatusBadge } from './ui/StatusBadge';
 import { Button } from './ui/Button';
@@ -107,6 +109,7 @@ export interface HeroActiveCardProps {
   onClose?: () => void;
   onRefreshLink?: (item: DownloadItem) => void;
   onCheckResumeSupport?: (id: string) => Promise<void>;
+  onViewDetails?: (item: DownloadItem) => void;
 }
 
 /**
@@ -129,6 +132,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   onClose,
   onRefreshLink,
   onCheckResumeSupport,
+  onViewDetails,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [isCheckingResume, setIsCheckingResume] = useState(false);
@@ -216,45 +220,8 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   const progressPercent = Math.round(item.progressPercentage);
   const host = item.domain || extractHost(item.url);
 
-  const rawSegments = item.segments ?? [];
-  const hasRealSegments = rawSegments.length > 0;
-  const targetLanes =
-    item.supportsRange === false
-      ? 1
-      : Math.min(32, Math.max(1, item.segmentCount || maxConnections));
-  const laneCount = hasRealSegments ? Math.min(rawSegments.length, targetLanes) : targetLanes;
-
-  const segments = hasRealSegments
-    ? Array.from({ length: laneCount }).map((_, lane) => {
-        let done = 0;
-        let total = 0;
-        let allCompleted = true;
-        let pctSum = 0;
-        let chunkCount = 0;
-        for (let i = lane; i < rawSegments.length; i += laneCount) {
-          const s = rawSegments[i];
-          const span = Math.max(1, s.endOffset - s.startOffset + 1);
-          const segDone = Math.max(0, s.currentOffset - s.startOffset);
-          done += segDone;
-          total += span;
-          if (!s.isCompleted && segDone < span) allCompleted = false;
-          pctSum += s.isCompleted
-            ? 100
-            : (s.progressPercentage ?? Math.round((segDone / span) * 100));
-          chunkCount += 1;
-        }
-        const computedPct = Math.round((done / Math.max(1, total)) * 100);
-        const avgPct = Math.round(pctSum / Math.max(1, chunkCount));
-        const pct =
-          isCompleted || (chunkCount > 0 && allCompleted)
-            ? 100
-            : Math.min(100, Math.max(computedPct, avgPct));
-        return { index: lane, percent: pct };
-      })
-    : Array.from({ length: laneCount }).map((_, idx) => ({
-        index: idx,
-        percent: isCompleted ? 100 : progressPercent,
-      }));
+  const segments = computeConnectionLanes(item, maxConnections);
+  const laneCount = segments.length;
 
   const laneGapClass =
     laneCount <= 8 ? 'gap-1.5' : laneCount <= 16 ? 'gap-1' : 'gap-[2px]';
@@ -556,6 +523,21 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                       >
                         <CheckCircle2 size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
                         <span>{isCheckingResume ? 'Checking Resume…' : 'Check Resume Support'}</span>
+                      </button>
+                    )}
+
+                    {onViewDetails && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onViewDetails(item);
+                        }}
+                        className={itemCls}
+                      >
+                        <Info size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                        <span>Properties &amp; Segments</span>
                       </button>
                     )}
 
