@@ -399,9 +399,15 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
       <div className="w-px h-14 bg-border-divider mx-[18px] shrink-0" />
 
       {/* Right: Speed + Status Badge + Streamlined 28x28 Action Buttons */}
-      <div className="flex items-center gap-4 shrink-0">
-        <div className="flex flex-col items-end gap-1.5 min-w-[92px]">
-          <span className={`font-mono text-[16px] font-semibold leading-tight ${speedTextColor}`}>
+      <div className="flex items-center gap-[18px] shrink-0">
+        <div
+          className={`flex flex-col items-center gap-1.5 ${
+            isDownloading ? 'min-w-[88px]' : ''
+          }`}
+        >
+          <span
+            className={`font-mono tabular-nums text-[16px] font-semibold leading-tight ${speedTextColor}`}
+          >
             {speedDisplay}
           </span>
           <StatusBadge status={item.status} />
