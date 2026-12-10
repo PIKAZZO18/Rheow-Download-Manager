@@ -1,4 +1,4 @@
-use rheow_lib::engine::prealloc::{preallocate_file, resolve_category_destination};
+﻿use rheow_lib::engine::prealloc::{preallocate_file, resolve_category_destination};
 use rheow_lib::engine::probe::probe_url;
 use rheow_lib::engine::segment_worker::{run_segment_worker, SegmentConfig};
 use std::collections::HashMap;
@@ -125,6 +125,8 @@ async fn test_multi_segment_download() {
                 None,
                 None,
                 None,
+                None,
+                None,
                 10,
                 None,
                 None,
@@ -198,6 +200,8 @@ async fn test_resume_segment_is_byte_exact() {
         config,
         offset.clone(),
         Arc::new(AtomicBool::new(false)),
+        None,
+        None,
         None,
         None,
         None,
@@ -940,4 +944,448 @@ fn test_delete_download_with_and_without_physical_file() {
     );
 
     let _ = fs::remove_dir_all(&temp_dir);
+}
+
+async fn spawn_local_http_server(
+    payload: Arc<Vec<u8>>,
+    required_auth: Option<&'static str>,
+) -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let data = payload.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let mut lines = req.lines();
+                let first_line = lines.next().unwrap_or("");
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+
+                let mut range_header: Option<String> = None;
+                let mut auth_header: Option<String> = None;
+                for line in lines {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.eq_ignore_ascii_case("range") {
+                            range_header = Some(v.trim().to_string());
+                        } else if k.eq_ignore_ascii_case("authorization") {
+                            auth_header = Some(v.trim().to_string());
+                        }
+                    }
+                }
+
+                if path == "/forbidden" {
+                    let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+                if path == "/missing" {
+                    let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+                if let Some(expected_auth) = required_auth {
+                    if auth_header.as_deref() != Some(expected_auth) {
+                        let resp = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Rheow\"\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                        return;
+                    }
+                }
+
+                let total = data.len();
+                if method == "HEAD" {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nETag: \"local-v1\"\r\nConnection: close\r\n\r\n",
+                        total
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    return;
+                }
+
+                if let Some(range) = range_header.and_then(|r| r.strip_prefix("bytes=").map(str::to_string)) {
+                    let mut segs = range.split('-');
+                    let start: usize = segs.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let end: usize = segs
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(total.saturating_sub(1))
+                        .min(total.saturating_sub(1));
+                    let slice = &data[start..=end];
+                    let header = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nETag: \"local-v1\"\r\nConnection: close\r\n\r\n",
+                        slice.len(),
+                        start,
+                        end,
+                        total
+                    );
+                    let _ = socket.write_all(header.as_bytes()).await;
+                    let _ = socket.write_all(slice).await;
+                    return;
+                }
+
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    total
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(&data).await;
+            });
+        }
+    });
+
+    addr
+}
+
+#[tokio::test]
+async fn test_eight_worker_strided_region_download_byte_exact_and_hydrated_segments() {
+    use rheow_lib::db::{Database, DownloadRecord};
+    use rheow_lib::engine::ChunkScheduler;
+    use std::sync::atomic::Ordering;
+
+    let total_size: usize = 512 * 1024; // 512 KB deterministic payload
+    let source: Vec<u8> = (0..total_size)
+        .map(|i| ((i.wrapping_mul(31) ^ (i >> 5)) & 0xFF) as u8)
+        .collect();
+    let addr = spawn_local_http_server(Arc::new(source.clone()), None).await;
+    let url = format!("http://{}/archive.bin", addr);
+
+    let temp_dir =
+        std::env::temp_dir().join(format!("rheow_strided8_test_{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    let temp_file = temp_dir.join("archive.bin");
+    let temp_db = temp_dir.join("rheow.db");
+
+    preallocate_file(&temp_file, total_size as i64).unwrap();
+
+    // 32 chunks across 8 concurrent workers using ChunkScheduler.
+    let chunk_count = 32usize;
+    let worker_count = 8usize;
+    let chunk_size = (total_size as u64) / (chunk_count as u64);
+    let mut configs = Vec::with_capacity(chunk_count);
+    let mut atoms = Vec::with_capacity(chunk_count);
+    for idx in 0..chunk_count {
+        let start = (idx as u64) * chunk_size;
+        let end = if idx == chunk_count - 1 {
+            (total_size as u64) - 1
+        } else {
+            ((idx as u64) + 1) * chunk_size - 1
+        };
+        configs.push(SegmentConfig {
+            index: idx,
+            start_offset: start,
+            end_offset: end,
+        });
+        atoms.push(Arc::new(AtomicU64::new(start)));
+    }
+
+    let shared_configs = Arc::new(configs);
+    let shared_atoms = Arc::new(atoms);
+    let scheduler = Arc::new(ChunkScheduler::new(chunk_count, worker_count));
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let client = reqwest::Client::builder().build().unwrap();
+    let (tx, mut rx) = mpsc::channel(256);
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+
+    let mut handles = Vec::new();
+    for worker_id in 0..worker_count {
+        let w_client = client.clone();
+        let w_url = url.clone();
+        let w_path = temp_file.clone();
+        let w_configs = shared_configs.clone();
+        let w_atoms = shared_atoms.clone();
+        let w_sched = scheduler.clone();
+        let w_cancel = cancel_flag.clone();
+        let w_tx = tx.clone();
+
+        handles.push(tokio::spawn(async move {
+            while let Some(idx) = w_sched.claim_next(worker_id) {
+                run_segment_worker(
+                    w_client.clone(),
+                    w_url.clone(),
+                    w_path.clone(),
+                    w_configs[idx].clone(),
+                    w_atoms[idx].clone(),
+                    w_cancel.clone(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    3,
+                    None,
+                    None,
+                    w_tx.clone(),
+                )
+                .await?;
+            }
+            Ok::<(), rheow_lib::engine::segment_worker::WorkerError>(())
+        }));
+    }
+    drop(tx);
+
+    for h in handles {
+        let res = h.await.unwrap();
+        assert!(res.is_ok(), "worker failed: {:?}", res);
+    }
+
+    let downloaded = fs::read(&temp_file).unwrap();
+    assert_eq!(
+        downloaded, source,
+        "8-worker strided/region download must be byte-exact"
+    );
+
+    // Persist segments and verify get_all_downloads hydrates them cleanly.
+    let db = Database::new(&temp_db).unwrap();
+    let rec = DownloadRecord {
+        id: "dl-strided-8".to_string(),
+        url,
+        filename: "archive.bin".to_string(),
+        category: "Compressed".to_string(),
+        destination_path: temp_file.to_string_lossy().to_string(),
+        total_size: total_size as i64,
+        downloaded_size: total_size as i64,
+        status: "completed".to_string(),
+        segment_count: Some(8),
+        supports_range: true,
+        ..Default::default()
+    };
+    db.insert_download(&rec).unwrap();
+
+    let db_segs: Vec<(usize, u64, u64, u64, bool)> = shared_configs
+        .iter()
+        .enumerate()
+        .map(|(i, cfg)| {
+            let cur = shared_atoms[i].load(Ordering::Relaxed);
+            (cfg.index, cfg.start_offset, cfg.end_offset, cur, cur > cfg.end_offset)
+        })
+        .collect();
+    db.save_segments("dl-strided-8", &db_segs).unwrap();
+
+    let all = db.get_all_downloads().unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].segments.len(), chunk_count);
+    for (idx, seg) in all[0].segments.iter().enumerate() {
+        assert_eq!(seg.segment_index, idx);
+        assert!(seg.is_completed);
+        assert!((seg.progress_percentage - 100.0).abs() < 0.001);
+    }
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_probe_errors_on_403_404_and_sends_basic_auth() {
+    use rheow_lib::db::{Database, DownloadRecord};
+    use rheow_lib::engine::probe::probe_url_with_timeout;
+
+    // "alice:s3cr3t" base64 = "YWxpY2U6czNjcjN0"
+    let payload = Arc::new(b"hello protected download world!".to_vec());
+    let addr = spawn_local_http_server(payload.clone(), Some("Basic YWxpY2U6czNjcjN0")).await;
+
+    let err_403 = probe_url_with_timeout(
+        &format!("http://{}/forbidden", addr),
+        None,
+        None,
+        None,
+        None,
+        5,
+    )
+    .await
+    .expect_err("HTTP 403 must return Err");
+    assert!(err_403.contains("403"), "unexpected 403 error: {err_403}");
+
+    let err_404 = probe_url_with_timeout(
+        &format!("http://{}/missing", addr),
+        None,
+        None,
+        None,
+        None,
+        5,
+    )
+    .await
+    .expect_err("HTTP 404 must return Err");
+    assert!(err_404.contains("404"), "unexpected 404 error: {err_404}");
+
+    let err_401 = probe_url_with_timeout(
+        &format!("http://{}/protected.bin", addr),
+        None,
+        None,
+        None,
+        None,
+        5,
+    )
+    .await
+    .expect_err("Missing Basic Auth must return Err 401");
+    assert!(err_401.contains("401"), "unexpected 401 error: {err_401}");
+
+    let ok_probe = probe_url_with_timeout(
+        &format!("http://{}/protected.bin", addr),
+        None,
+        None,
+        Some("alice"),
+        Some("s3cr3t"),
+        5,
+    )
+    .await
+    .expect("Valid Basic Auth credentials must succeed");
+    assert_eq!(ok_probe.filename, "protected.bin");
+    assert_eq!(ok_probe.total_size, payload.len() as i64);
+    assert!(ok_probe.supports_range);
+
+    // Also verify run_segment_worker sends Basic Auth and completes byte-exact.
+    let temp_dir =
+        std::env::temp_dir().join(format!("rheow_auth_test_{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&temp_dir).unwrap();
+    let dest = temp_dir.join("protected.bin");
+    preallocate_file(&dest, payload.len() as i64).unwrap();
+    let (tx, mut rx) = mpsc::channel(16);
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+
+    run_segment_worker(
+        reqwest::Client::builder().build().unwrap(),
+        format!("http://{}/protected.bin", addr),
+        dest.clone(),
+        SegmentConfig {
+            index: 0,
+            start_offset: 0,
+            end_offset: (payload.len() - 1) as u64,
+        },
+        Arc::new(AtomicU64::new(0)),
+        Arc::new(AtomicBool::new(false)),
+        None,
+        None,
+        None,
+        Some("alice".to_string()),
+        Some("s3cr3t".to_string()),
+        2,
+        None,
+        None,
+        tx,
+    )
+    .await
+    .expect("Authenticated segment worker must succeed");
+    assert_eq!(fs::read(&dest).unwrap(), *payload);
+
+    // Verify DB persistence and skip_serializing on auth_password.
+    let db = Database::new(&temp_dir.join("auth.db")).unwrap();
+    let rec = DownloadRecord {
+        id: "dl-auth-1".to_string(),
+        url: format!("http://{}/protected.bin", addr),
+        filename: "protected.bin".to_string(),
+        destination_path: dest.to_string_lossy().to_string(),
+        total_size: payload.len() as i64,
+        status: "paused".to_string(),
+        auth_username: Some("alice".to_string()),
+        auth_password: Some("s3cr3t".to_string()),
+        ..Default::default()
+    };
+    db.insert_download(&rec).unwrap();
+
+    let loaded = db.get_download_by_id("dl-auth-1").unwrap().unwrap();
+    assert_eq!(loaded.auth_username.as_deref(), Some("alice"));
+    assert_eq!(loaded.auth_password.as_deref(), Some("s3cr3t"));
+
+    let serialized = serde_json::to_value(&loaded).unwrap();
+    assert!(
+        serialized.get("auth_password").is_none(),
+        "auth_password must never be serialized to UI DTOs"
+    );
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_auto_start_queue_scheduler_concurrency_and_move_wake() {
+    use rheow_lib::db::{Database, DownloadRecord};
+    use rheow_lib::settings::SchedulerSettings;
+    use rheow_lib::EngineManager;
+
+    let temp_db = std::env::temp_dir().join(format!(
+        "rheow_queue_integration_{}.db",
+        uuid::Uuid::new_v4()
+    ));
+    let db = Arc::new(Database::new(&temp_db).unwrap());
+    let engine = Arc::new(EngineManager::new(db.clone()));
+
+    // 1. create_queue(auto_start = true) persists is_running = true & registers in running_queues.
+    let auto_q = db.create_queue("Fast Auto", 3, true, "fifo").unwrap();
+    assert!(auto_q.auto_start);
+    assert!(auto_q.is_running);
+    engine.register_running_queue(&auto_q.id).await;
+    assert!(engine.is_specific_queue_running(&auto_q.id).await);
+
+    // 2. apply_scheduler_settings updates the target queue's max_concurrent in SQLite.
+    let sched = SchedulerSettings {
+        enabled: true,
+        start_time: "01:00".to_string(),
+        stop_time: Some("05:00".to_string()),
+        days: vec![1, 2, 3],
+        action_on_finish: "none".to_string(),
+        max_concurrent_queue: 5,
+        target_queue_id: auto_q.id.clone(),
+    };
+    let saved_sched = engine.apply_scheduler_settings(&sched).unwrap();
+    assert_eq!(saved_sched.max_concurrent_queue, 5);
+    assert_eq!(engine.get_max_concurrent_downloads(), 5);
+    assert_eq!(
+        db.get_queue(&auto_q.id).unwrap().unwrap().max_concurrent,
+        5,
+        "Scheduler max_concurrent must sync to target queue row in SQLite"
+    );
+
+    // 3. Moving a queued item into an auto_start/running queue updates queue_id and wakes it.
+    let mut item = DownloadRecord {
+        id: "dl-move-1".to_string(),
+        url: "https://example.com/move.bin".to_string(),
+        filename: "move.bin".to_string(),
+        destination_path: "C:\\Downloads\\move.bin".to_string(),
+        status: "queued".to_string(),
+        queue_id: "main".to_string(),
+        ..Default::default()
+    };
+    db.insert_download(&item).unwrap();
+
+    db.move_downloads_to_queue(&["dl-move-1".to_string()], &auto_q.id)
+        .unwrap();
+    assert_eq!(
+        db.get_download_by_id("dl-move-1").unwrap().unwrap().queue_id,
+        auto_q.id
+    );
+    assert!(
+        engine.ensure_queue_running_if_auto_or_active(&auto_q.id).await,
+        "Moving into a running/auto_start queue must trigger wake"
+    );
+
+    // 4. get_paused_downloads includes both paused and cancelled downloads across queues.
+    item.id = "dl-cancelled-1".to_string();
+    item.status = "cancelled".to_string();
+    item.queue_id = auto_q.id.clone();
+    db.insert_download(&item).unwrap();
+
+    item.id = "dl-paused-1".to_string();
+    item.status = "paused".to_string();
+    item.queue_id = "main".to_string();
+    db.insert_download(&item).unwrap();
+
+    let resumable = db.get_paused_downloads().unwrap();
+    let ids: Vec<&str> = resumable.iter().map(|r| r.id.as_str()).collect();
+    assert!(ids.contains(&"dl-cancelled-1"));
+    assert!(ids.contains(&"dl-paused-1"));
+
+    let _ = fs::remove_file(&temp_db);
 }

@@ -57,7 +57,7 @@ const AddUrlModalBody: React.FC<AddUrlModalBodyProps> = ({
     const tryClipboard = async () => {
       try {
         const clip = await nativeBridge.readClipboardText();
-        if (active && clip && /^(https?|ftp):\/\//i.test(clip.trim())) {
+        if (active && clip && /^https?:\/\//i.test(clip.trim())) {
           setUrl(clip.trim());
         }
       } catch {
@@ -94,14 +94,26 @@ const AddUrlModalBody: React.FC<AddUrlModalBodyProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = url.trim();
-    if (!cleaned || !/^(https?|ftp):\/\/.+/i.test(cleaned)) {
-      setUrlError('Enter a valid HTTP, HTTPS, or FTP URL.');
+    if (!cleaned) {
+      setUrlError('Enter a valid HTTP or HTTPS URL.');
+      return;
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(cleaned) && !/^https?:\/\//i.test(cleaned)) {
+      setUrlError('Only HTTP and HTTPS URLs are supported.');
+      return;
+    }
+    if (!/^https?:\/\/.+/i.test(cleaned)) {
+      setUrlError('Enter a valid HTTP or HTTPS URL.');
       return;
     }
     try {
-      new URL(cleaned);
+      const parsed = new URL(cleaned);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        setUrlError('Only HTTP and HTTPS URLs are supported.');
+        return;
+      }
     } catch {
-      setUrlError('Enter a valid HTTP, HTTPS, or FTP URL.');
+      setUrlError('Enter a valid HTTP or HTTPS URL.');
       return;
     }
     setUrlError(null);

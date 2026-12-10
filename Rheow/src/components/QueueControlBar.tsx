@@ -1,5 +1,5 @@
 import React from 'react';
-import { ListOrdered, Pause, Play } from 'lucide-react';
+import { ListOrdered, Pause, Play, Plus } from 'lucide-react';
 import type { QueueDownloadOrder, QueueRecord } from '../types/settings';
 import { Button } from './ui/Button';
 import { Select } from './ui/Select';
@@ -9,6 +9,7 @@ export interface QueueControlBarProps {
   queue: QueueRecord;
   waitingCount: number;
   activeCount: number;
+  itemCount?: number;
   onStartQueue: (queueId: string) => void;
   onPauseQueue: (queueId: string) => void;
   onUpdateQueue: (
@@ -32,11 +33,14 @@ export const QueueControlBar: React.FC<QueueControlBarProps> = ({
   queue,
   waitingCount,
   activeCount,
+  itemCount,
   onStartQueue,
   onPauseQueue,
   onUpdateQueue,
+  onAddDownloadClick,
 }) => {
   const isEmpty = waitingCount === 0 && activeCount === 0;
+  const hasAnyItems = (itemCount ?? waitingCount + activeCount) > 0;
 
   return (
     <div className="rheow-card-elevated min-h-[56px] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 select-none">
@@ -69,6 +73,18 @@ export const QueueControlBar: React.FC<QueueControlBarProps> = ({
             align="right"
           />
         </div>
+
+        {onAddDownloadClick && hasAnyItems && (
+          <Button
+            variant="ghost"
+            size="md"
+            onClick={onAddDownloadClick}
+            leftIcon={<Plus size={12} strokeWidth={2} aria-hidden="true" />}
+            className="h-[30px] px-2.5"
+          >
+            Add
+          </Button>
+        )}
 
         {queue.isRunning ? (
           <Button

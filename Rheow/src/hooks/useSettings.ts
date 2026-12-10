@@ -44,6 +44,7 @@ export interface UseSettingsResult {
   browserStatus: BrowserIntegrationStatus | null;
   detectedBrowser: BrowserLaunchInfo | null;
   isLoaded: boolean;
+  isGlobalCapLive: boolean;
   setSettings: React.Dispatch<React.SetStateAction<RheowSettings>>;
   saveAppSettings: (next: RheowSettings) => Promise<void>;
   patchAppSettings: (patch: Partial<RheowSettings>) => Promise<RheowSettings>;
@@ -68,6 +69,7 @@ export function useSettings(options: UseSettingsOptions = {}): UseSettingsResult
     mockScenario ? mockScenario.detectedBrowser : null
   );
   const [isLoaded, setIsLoaded] = useState<boolean>(() => Boolean(mockScenario));
+  const [isGlobalCapLive, setIsGlobalCapLive] = useState<boolean>(false);
 
   const refreshPartitions = useCallback(async (): Promise<PartitionInfo[]> => {
     try {
@@ -148,8 +150,20 @@ export function useSettings(options: UseSettingsOptions = {}): UseSettingsResult
     void hydrate();
     void hydrateAux();
 
+    // Refresh disk partitions every 25s in live mode so Sidebar storage cards stay accurate
+    const partitionInterval = window.setInterval(() => {
+      void getPartitions()
+        .then((parts) => {
+          if (!disposed && Array.isArray(parts)) {
+            setPartitions(parts);
+          }
+        })
+        .catch(() => {});
+    }, 25000);
+
     return () => {
       disposed = true;
+      window.clearInterval(partitionInterval);
     };
   }, [mockScenario]);
 
@@ -157,6 +171,10 @@ export function useSettings(options: UseSettingsOptions = {}): UseSettingsResult
     const normalized = withSettingsDefaults(next);
     await saveSettings(normalized);
     setSettings(normalized);
+    setIsGlobalCapLive(
+      normalized.speedLimiterMode === 'global' &&
+        Boolean(normalized.globalSpeedLimitKb && normalized.globalSpeedLimitKb > 0)
+    );
     try {
       window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
     } catch {
@@ -191,6 +209,7 @@ export function useSettings(options: UseSettingsOptions = {}): UseSettingsResult
     browserStatus,
     detectedBrowser,
     isLoaded,
+    isGlobalCapLive,
     setSettings,
     saveAppSettings,
     patchAppSettings,

@@ -99,10 +99,11 @@ export interface HeroActiveCardProps {
   maxConnections?: number;
   speedLimiterMode?: 'global' | 'per_download';
   globalSpeedLimitKb?: number | null;
+  enableSpeedLimiterOnStartup?: boolean;
+  isGlobalCapLive?: boolean;
   onPauseToggle: (id: string) => void;
   onOpenFolder: (path: string) => void;
   onLimitSpeedClick: (item: DownloadItem) => void;
-  onOpenFolderToggle?: (id: string, value: boolean) => void;
   onClose?: () => void;
   onRefreshLink?: (item: DownloadItem) => void;
   onCheckResumeSupport?: (id: string) => Promise<void>;
@@ -120,6 +121,8 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   maxConnections = 8,
   speedLimiterMode = 'per_download',
   globalSpeedLimitKb,
+  enableSpeedLimiterOnStartup = false,
+  isGlobalCapLive = false,
   onPauseToggle,
   onOpenFolder,
   onLimitSpeedClick,
@@ -215,38 +218,46 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
 
   const rawSegments = item.segments ?? [];
   const hasRealSegments = rawSegments.length > 0;
-  const visualBars = Math.min(8, Math.max(1, maxConnections));
-  const laneCount = hasRealSegments ? Math.min(rawSegments.length, visualBars) : visualBars;
+  const targetLanes =
+    item.supportsRange === false
+      ? 1
+      : Math.min(32, Math.max(1, item.segmentCount || maxConnections));
+  const laneCount = hasRealSegments ? Math.min(rawSegments.length, targetLanes) : targetLanes;
 
   const segments = hasRealSegments
     ? Array.from({ length: laneCount }).map((_, lane) => {
-        const startIdx = Math.floor((lane * rawSegments.length) / laneCount);
-        const endIdx = Math.max(
-          startIdx + 1,
-          Math.floor(((lane + 1) * rawSegments.length) / laneCount)
-        );
         let done = 0;
         let total = 0;
         let allCompleted = true;
         let pctSum = 0;
-        for (let i = startIdx; i < endIdx; i++) {
+        let chunkCount = 0;
+        for (let i = lane; i < rawSegments.length; i += laneCount) {
           const s = rawSegments[i];
           const span = Math.max(1, s.endOffset - s.startOffset + 1);
           const segDone = Math.max(0, s.currentOffset - s.startOffset);
           done += segDone;
           total += span;
           if (!s.isCompleted && segDone < span) allCompleted = false;
-          pctSum += s.isCompleted ? 100 : (s.progressPercentage ?? Math.round((segDone / span) * 100));
+          pctSum += s.isCompleted
+            ? 100
+            : (s.progressPercentage ?? Math.round((segDone / span) * 100));
+          chunkCount += 1;
         }
         const computedPct = Math.round((done / Math.max(1, total)) * 100);
-        const avgPct = Math.round(pctSum / Math.max(1, endIdx - startIdx));
-        const pct = isCompleted || allCompleted ? 100 : Math.min(100, Math.max(computedPct, avgPct));
+        const avgPct = Math.round(pctSum / Math.max(1, chunkCount));
+        const pct =
+          isCompleted || (chunkCount > 0 && allCompleted)
+            ? 100
+            : Math.min(100, Math.max(computedPct, avgPct));
         return { index: lane, percent: pct };
       })
     : Array.from({ length: laneCount }).map((_, idx) => ({
         index: idx,
         percent: isCompleted ? 100 : progressPercent,
       }));
+
+  const laneGapClass =
+    laneCount <= 8 ? 'gap-1' : laneCount <= 16 ? 'gap-[2px]' : 'gap-[1.5px]';
 
   const speedTextColor = isCompleted
     ? 'text-ink-success-bright'
@@ -267,7 +278,11 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   const activeSpeedCapKb =
     item.speedLimitKb && item.speedLimitKb > 0
       ? item.speedLimitKb
-      : speedLimiterMode === 'global' && globalSpeedLimitKb && globalSpeedLimitKb > 0 && getMockScenario() === null
+      : speedLimiterMode === 'global' &&
+          globalSpeedLimitKb &&
+          globalSpeedLimitKb > 0 &&
+          (enableSpeedLimiterOnStartup || isGlobalCapLive) &&
+          getMockScenario() === null
       ? globalSpeedLimitKb
       : null;
 
@@ -332,14 +347,14 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
             </span>
           </div>
 
-          {/* 8-Lane Segmented Progress Strip (8 x 56x4px) */}
+          {/* Multi-Segment Progress Strip (1 to 32 lanes) */}
           <div
             role="progressbar"
             aria-label={`Download progress for ${item.fileName}`}
             aria-valuenow={progressPercent}
             aria-valuemin={0}
             aria-valuemax={100}
-            className="flex items-center gap-1 w-full max-w-[476px] h-1"
+            className={`flex items-center ${laneGapClass} w-full max-w-[476px] h-1`}
           >
             {segments.map((seg) => {
               const fillColor = isError
@@ -352,6 +367,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
               return (
                 <div
                   key={seg.index}
+                  title={`Connection #${seg.index + 1}: ${seg.percent}%`}
                   className="flex-1 h-1 rounded-full bg-track overflow-hidden"
                 >
                   <div
@@ -370,7 +386,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                 <span className="font-mono text-ink-danger-bright truncate">
                   {item.status === 'cancelled'
                     ? 'Transfer Cancelled'
-                    : item.errorMessage || 'HTTP 403 Expired Link'}
+                    : item.errorMessage || 'Download Failed'}
                 </span>
                 {onRefreshLink && (
                   <>

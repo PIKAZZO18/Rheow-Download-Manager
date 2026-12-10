@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Gauge,
   FolderInput,
+  XCircle,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import type { QueueRecord } from '../types/settings';
@@ -61,6 +62,7 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
   onCopyUrl,
   onPauseToggle,
   onRedownload,
+  onCancel,
   onDelete,
   onViewDetails,
   onRefreshLink,
@@ -239,6 +241,21 @@ export const DownloadContextMenu: React.FC<DownloadContextMenuProps> = ({
         >
           <Gauge size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
           <span>Limit Speed…</span>
+        </button>
+      )}
+
+      {onCancel && (isDownloading || isPaused || isQueued) && !isMock01B && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onCancel(item.id);
+            onClose();
+          }}
+          className={itemCls}
+        >
+          <XCircle size={13} strokeWidth={1.75} className="text-text-secondary shrink-0" aria-hidden="true" />
+          <span>Cancel Download</span>
         </button>
       )}
 

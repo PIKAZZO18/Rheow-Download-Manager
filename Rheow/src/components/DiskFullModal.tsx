@@ -37,7 +37,7 @@ const DiskFullModalBody: React.FC<DiskFullModalBodyProps> = ({
   const deficit = Math.max(0, item.requiredBytes - freeSpace);
   const driveMatch = item.destinationPath.match(/^([A-Za-z]:)/);
   const resolvedDriveLabel =
-    driveLabel ?? (driveMatch ? `OS (${driveMatch[1]})` : 'Target Drive');
+    driveLabel ?? (driveMatch ? `Drive ${driveMatch[1].toUpperCase()}` : 'Target Drive');
 
   const handleCheckAndResume = async () => {
     setIsChecking(true);

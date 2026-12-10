@@ -40,6 +40,7 @@ export interface QueuesViewProps {
     pause: () => void;
     resume: () => void;
     delete: () => void;
+    moveToQueue?: (queueId: string) => void;
     canPause: boolean;
     canResume: boolean;
     canDelete: boolean;
@@ -51,6 +52,8 @@ export interface QueuesViewProps {
   onSortChange: (field: ToolbarSortField | null, direction: ToolbarSortDirection) => void;
   /** Optional mock-fixture badge count overrides per queue ID (for deterministic 02A/02B verification). */
   queueCountsOverride?: Record<string, number>;
+  /** Optional hero detail card slot rendered above the queue table. */
+  heroSlot?: React.ReactNode;
 }
 
 const FALLBACK_QUEUE: QueueRecord = {
@@ -101,6 +104,7 @@ export const QueuesView: React.FC<QueuesViewProps> = ({
   sortDirection,
   onSortChange,
   queueCountsOverride,
+  heroSlot,
 }) => {
   const activeQueue: QueueRecord =
     queues.find((q) => q.id === activeQueueId) ?? queues[0] ?? FALLBACK_QUEUE;
@@ -198,6 +202,7 @@ export const QueuesView: React.FC<QueuesViewProps> = ({
         queue={activeQueue}
         waitingCount={waitingCount}
         activeCount={activeCount}
+        itemCount={queueItems.length}
         onStartQueue={onStartQueue}
         onPauseQueue={onPauseQueue}
         onUpdateQueue={onUpdateQueue}
@@ -228,6 +233,7 @@ export const QueuesView: React.FC<QueuesViewProps> = ({
         </div>
       ) : (
         <>
+          {heroSlot}
           {onSearchChange && (
             <FilterToolbar
               searchQuery={searchQuery}

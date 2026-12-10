@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { AlertTriangle, Check, Gauge } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, Gauge } from 'lucide-react';
 import { truncateFileName } from '../utils/format';
 import { Button } from './ui/Button';
 import { ModalDialog, ModalFooter, ModalHeader } from './ui/ModalDialog';
@@ -15,7 +15,7 @@ export interface SpeedLimiterSettings {
 export interface SpeedLimiterModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onApply: (settings: SpeedLimiterSettings, removeLimit?: boolean) => void;
+  onApply: (settings: SpeedLimiterSettings, removeLimit?: boolean) => Promise<void> | void;
   initialSettings?: Partial<SpeedLimiterSettings>;
   targetFileName?: string;
   hasActiveLimit?: boolean;
@@ -44,6 +44,8 @@ const SpeedLimiterModalBody: React.FC<SpeedLimiterModalBodyProps> = ({
   const [unit, setUnit] = useState<'KBytes/sec' | 'MBytes/sec'>(
     initialSettings?.unit ?? 'KBytes/sec'
   );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -54,29 +56,58 @@ const SpeedLimiterModalBody: React.FC<SpeedLimiterModalBodyProps> = ({
   const numericValue = parseFloat(speedLimit);
   const isValid = !Number.isNaN(numericValue) && numericValue > 0;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isValid) return;
-    onApply({
-      speedLimit: numericValue,
-      unit,
-      alwaysOnStartup: initialSettings?.alwaysOnStartup ?? false,
-      enabled: true,
-    });
-    onClose();
+    if (!isValid || isSubmitting) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onApply({
+        speedLimit: numericValue,
+        unit,
+        alwaysOnStartup: initialSettings?.alwaysOnStartup ?? false,
+        enabled: true,
+      });
+      onClose();
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : typeof err === 'string' && err.trim()
+            ? err
+            : 'Failed to apply speed limit.';
+      setSubmitError(message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleRemoveLimit = () => {
-    onApply(
-      {
-        speedLimit: 0,
-        unit: 'KBytes/sec',
-        alwaysOnStartup: false,
-        enabled: false,
-      },
-      true
-    );
-    onClose();
+  const handleRemoveLimit = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onApply(
+        {
+          speedLimit: 0,
+          unit: 'KBytes/sec',
+          alwaysOnStartup: false,
+          enabled: false,
+        },
+        true
+      );
+      onClose();
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : typeof err === 'string' && err.trim()
+            ? err
+            : 'Failed to remove speed limit.';
+      setSubmitError(message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -163,25 +194,47 @@ const SpeedLimiterModalBody: React.FC<SpeedLimiterModalBodyProps> = ({
               Maintaining at least 64 KB/s helps prevent remote server timeouts.
             </span>
           </div>
+
+          {submitError && (
+            <div
+              role="alert"
+              className="rounded-md bg-surface-danger-subtle border border-border-danger-subtle px-3 py-2 flex items-center gap-2 text-[12px] text-ink-danger-light"
+            >
+              <AlertCircle
+                size={13}
+                strokeWidth={1.8}
+                className="text-ink-danger-bright shrink-0"
+                aria-hidden="true"
+              />
+              <span className="truncate">{submitError}</span>
+            </div>
+          )}
         </div>
 
         <ModalFooter align="between">
           <div>
             {hasActiveLimit && (
-              <Button variant="danger" size="md" onClick={handleRemoveLimit} className="px-3">
+              <Button
+                variant="danger"
+                size="md"
+                disabled={isSubmitting}
+                onClick={() => void handleRemoveLimit()}
+                className="px-3"
+              >
                 Remove Limit
               </Button>
             )}
           </div>
           <div className="flex items-center gap-3">
-            <Button variant="ghost" size="md" onClick={onClose} className="px-3">
+            <Button variant="ghost" size="md" disabled={isSubmitting} onClick={onClose} className="px-3">
               Cancel
             </Button>
             <Button
               variant="primary"
               size="md"
               type="submit"
-              disabled={!isValid}
+              loading={isSubmitting}
+              disabled={!isValid || isSubmitting}
               leftIcon={<Check size={13} strokeWidth={2} aria-hidden="true" />}
             >
               Apply Limit

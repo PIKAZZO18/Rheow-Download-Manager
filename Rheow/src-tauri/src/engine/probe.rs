@@ -22,13 +22,15 @@ pub async fn probe_url(
     cookie: Option<&str>,
     referer: Option<&str>,
 ) -> Result<ProbeResult, String> {
-    probe_url_with_timeout(url, cookie, referer, 30).await
+    probe_url_with_timeout(url, cookie, referer, None, None, 30).await
 }
 
 pub async fn probe_url_with_timeout(
     url: &str,
     cookie: Option<&str>,
     referer: Option<&str>,
+    username: Option<&str>,
+    password: Option<&str>,
     timeout_seconds: u64,
 ) -> Result<ProbeResult, String> {
     let timeout = std::time::Duration::from_secs(timeout_seconds.clamp(5, 300));
@@ -52,61 +54,28 @@ pub async fn probe_url_with_timeout(
         }
     }
 
+    let auth_user = username.map(str::trim).filter(|u| !u.is_empty());
+
     let mut total_size: i64 = -1;
     let mut supports_range = false;
     let mut filename_candidate: Option<String> = None;
     let mut etag = None;
     let mut last_modified = None;
+    let mut head_succeeded = false;
+    let mut get_succeeded = false;
+    let mut last_error: Option<String> = None;
 
     // 1. Try HEAD request
-    if let Ok(resp) = client.head(url).headers(headers.clone()).send().await {
-        if resp.status().is_success() {
-            if let Some(len) = resp.headers().get(CONTENT_LENGTH) {
-                if let Ok(s) = len.to_str() {
-                    total_size = s.parse::<i64>().unwrap_or(-1);
-                }
-            }
-            if let Some(ar) = resp.headers().get(ACCEPT_RANGES) {
-                if let Ok(s) = ar.to_str() {
-                    supports_range = s.to_lowercase().contains("bytes");
-                }
-            }
-            if let Some(e) = resp.headers().get("etag") {
-                etag = e.to_str().ok().map(|s| s.to_string());
-            }
-            if let Some(lm) = resp.headers().get("last-modified") {
-                last_modified = lm.to_str().ok().map(|s| s.to_string());
-            }
-            if let Some(cd) = resp.headers().get(CONTENT_DISPOSITION) {
-                if let Ok(s) = cd.to_str() {
-                    filename_candidate = extract_filename_from_cd(s);
-                }
-            }
-        }
+    let mut head_req = client.head(url).headers(headers.clone());
+    if let Some(u) = auth_user {
+        head_req = head_req.basic_auth(u, password);
     }
 
-    // 2. Fallback to GET Range: bytes=0-0. Also used when HEAD did not
-    // advertise range support, because many servers only reveal it on GET.
-    if total_size <= 0 || !supports_range {
-        let mut range_headers = headers.clone();
-        range_headers.insert(RANGE, HeaderValue::from_static("bytes=0-0"));
-
-        if let Ok(resp) = client.get(url).headers(range_headers).send().await {
-            if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-                // 206
-                supports_range = true;
-                if let Some(cr) = resp.headers().get(CONTENT_RANGE) {
-                    if let Ok(s) = cr.to_str() {
-                        if let Some(total_str) = s.split('/').last() {
-                            let parsed = total_str.parse::<i64>().unwrap_or(-1);
-                            if parsed > 0 {
-                                total_size = parsed;
-                            }
-                        }
-                    }
-                }
-            } else if resp.status().is_success() {
-                // 200
+    match head_req.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            if status.is_success() {
+                head_succeeded = true;
                 if let Some(len) = resp.headers().get(CONTENT_LENGTH) {
                     if let Ok(s) = len.to_str() {
                         total_size = s.parse::<i64>().unwrap_or(-1);
@@ -117,30 +86,113 @@ pub async fn probe_url_with_timeout(
                         supports_range = s.to_lowercase().contains("bytes");
                     }
                 }
-            }
-
-            if etag.is_none() {
-                etag = resp
-                    .headers()
-                    .get("etag")
-                    .and_then(|v| v.to_str().ok())
-                    .map(|s| s.to_string());
-            }
-            if last_modified.is_none() {
-                last_modified = resp
-                    .headers()
-                    .get("last-modified")
-                    .and_then(|v| v.to_str().ok())
-                    .map(|s| s.to_string());
-            }
-            if filename_candidate.is_none() {
+                if let Some(e) = resp.headers().get("etag") {
+                    etag = e.to_str().ok().map(|s| s.to_string());
+                }
+                if let Some(lm) = resp.headers().get("last-modified") {
+                    last_modified = lm.to_str().ok().map(|s| s.to_string());
+                }
                 if let Some(cd) = resp.headers().get(CONTENT_DISPOSITION) {
                     if let Ok(s) = cd.to_str() {
                         filename_candidate = extract_filename_from_cd(s);
                     }
                 }
+            } else {
+                last_error = Some(format!(
+                    "HTTP {} {}",
+                    status.as_u16(),
+                    status.canonical_reason().unwrap_or("Error")
+                ));
             }
         }
+        Err(err) => {
+            last_error = Some(format!("Request failed: {}", err));
+        }
+    }
+
+    // 2. Fallback to GET Range: bytes=0-0. Also used when HEAD did not
+    // advertise range support, because many servers only reveal it on GET.
+    if !head_succeeded || total_size <= 0 || !supports_range {
+        let mut range_headers = headers.clone();
+        range_headers.insert(RANGE, HeaderValue::from_static("bytes=0-0"));
+
+        let mut get_req = client.get(url).headers(range_headers);
+        if let Some(u) = auth_user {
+            get_req = get_req.basic_auth(u, password);
+        }
+
+        match get_req.send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if status == reqwest::StatusCode::PARTIAL_CONTENT {
+                    // 206
+                    get_succeeded = true;
+                    supports_range = true;
+                    if let Some(cr) = resp.headers().get(CONTENT_RANGE) {
+                        if let Ok(s) = cr.to_str() {
+                            if let Some(total_str) = s.split('/').last() {
+                                let parsed = total_str.parse::<i64>().unwrap_or(-1);
+                                if parsed > 0 {
+                                    total_size = parsed;
+                                }
+                            }
+                        }
+                    }
+                } else if status.is_success() {
+                    // 200
+                    get_succeeded = true;
+                    if let Some(len) = resp.headers().get(CONTENT_LENGTH) {
+                        if let Ok(s) = len.to_str() {
+                            total_size = s.parse::<i64>().unwrap_or(-1);
+                        }
+                    }
+                    if let Some(ar) = resp.headers().get(ACCEPT_RANGES) {
+                        if let Ok(s) = ar.to_str() {
+                            supports_range = s.to_lowercase().contains("bytes");
+                        }
+                    }
+                } else if !head_succeeded {
+                    last_error = Some(format!(
+                        "HTTP {} {}",
+                        status.as_u16(),
+                        status.canonical_reason().unwrap_or("Error")
+                    ));
+                }
+
+                if get_succeeded {
+                    if etag.is_none() {
+                        etag = resp
+                            .headers()
+                            .get("etag")
+                            .and_then(|v| v.to_str().ok())
+                            .map(|s| s.to_string());
+                    }
+                    if last_modified.is_none() {
+                        last_modified = resp
+                            .headers()
+                            .get("last-modified")
+                            .and_then(|v| v.to_str().ok())
+                            .map(|s| s.to_string());
+                    }
+                    if filename_candidate.is_none() {
+                        if let Some(cd) = resp.headers().get(CONTENT_DISPOSITION) {
+                            if let Ok(s) = cd.to_str() {
+                                filename_candidate = extract_filename_from_cd(s);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                if !head_succeeded {
+                    last_error = Some(format!("Request failed: {}", err));
+                }
+            }
+        }
+    }
+
+    if !head_succeeded && !get_succeeded {
+        return Err(last_error.unwrap_or_else(|| "Unable to reach download URL".to_string()));
     }
 
     let filename = filename_candidate.unwrap_or_else(|| extract_filename_from_url(url));

@@ -1,9 +1,11 @@
-import React, { useState, useMemo, useCallback } from 'react';
-import { AnimatePresence } from 'motion/react';
+import React, { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Pause,
   Play,
   FolderOpen,
+  FolderInput,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -21,6 +23,7 @@ import {
 import type { DownloadItem } from '../types/download';
 import type { QueueRecord, SortDirection, SortField } from '../types/settings';
 import { formatBytes, formatSpeed } from '../utils/format';
+import { POPOVER_VARIANTS, resolveMotionTransition, springSnappy } from '../utils/motion';
 import { FileTypeBadge } from './ui/FileTypeBadge';
 import { StatusBadge } from './ui/StatusBadge';
 import { Checkbox } from './ui/Checkbox';
@@ -38,6 +41,14 @@ const parseEtaToSeconds = (eta: string): number => {
   if (eta === 'Failed' || eta === 'Cancelled' || eta.startsWith('HTTP')) return 99999999;
 
   let total = 0;
+  const hmsMatch = eta.match(/^(\d+):(\d{2}):(\d{2})$/);
+  if (hmsMatch) {
+    return (
+      parseInt(hmsMatch[1], 10) * 3600 +
+      parseInt(hmsMatch[2], 10) * 60 +
+      parseInt(hmsMatch[3], 10)
+    );
+  }
   const colonMatch = eta.match(/^(\d{2}):(\d{2})$/);
   if (colonMatch) {
     return parseInt(colonMatch[1], 10) * 60 + parseInt(colonMatch[2], 10);
@@ -172,7 +183,7 @@ const DownloadTableRow = React.memo<DownloadTableRowProps>(
         ? 'Cancelled'
         : item.eta && item.eta !== 'Failed'
         ? item.eta
-        : 'HTTP 403'
+        : 'Failed'
       : isPaused
       ? '—'
       : item.eta && item.eta !== '--:--:--'
@@ -381,9 +392,10 @@ export interface DownloadTableProps {
   onToggleSelect?: (id: string) => void;
   onToggleSelectAll?: () => void;
   bulkActions?: {
-    pause: () => void;
-    resume: () => void;
-    delete: () => void;
+    pause: (targets?: DownloadItem[]) => void;
+    resume: (targets?: DownloadItem[]) => void;
+    delete: (targets?: DownloadItem[]) => void;
+    moveToQueue?: (queueId: string, ids?: string[]) => void;
     canPause: boolean;
     canResume: boolean;
     canDelete: boolean;
@@ -443,6 +455,58 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
     position: ContextMenuPosition;
   } | null>(null);
   const [dismissedInitialMenu, setDismissedInitialMenu] = useState(false);
+  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const [moveMenuPos, setMoveMenuPos] = useState<{ left: number; top: number }>({
+    left: 0,
+    top: 0,
+  });
+  const moveTriggerRef = useRef<HTMLButtonElement>(null);
+  const moveMenuRef = useRef<HTMLDivElement>(null);
+
+  const updateMoveMenuPos = useCallback(() => {
+    const trigger = moveTriggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = 196;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const top = Math.min(rect.bottom + 6, Math.max(8, window.innerHeight - 180));
+    setMoveMenuPos({ left, top });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!moveMenuOpen) return;
+    updateMoveMenuPos();
+  }, [moveMenuOpen, updateMoveMenuPos]);
+
+  useEffect(() => {
+    if (!moveMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        moveMenuRef.current &&
+        !moveMenuRef.current.contains(target) &&
+        moveTriggerRef.current &&
+        !moveTriggerRef.current.contains(target)
+      ) {
+        setMoveMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMoveMenuOpen(false);
+        moveTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', updateMoveMenuPos);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', updateMoveMenuPos);
+    };
+  }, [moveMenuOpen, updateMoveMenuPos]);
 
   const presetContextMenu = useMemo(() => {
     if (!initialContextMenu || dismissedInitialMenu) return null;
@@ -499,9 +563,24 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
     return map;
   }, [sortedItems]);
 
-  const checkedCount = selectedIds?.size ?? 0;
+  const checkedVisibleItems = useMemo(
+    () =>
+      selectedIds && selectedIds.size > 0
+        ? sortedItems.filter((item) => selectedIds.has(item.id))
+        : [],
+    [sortedItems, selectedIds]
+  );
+
+  const checkedCount = checkedVisibleItems.length;
   const allChecked = sortedItems.length > 0 && checkedCount === sortedItems.length;
   const someChecked = checkedCount > 0 && checkedCount < sortedItems.length;
+  const canPauseVisible = checkedVisibleItems.some(
+    (d) => d.status === 'downloading' || d.status === 'queued'
+  );
+  const canResumeVisible = checkedVisibleItems.some(
+    (d) => d.status === 'paused' || d.status === 'error' || d.status === 'cancelled'
+  );
+  const canDeleteVisible = checkedVisibleItems.length > 0;
 
   const handleSortClick = (field: SortField) => {
     if (sortField === field) {
@@ -597,11 +676,70 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {queues.length > 1 && bulkActions.moveToQueue && (
+              <>
+                <Button
+                  ref={moveTriggerRef}
+                  variant="ghost"
+                  size="sm"
+                  aria-haspopup="menu"
+                  aria-expanded={moveMenuOpen}
+                  onClick={() => setMoveMenuOpen((v) => !v)}
+                  leftIcon={<FolderInput size={12} aria-hidden="true" />}
+                >
+                  Move to Queue
+                </Button>
+                {typeof document !== 'undefined' &&
+                  createPortal(
+                    <AnimatePresence>
+                      {moveMenuOpen && checkedCount > 0 && (
+                        <motion.div
+                          ref={moveMenuRef}
+                          role="menu"
+                          aria-label="Move selected downloads to queue"
+                          variants={POPOVER_VARIANTS}
+                          initial="initial"
+                          animate="animate"
+                          exit="exit"
+                          transition={resolveMotionTransition(springSnappy)}
+                          style={{
+                            position: 'fixed',
+                            left: moveMenuPos.left,
+                            top: moveMenuPos.top,
+                            width: 196,
+                            transformOrigin: 'top right',
+                          }}
+                          className="rheow-popover-glass rounded-[10px] p-1.5 select-none flex flex-col gap-0.5 z-50"
+                        >
+                          {queues.map((q) => (
+                            <button
+                              key={q.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoveMenuOpen(false);
+                                bulkActions.moveToQueue?.(
+                                  q.id,
+                                  checkedVisibleItems.map((d) => d.id)
+                                );
+                              }}
+                              className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-text-primary hover:bg-bg-hover focus-visible:bg-bg-hover flex items-center justify-between gap-2 transition-colors duration-100 text-left"
+                            >
+                              <span className="truncate">{q.name}</span>
+                            </button>
+                          ))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>,
+                    document.body
+                  )}
+              </>
+            )}
             <Button
               variant="secondary"
               size="sm"
-              onClick={bulkActions.pause}
-              disabled={!bulkActions.canPause}
+              onClick={() => bulkActions.pause(checkedVisibleItems)}
+              disabled={!canPauseVisible}
               leftIcon={<Pause size={12} aria-hidden="true" />}
             >
               Pause
@@ -609,8 +747,8 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
             <Button
               variant="ghost"
               size="sm"
-              onClick={bulkActions.resume}
-              disabled={!bulkActions.canResume}
+              onClick={() => bulkActions.resume(checkedVisibleItems)}
+              disabled={!canResumeVisible}
               leftIcon={<Play size={12} aria-hidden="true" />}
             >
               Resume
@@ -618,8 +756,8 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
             <Button
               variant="danger"
               size="sm"
-              onClick={bulkActions.delete}
-              disabled={!bulkActions.canDelete}
+              onClick={() => bulkActions.delete(checkedVisibleItems)}
+              disabled={!canDeleteVisible}
               leftIcon={<Trash2 size={12} aria-hidden="true" />}
             >
               Delete

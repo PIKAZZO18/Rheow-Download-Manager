@@ -2,9 +2,11 @@ pub mod schema;
 
 use rusqlite::{params, Connection, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::engine::SegmentState;
 use crate::settings::{EngineSettings, SchedulerSettings, UpdaterSettings};
 
 const ENGINE_SETTINGS_KEY: &str = "engine_settings";
@@ -52,6 +54,12 @@ pub struct DownloadRecord {
     pub supports_range: bool,
     #[serde(default = "default_queue_id")]
     pub queue_id: String,
+    #[serde(default)]
+    pub auth_username: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub auth_password: Option<String>,
+    #[serde(default)]
+    pub segments: Vec<SegmentState>,
 }
 
 impl Default for DownloadRecord {
@@ -78,6 +86,9 @@ impl Default for DownloadRecord {
             segment_count: Some(8),
             supports_range: true,
             queue_id: default_queue_id(),
+            auth_username: None,
+            auth_password: None,
+            segments: Vec::new(),
         }
     }
 }
@@ -134,6 +145,9 @@ fn map_download_row(row: &rusqlite::Row) -> rusqlite::Result<DownloadRecord> {
         segment_count: row.get(18).ok(),
         supports_range: supports_range_flag == 1,
         queue_id,
+        auth_username: row.get(21).ok(),
+        auth_password: row.get(22).ok(),
+        segments: Vec::new(),
     })
 }
 
@@ -186,6 +200,8 @@ impl Database {
             "ALTER TABLE downloads ADD COLUMN queue_id TEXT NOT NULL DEFAULT 'main'",
             [],
         );
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN auth_username TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN auth_password TEXT", []);
         let _ = conn.execute(
             "UPDATE downloads SET queue_id = 'main' WHERE queue_id IS NULL OR queue_id = ''",
             [],
@@ -291,8 +307,9 @@ impl Database {
                 id, url, filename, category, destination_path, total_size,
                 downloaded_size, speed, eta_seconds, status, etag, last_modified,
                 open_folder_on_finish, created_at, completed_at, cookie, referer,
-                speed_limit_kb, segment_count, supports_range, queue_id
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"#,
+                speed_limit_kb, segment_count, supports_range, queue_id,
+                auth_username, auth_password
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"#,
             params![
                 record.id,
                 record.url,
@@ -315,6 +332,8 @@ impl Database {
                 record.segment_count,
                 if record.supports_range { 1 } else { 0 },
                 queue_id,
+                record.auth_username,
+                record.auth_password,
             ],
         )?;
         Ok(())
@@ -326,7 +345,8 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range, queue_id
+                      speed_limit_kb, segment_count, supports_range, queue_id,
+                      auth_username, auth_password
                FROM downloads ORDER BY created_at DESC"#,
         )?;
 
@@ -337,6 +357,69 @@ impl Database {
                 list.push(item);
             }
         }
+
+        if !list.is_empty() {
+            let mut seg_stmt = conn.prepare(
+                r#"SELECT download_id, segment_index, start_offset, end_offset, current_offset, is_completed
+                   FROM download_segments
+                   ORDER BY download_id ASC, segment_index ASC"#,
+            )?;
+            let mut segments_by_download: HashMap<String, Vec<SegmentState>> = HashMap::new();
+            let seg_rows = seg_stmt.query_map([], |row| {
+                let download_id: String = row.get(0)?;
+                let segment_index: i32 = row.get(1)?;
+                let start_offset: i64 = row.get(2)?;
+                let end_offset: i64 = row.get(3)?;
+                let current_offset: i64 = row.get(4)?;
+                let completed_flag: i32 = row.get(5).unwrap_or(0);
+                Ok((
+                    download_id,
+                    segment_index,
+                    start_offset,
+                    end_offset,
+                    current_offset,
+                    completed_flag == 1,
+                ))
+            })?;
+
+            for seg_row in seg_rows.flatten() {
+                let (download_id, seg_idx, start_raw, end_raw, cur_raw, completed_flag) = seg_row;
+                let idx = seg_idx.max(0) as usize;
+                let start = start_raw.max(0) as u64;
+                let end = end_raw.max(0) as u64;
+                let cur = cur_raw.max(0) as u64;
+                let is_completed = completed_flag || cur > end;
+                let total_seg = end.saturating_sub(start) + 1;
+                let downloaded_seg = cur.saturating_sub(start);
+                let progress_percentage = if is_completed {
+                    100.0
+                } else if total_seg > 0 {
+                    ((downloaded_seg as f64 / total_seg as f64) * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+
+                segments_by_download
+                    .entry(download_id)
+                    .or_default()
+                    .push(SegmentState {
+                        id: idx,
+                        segment_index: idx,
+                        start_offset: start,
+                        end_offset: end,
+                        current_offset: cur,
+                        is_completed,
+                        progress_percentage,
+                    });
+            }
+
+            for item in &mut list {
+                if let Some(segs) = segments_by_download.remove(&item.id) {
+                    item.segments = segs;
+                }
+            }
+        }
+
         Ok(list)
     }
 
@@ -346,7 +429,8 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range, queue_id
+                      speed_limit_kb, segment_count, supports_range, queue_id,
+                      auth_username, auth_password
                FROM downloads WHERE id = ?1"#,
         )?;
 
@@ -627,7 +711,8 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range, queue_id
+                      speed_limit_kb, segment_count, supports_range, queue_id,
+                      auth_username, auth_password
                FROM downloads WHERE status = 'queued' ORDER BY created_at ASC LIMIT ?1"#,
         )?;
 
@@ -652,7 +737,8 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range, queue_id
+                      speed_limit_kb, segment_count, supports_range, queue_id,
+                      auth_username, auth_password
                FROM downloads
                WHERE status = 'queued' AND queue_id = ?1
                ORDER BY CASE WHEN total_size > 0 THEN total_size ELSE 9223372036854775807 END ASC, created_at ASC
@@ -661,7 +747,8 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range, queue_id
+                      speed_limit_kb, segment_count, supports_range, queue_id,
+                      auth_username, auth_password
                FROM downloads
                WHERE status = 'queued' AND queue_id = ?1
                ORDER BY created_at ASC
@@ -684,8 +771,9 @@ impl Database {
             r#"SELECT id, url, filename, category, destination_path, total_size,
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
-                      speed_limit_kb, segment_count, supports_range, queue_id
-               FROM downloads WHERE status = 'paused' ORDER BY created_at ASC"#,
+                      speed_limit_kb, segment_count, supports_range, queue_id,
+                      auth_username, auth_password
+               FROM downloads WHERE status IN ('paused', 'cancelled') ORDER BY created_at ASC"#,
         )?;
 
         let rows = stmt.query_map([], map_download_row)?;
@@ -837,19 +925,20 @@ impl Database {
             max_concurrent: max_concurrent.clamp(1, 10),
             auto_start,
             download_order: order,
-            is_running: false,
+            is_running: auto_start,
             created_at: chrono::Utc::now().to_rfc3339(),
         };
         let conn = self.conn.lock().unwrap();
         conn.execute(
             r#"INSERT INTO queues (id, name, max_concurrent, auto_start, download_order, is_running, created_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)"#,
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
             params![
                 record.id,
                 record.name,
                 record.max_concurrent as i64,
                 if record.auto_start { 1 } else { 0 },
                 record.download_order,
+                if record.is_running { 1 } else { 0 },
                 record.created_at,
             ],
         )?;
@@ -1203,7 +1292,11 @@ mod tests {
         assert_eq!(custom.name, "Night Batch");
         assert_eq!(custom.max_concurrent, 4);
         assert!(custom.auto_start);
+        assert!(custom.is_running, "auto_start queue must persist is_running = true");
         assert_eq!(custom.download_order, "smallest");
+
+        let manual = db.create_queue("Manual Queue", 2, false, "fifo").unwrap();
+        assert!(!manual.is_running, "manual queue must start stopped");
 
         let mut large = record("dl-large", "queued");
         large.total_size = 50_000;

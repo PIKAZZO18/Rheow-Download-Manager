@@ -18,8 +18,83 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{mpsc, Mutex, Notify};
 
 use crate::db::Database;
+use crate::settings::SchedulerSettings;
 use limiter::TokenBucketLimiter;
 use segment_worker::{run_segment_worker, SegmentConfig, SegmentProgressUpdate, WorkerError};
+
+/// Distributes chunk indices across `worker_count` concurrent connections so
+/// each worker starts in its own distinct byte region AND its own modulo-N
+/// lane, then steals remaining unclaimed chunks from slower workers once its
+/// own lane completes.
+pub struct ChunkScheduler {
+    chunk_count: usize,
+    worker_count: usize,
+    claimed: Vec<AtomicBool>,
+}
+
+impl ChunkScheduler {
+    #[allow(dead_code)]
+    pub fn new(chunk_count: usize, worker_count: usize) -> Self {
+        let claimed = (0..chunk_count).map(|_| AtomicBool::new(false)).collect();
+        Self {
+            chunk_count,
+            worker_count: worker_count.max(1),
+            claimed,
+        }
+    }
+
+    pub fn new_with_completed(
+        chunk_count: usize,
+        worker_count: usize,
+        completed_flags: &[bool],
+    ) -> Self {
+        let claimed = (0..chunk_count)
+            .map(|idx| AtomicBool::new(completed_flags.get(idx).copied().unwrap_or(false)))
+            .collect();
+        Self {
+            chunk_count,
+            worker_count: worker_count.max(1),
+            claimed,
+        }
+    }
+
+    fn claim_in_lane(&self, lane: usize) -> Option<usize> {
+        if lane >= self.chunk_count {
+            return None;
+        }
+        let stride = self.worker_count;
+        let lane_len = (self.chunk_count - 1 - lane) / stride + 1;
+        let start_step = lane.saturating_mul(lane_len) / stride;
+        for offset in 0..lane_len {
+            let step = (start_step + offset) % lane_len;
+            let idx = lane + step * stride;
+            if self.claimed[idx]
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    pub fn claim_next(&self, worker_id: usize) -> Option<usize> {
+        if self.chunk_count == 0 {
+            return None;
+        }
+        let primary_lane = worker_id % self.worker_count;
+        if let Some(idx) = self.claim_in_lane(primary_lane) {
+            return Some(idx);
+        }
+        for delta in 1..self.worker_count {
+            let steal_lane = (primary_lane + delta) % self.worker_count;
+            if let Some(idx) = self.claim_in_lane(steal_lane) {
+                return Some(idx);
+            }
+        }
+        None
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct SegmentState {
@@ -206,6 +281,96 @@ impl EngineManager {
         running.contains(queue_id)
     }
 
+    /// Marks a queue as running in SQLite and in the in-memory active set.
+    pub async fn register_running_queue(&self, queue_id: &str) {
+        let qid = if queue_id.trim().is_empty() {
+            "main"
+        } else {
+            queue_id.trim()
+        };
+        let _ = self.db.set_queue_running_state(qid, true);
+        {
+            let mut running = self.running_queues.lock().await;
+            running.insert(qid.to_string());
+        }
+        self.queue_running.store(true, Ordering::Relaxed);
+    }
+
+    /// Keeps in-memory `active_downloads` queue tags consistent when items are
+    /// reassigned between queues.
+    pub async fn update_active_download_queue(&self, ids: &[String], queue_id: &str) {
+        let mut map = self.active_downloads.lock().await;
+        for id in ids {
+            if let Some(active) = map.get_mut(id) {
+                active.queue_id = queue_id.to_string();
+            }
+        }
+    }
+
+    /// Persists scheduler settings and synchronizes the target queue's
+    /// `max_concurrent` limit in SQLite so `process_next_queued` enforces it.
+    pub fn apply_scheduler_settings(
+        &self,
+        settings: &SchedulerSettings,
+    ) -> Result<SchedulerSettings, String> {
+        let sanitized = settings.sanitized();
+        self.db
+            .save_scheduler_settings(&sanitized)
+            .map_err(|e| e.to_string())?;
+
+        let target_qid = if sanitized.target_queue_id.trim().is_empty() {
+            "main"
+        } else {
+            sanitized.target_queue_id.trim()
+        };
+
+        let updated = self
+            .db
+            .update_queue(
+                target_qid,
+                None,
+                Some(sanitized.max_concurrent_queue),
+                None,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        if updated.is_none() && target_qid != "main" {
+            let _ = self.db.update_queue(
+                "main",
+                None,
+                Some(sanitized.max_concurrent_queue),
+                None,
+                None,
+            );
+        }
+
+        self.set_max_concurrent_downloads(sanitized.max_concurrent_queue);
+        Ok(sanitized)
+    }
+
+    /// Checks whether a target queue should automatically wake when items are
+    /// added or moved into it. If so, ensures the queue is registered as running.
+    pub async fn ensure_queue_running_if_auto_or_active(&self, queue_id: &str) -> bool {
+        let target = if queue_id.trim().is_empty() {
+            "main"
+        } else {
+            queue_id.trim()
+        };
+        let queue_meta = self.db.get_queue(target).ok().flatten();
+        let auto_start = queue_meta.as_ref().map(|q| q.auto_start).unwrap_or(false);
+        let db_running = queue_meta.as_ref().map(|q| q.is_running).unwrap_or(false);
+        let mem_running = self.is_specific_queue_running(target).await;
+
+        if auto_start || db_running || mem_running {
+            if !mem_running || !db_running {
+                self.register_running_queue(target).await;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn set_max_concurrent_downloads(&self, count: usize) {
         self.max_concurrent_downloads
             .store(count.clamp(1, 10), Ordering::Relaxed);
@@ -242,6 +407,8 @@ impl EngineManager {
         etag: Option<String>,
         last_modified: Option<String>,
         speed_limit_kb: Option<i64>,
+        auth_username: Option<String>,
+        auth_password: Option<String>,
     ) -> Result<(), String> {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(Notify::new());
@@ -322,6 +489,8 @@ impl EngineManager {
                 referer,
                 etag,
                 last_modified,
+                auth_username,
+                auth_password,
                 task_limiter,
                 global_limiter,
                 cancel_flag,
@@ -428,6 +597,8 @@ impl EngineManager {
         let referer = record.referer.clone();
         let speed_limit_kb = record.speed_limit_kb;
         let segment_count = record.segment_count.unwrap_or(8) as usize;
+        let auth_username = record.auth_username.clone();
+        let auth_password = record.auth_password.clone();
 
         tokio::spawn(async move {
             let _ = engine
@@ -443,6 +614,8 @@ impl EngineManager {
                     etag,
                     last_modified,
                     speed_limit_kb,
+                    auth_username,
+                    auth_password,
                 )
                 .await;
         });
@@ -657,17 +830,19 @@ impl EngineManager {
     }
 
     pub async fn resume_all_downloads(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
-        self.queue_running.store(true, Ordering::Relaxed);
-        {
-            let mut running = self.running_queues.lock().await;
-            running.insert("main".to_string());
-        }
-        let _ = self.db.set_queue_running_state("main", true);
+        let mut queues_to_wake: HashSet<String> = HashSet::new();
+        queues_to_wake.insert("main".to_string());
 
-        // Turn paused or cancelled items back into queued items so the queue
-        // worker processes them.
-        let paused_items = self.db.get_paused_downloads().unwrap_or_default();
-        for item in paused_items {
+        // Turn paused and cancelled items back into queued items so the queue
+        // worker processes them across all queues.
+        let resumable_items = self.db.get_paused_downloads().unwrap_or_default();
+        for item in resumable_items {
+            let qid = if item.queue_id.trim().is_empty() {
+                "main".to_string()
+            } else {
+                item.queue_id.trim().to_string()
+            };
+            queues_to_wake.insert(qid);
             let _ = self.db.update_status(&item.id, "queued");
             let _ = app.emit(
                 "download-status-changed",
@@ -677,6 +852,30 @@ impl EngineManager {
                 }),
             );
         }
+
+        // Also wake any custom queue that already has queued items waiting.
+        if let Ok(queued_items) = self.db.get_next_queued_downloads(10_000) {
+            for item in queued_items {
+                let qid = if item.queue_id.trim().is_empty() {
+                    "main".to_string()
+                } else {
+                    item.queue_id.trim().to_string()
+                };
+                queues_to_wake.insert(qid);
+            }
+        }
+
+        self.queue_running.store(true, Ordering::Relaxed);
+        {
+            let mut running = self.running_queues.lock().await;
+            for qid in &queues_to_wake {
+                running.insert(qid.clone());
+            }
+        }
+        for qid in &queues_to_wake {
+            let _ = self.db.set_queue_running_state(qid, true);
+        }
+        let _ = app.emit("queues-updated", serde_json::json!({}));
 
         let self_clone = self.clone();
         let app_clone = app.clone();
@@ -748,6 +947,8 @@ impl EngineManager {
                     let referer = record.referer.clone();
                     let speed_limit_kb = record.speed_limit_kb;
                     let segment_count = record.segment_count.unwrap_or(8) as usize;
+                    let auth_username = record.auth_username.clone();
+                    let auth_password = record.auth_password.clone();
 
                     tokio::spawn(async move {
                         let _ = engine
@@ -763,6 +964,8 @@ impl EngineManager {
                                 etag,
                                 last_modified,
                                 speed_limit_kb,
+                                auth_username,
+                                auth_password,
                             )
                             .await;
                     });
@@ -788,6 +991,8 @@ async fn execute_download(
     referer: Option<String>,
     etag: Option<String>,
     last_modified: Option<String>,
+    auth_username: Option<String>,
+    auth_password: Option<String>,
     limiter: Arc<TokenBucketLimiter>,
     global_limiter: Arc<TokenBucketLimiter>,
     cancel_flag: Arc<AtomicBool>,
@@ -823,6 +1028,8 @@ async fn execute_download(
         &url,
         cookie.as_deref(),
         referer.as_deref(),
+        auth_username.as_deref(),
+        auth_password.as_deref(),
         connect_timeout.as_secs(),
     )
     .await
@@ -975,6 +1182,7 @@ async fn execute_download(
     // 2. Unknown size: the only correct strategy is a single sequential GET.
     // ------------------------------------------------------------------
     if total_size <= 0 {
+        let _ = db.update_supports_range(id, false);
         return run_single_stream(
             app,
             db,
@@ -986,6 +1194,8 @@ async fn execute_download(
             referer,
             etag,
             last_modified,
+            auth_username,
+            auth_password,
             limiter_clone,
             global_limiter_clone,
             max_retries,
@@ -1058,16 +1268,41 @@ async fn execute_download(
     let configs_snapshot = segment_configs.clone();
     let atoms_snapshot = segment_atoms.clone();
 
-    // Fixed worker pool pulling chunk indices from a shared cursor. This keeps
-    // at most `connections` requests in flight while letting a fast worker
-    // claim the next chunk as soon as it finishes.
+    // Multi-region strided work-stealing pool: each worker starts in its own
+    // byte region AND modulo-N lane so all N connections download independent
+    // byte ranges concurrently, then fast workers steal remaining chunks from
+    // slower workers once their own lane finishes.
+    let completed_flags: Vec<bool> = segment_configs
+        .iter()
+        .enumerate()
+        .map(|(idx, cfg)| segment_atoms[idx].load(Ordering::Relaxed) > cfg.end_offset)
+        .collect();
     let shared_configs = Arc::new(segment_configs);
     let shared_atoms = Arc::new(segment_atoms);
-    let next_chunk = Arc::new(AtomicUsize::new(0));
     let worker_count = connections.min(shared_configs.len()).max(1);
+    let scheduler = Arc::new(ChunkScheduler::new_with_completed(
+        shared_configs.len(),
+        worker_count,
+        &completed_flags,
+    ));
+
+    // Emit initial live segments immediately so the UI shows accurate segment
+    // lanes and range support right away without waiting for the first 250ms tick.
+    emit_progress(
+        app,
+        id,
+        total_size,
+        initial_downloaded,
+        0.0,
+        "--:--:--".to_string(),
+        "downloading",
+        build_segment_states(&configs_snapshot, &atoms_snapshot),
+        None,
+        Some(supports_range),
+    );
 
     let mut worker_handles = Vec::new();
-    for _ in 0..worker_count {
+    for worker_id in 0..worker_count {
         let worker_client = client.clone();
         let worker_url = url.clone();
         let worker_path = path.clone();
@@ -1075,19 +1310,17 @@ async fn execute_download(
         let worker_cookie = cookie.clone();
         let worker_referer = referer.clone();
         let worker_etag = etag.clone();
+        let worker_auth_username = auth_username.clone();
+        let worker_auth_password = auth_password.clone();
         let worker_limiter = limiter_clone.clone();
         let worker_global_limiter = global_limiter_clone.clone();
         let worker_tx = tx.clone();
         let worker_configs = shared_configs.clone();
         let worker_atoms = shared_atoms.clone();
-        let worker_cursor = next_chunk.clone();
+        let worker_scheduler = scheduler.clone();
 
         worker_handles.push(tokio::spawn(async move {
-            loop {
-                let idx = worker_cursor.fetch_add(1, Ordering::Relaxed);
-                if idx >= worker_configs.len() {
-                    break;
-                }
+            while let Some(idx) = worker_scheduler.claim_next(worker_id) {
                 if worker_cancel.load(Ordering::Relaxed) {
                     break;
                 }
@@ -1105,6 +1338,8 @@ async fn execute_download(
                     worker_cookie.clone(),
                     worker_referer.clone(),
                     worker_etag.clone(),
+                    worker_auth_username.clone(),
+                    worker_auth_password.clone(),
                     max_retries,
                     Some(worker_limiter.clone()),
                     Some(worker_global_limiter.clone()),
@@ -1263,6 +1498,8 @@ async fn run_single_stream(
     referer: Option<String>,
     etag: Option<String>,
     last_modified: Option<String>,
+    auth_username: Option<String>,
+    auth_password: Option<String>,
     limiter: Arc<TokenBucketLimiter>,
     global_limiter: Arc<TokenBucketLimiter>,
     max_retries: u32,
@@ -1287,6 +1524,8 @@ async fn run_single_stream(
             referer.as_deref(),
             etag.as_deref(),
             last_modified.as_deref(),
+            auth_username.as_deref(),
+            auth_password.as_deref(),
             Some(&limiter),
             Some(&global_limiter),
             &cancel_flag,
@@ -1351,6 +1590,8 @@ async fn run_single_stream_once(
     referer: Option<&str>,
     etag: Option<&str>,
     last_modified: Option<&str>,
+    auth_username: Option<&str>,
+    auth_password: Option<&str>,
     limiter: Option<&TokenBucketLimiter>,
     global_limiter: Option<&TokenBucketLimiter>,
     cancel_flag: &AtomicBool,
@@ -1367,9 +1608,12 @@ async fn run_single_stream_once(
         }
     }
 
-    let resp = client
-        .get(url)
-        .headers(headers)
+    let mut req = client.get(url).headers(headers);
+    if let Some(u) = auth_username.map(str::trim).filter(|u| !u.is_empty()) {
+        req = req.basic_auth(u, auth_password);
+    }
+
+    let resp = req
         .send()
         .await
         .map_err(|e| StreamFailure::Retryable(format!("Request failed: {}", e)))?;
@@ -2076,5 +2320,54 @@ mod tests {
         let dynamic = plan_chunks_for_mode(total, 4, "dynamic");
         assert_eq!(fixed.len(), 4);
         assert!(dynamic.len() > 4);
+    }
+
+    #[test]
+    fn chunk_scheduler_distributes_across_regions_and_lanes_with_work_stealing() {
+        use super::ChunkScheduler;
+        use std::collections::HashSet;
+
+        // 256 chunks, 8 workers: each worker starts in its own 1/8 region AND its own modulo-8 lane.
+        let sched = ChunkScheduler::new(256, 8);
+        let first_claims: Vec<usize> = (0..8)
+            .map(|w| sched.claim_next(w).expect("each worker claims an initial chunk"))
+            .collect();
+
+        for (worker_id, &chunk_idx) in first_claims.iter().enumerate() {
+            assert_eq!(
+                chunk_idx % 8,
+                worker_id,
+                "worker {} must start in its own modulo-8 lane",
+                worker_id
+            );
+            let region_start = worker_id * 32;
+            let region_end = (worker_id + 1) * 32;
+            assert!(
+                chunk_idx >= region_start && chunk_idx < region_end,
+                "worker {} initial chunk {} should lie in region [{}..{})",
+                worker_id,
+                chunk_idx,
+                region_start,
+                region_end
+            );
+        }
+
+        // Fast worker 0 finishes its lane and steals every remaining chunk across all lanes.
+        let mut seen: HashSet<usize> = first_claims.into_iter().collect();
+        while let Some(idx) = sched.claim_next(0) {
+            assert!(seen.insert(idx), "chunk {} must never be claimed twice", idx);
+        }
+        assert_eq!(seen.len(), 256, "all 256 chunks must be claimed exactly once");
+        assert!(sched.claim_next(3).is_none(), "no chunks should remain");
+
+        // Resume case: pre-completed chunks are skipped automatically.
+        let completed = vec![true, false, true, false, false, true, false, false];
+        let resumed = ChunkScheduler::new_with_completed(8, 4, &completed);
+        let mut resumed_seen = HashSet::new();
+        while let Some(idx) = resumed.claim_next(0) {
+            assert!(!completed[idx], "completed chunk {} must be skipped", idx);
+            assert!(resumed_seen.insert(idx));
+        }
+        assert_eq!(resumed_seen, HashSet::from([1, 3, 4, 6, 7]));
     }
 }

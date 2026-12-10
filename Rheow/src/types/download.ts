@@ -60,6 +60,7 @@ export interface DownloadRecord {
   segment_count: number | null;
   supports_range: boolean;
   queue_id: string;
+  segments?: SegmentStateDto[];
 }
 
 export interface DownloadItem {
@@ -129,6 +130,8 @@ export interface AddDownloadParams {
   downloadLater?: boolean | null;
   supportsRange?: boolean | null;
   queueId?: string | null;
+  username?: string | null;
+  password?: string | null;
 }
 
 /** Arguments for Rust `update_download_url` (camelCase per Tauri v2 command binding). */
@@ -148,6 +151,8 @@ export interface ProbeDownloadParams {
   cookie?: string | null;
   referer?: string | null;
   timeoutSeconds?: number | null;
+  username?: string | null;
+  password?: string | null;
 }
 
 /** Payload emitted by Rust `download-progress` event (`engine::DownloadProgressPayload`). */
@@ -206,6 +211,8 @@ export interface BrowserAddDownloadPayload {
   referer?: string | null;
   totalSize?: number;
   destinationPath?: string;
+  username?: string;
+  password?: string;
 }
 
 /** Payload emitted by Rust `browser-add-batch` event (`server::BrowserBatchAddPayload`). */
@@ -249,6 +256,7 @@ export interface BatchDownloadItem {
   supportsRange?: boolean;
   etag?: string | null;
   lastModified?: string | null;
+  referer?: string | null;
 }
 
 /** Legacy system disk info type kept for backward compatibility. */
@@ -367,6 +375,8 @@ export function mapDownloadRecordToItem(record: DownloadRecord): DownloadItem {
     segmentCount: record.segment_count ?? undefined,
     supportsRange: record.supports_range,
     queueId: record.queue_id || 'main',
-    segments: [],
+    segments: Array.isArray(record.segments)
+      ? record.segments.map(mapSegmentDtoToSegment)
+      : [],
   };
 }

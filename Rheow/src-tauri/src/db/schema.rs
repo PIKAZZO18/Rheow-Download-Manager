@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS downloads (
     speed_limit_kb INTEGER,
     segment_count INTEGER DEFAULT 8,
     supports_range INTEGER DEFAULT 1,
-    queue_id TEXT NOT NULL DEFAULT 'main'
+    queue_id TEXT NOT NULL DEFAULT 'main',
+    auth_username TEXT,
+    auth_password TEXT
 );
 "#;
 

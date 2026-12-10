@@ -87,6 +87,8 @@ pub async fn run_segment_worker(
     cookie: Option<String>,
     referer: Option<String>,
     etag: Option<String>,
+    auth_username: Option<String>,
+    auth_password: Option<String>,
     max_retries: u32,
     limiter: Option<Arc<TokenBucketLimiter>>,
     global_limiter: Option<Arc<TokenBucketLimiter>>,
@@ -110,6 +112,8 @@ pub async fn run_segment_worker(
             cookie.as_deref(),
             referer.as_deref(),
             etag.as_deref(),
+            auth_username.as_deref(),
+            auth_password.as_deref(),
             limiter.as_deref(),
             global_limiter.as_deref(),
             &progress_tx,
@@ -156,6 +160,8 @@ async fn run_segment_once(
     cookie: Option<&str>,
     referer: Option<&str>,
     etag: Option<&str>,
+    auth_username: Option<&str>,
+    auth_password: Option<&str>,
     limiter: Option<&TokenBucketLimiter>,
     global_limiter: Option<&TokenBucketLimiter>,
     progress_tx: &mpsc::Sender<SegmentProgressUpdate>,
@@ -187,7 +193,12 @@ async fn run_segment_once(
         }
     }
 
-    let resp = client.get(url).headers(headers).send().await.map_err(|e| {
+    let mut req = client.get(url).headers(headers);
+    if let Some(u) = auth_username.map(str::trim).filter(|u| !u.is_empty()) {
+        req = req.basic_auth(u, auth_password);
+    }
+
+    let resp = req.send().await.map_err(|e| {
         WorkerFailure::retryable(format!("Segment {} request failed: {}", config.index, e))
     })?;
 

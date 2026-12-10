@@ -44,6 +44,7 @@ export interface RefreshLinkModalProps {
   onSuccess: (updatedItem: DownloadItem) => void;
   incomingBrowserAdd?: Partial<BrowserAddDownloadPayload> | null;
   onClearIncomingBrowserAdd?: () => void;
+  connectionTimeoutSeconds?: number;
   /** Optional deterministic initial state for `?__mock=` / Playwright verification (`06F`, `06P`, `06U`, `06V`). */
   initialState?: RefreshLinkInitialState;
 }
@@ -95,6 +96,7 @@ interface RefreshLinkContentProps {
   onSuccess: (updatedItem: DownloadItem) => void;
   incomingBrowserAdd?: Partial<BrowserAddDownloadPayload> | null;
   onClearIncomingBrowserAdd?: () => void;
+  connectionTimeoutSeconds?: number;
   initialState?: RefreshLinkInitialState;
 }
 
@@ -104,6 +106,7 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
   onSuccess,
   incomingBrowserAdd,
   onClearIncomingBrowserAdd,
+  connectionTimeoutSeconds = 30,
   initialState,
 }) => {
   const [freshUrl, setFreshUrl] = useState(() => initialState?.freshUrl ?? '');
@@ -134,7 +137,7 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
           url: trimmed,
           cookie: cookie ?? null,
           referer: referer ?? null,
-          timeoutSeconds: 20,
+          timeoutSeconds: connectionTimeoutSeconds,
         });
         setProbeResult(res);
       } catch (err) {
@@ -149,7 +152,7 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
         setIsProbing(false);
       }
     },
-    []
+    [connectionTimeoutSeconds]
   );
 
   // Auto-capture link intercepted from browser extension while modal is open
@@ -430,6 +433,10 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
                 onChange={(e) => {
                   setFreshUrl(e.target.value);
                   setProbeError(null);
+                  setProbeResult(null);
+                  setCapturedBrowser(null);
+                  setCapturedCookie(undefined);
+                  setCapturedReferer(undefined);
                 }}
                 placeholder="https://..."
                 className={`flex-1 min-w-0 h-8 rounded-md bg-bg-canvas border px-3 font-mono text-[12px] font-normal leading-[1.2] text-text-primary placeholder:text-text-muted focus:outline-none select-text truncate transition-colors ${urlInputBorderClass}`}
@@ -598,6 +605,7 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
   onSuccess,
   incomingBrowserAdd,
   onClearIncomingBrowserAdd,
+  connectionTimeoutSeconds,
   initialState,
 }) => {
   if (!isOpen || !item) return null;
@@ -616,6 +624,7 @@ export const RefreshLinkModal: React.FC<RefreshLinkModalProps> = ({
         onSuccess={onSuccess}
         incomingBrowserAdd={incomingBrowserAdd}
         onClearIncomingBrowserAdd={onClearIncomingBrowserAdd}
+        connectionTimeoutSeconds={connectionTimeoutSeconds}
         initialState={initialState}
       />
     </ModalDialog>

@@ -1,9 +1,12 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertCircle,
   Bell,
+  Check,
   ChevronRight,
   Clock,
+  Copy,
   Cpu,
   ExternalLink,
   Folder,
@@ -17,13 +20,16 @@ import {
   Power,
   Radio,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import {
+  copyTextToClipboard,
   getBrowserIntegrationStatus,
   openExtensionFolder,
   openFolder,
@@ -59,20 +65,23 @@ export interface SettingsViewProps {
   onViewCurrentNotes: () => void;
   /** Optional pre-hydrated browser integration status (used by `useSettings` & mock fixtures). */
   browserStatus?: BrowserIntegrationStatus | null;
+  /** Optional callback to refresh controlled `browserStatus` from parent state. */
+  onRefreshBrowserStatus?: () => Promise<void> | void;
   /** Optional initial disclosure states for deterministic `05C` verification. */
   initialExpandedDisclosures?: {
     categorySubfolders?: boolean;
     advancedEngine?: boolean;
   };
-  /** Optional scroll anchor for deterministic `05B` / `05C` captures. */
-  scrollAnchor?: 'top' | 'browser' | 'storage';
+  /** Optional scroll anchor for deterministic `05B` / `05C` captures or `UpdateNotice` jumps. */
+  scrollAnchor?: 'top' | 'browser' | 'storage' | 'updates';
   /** Optional hidden sections for deterministic `05C` FigCraft showcase capture. */
   mockHiddenSections?: Array<'desktop' | 'browser'>;
   /** Optional download speed/ETA text forwarded to `UpdatesTab` (`05B`). */
   updateSpeedHint?: string;
 }
 
-const SPEED_PRESETS: Array<{ label: string; kbps: number }> = [
+const SPEED_PRESETS: Array<{ label: string; kbps: number | null }> = [
+  { label: 'Unlimited', kbps: null },
   { label: '256 KB/s', kbps: 256 },
   { label: '500 KB/s', kbps: 500 },
   { label: '1 MB/s', kbps: 1024 },
@@ -80,6 +89,32 @@ const SPEED_PRESETS: Array<{ label: string; kbps: number }> = [
   { label: '5 MB/s', kbps: 5120 },
   { label: '10 MB/s', kbps: 10240 },
 ];
+
+function deriveSpeedDraft(kbps: number | null | undefined): {
+  input: string;
+  unit: 'KB/s' | 'MB/s';
+} {
+  if (!kbps || kbps <= 0) {
+    return { input: '', unit: 'MB/s' };
+  }
+  if (kbps >= 1024 && kbps % 1024 === 0) {
+    return { input: String(kbps / 1024), unit: 'MB/s' };
+  }
+  return { input: String(kbps), unit: 'KB/s' };
+}
+
+function hasPathTraversal(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return trimmed.split(/[\\/]+/).some((segment) => segment === '..');
+}
+
+function buildSubfolderMap(raw?: Record<string, string>): Record<CategorySubfolderKey, string> {
+  return {
+    ...DEFAULT_CATEGORY_SUBFOLDERS,
+    ...(raw ?? {}),
+  };
+}
 
 const CATEGORY_META: Array<{ key: CategorySubfolderKey; label: string; badge: string }> = [
   { key: 'Compressed', label: 'Compressed', badge: 'Compressed' },
@@ -121,6 +156,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSaveUpdaterSettings,
   onViewCurrentNotes,
   browserStatus: controlledBrowserStatus,
+  onRefreshBrowserStatus,
   initialExpandedDisclosures,
   scrollAnchor = 'top',
   mockHiddenSections,
@@ -132,26 +168,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [advancedOpen, setAdvancedOpen] = useState(
     Boolean(initialExpandedDisclosures?.advancedEngine)
   );
-  const [speedUnit, setSpeedUnit] = useState<'KB/s' | 'MB/s'>(() => {
-    const kbps = settings.globalSpeedLimitKb || 2048;
-    return kbps >= 1024 && kbps % 1024 === 0 ? 'MB/s' : 'KB/s';
-  });
-  const [speedInput, setSpeedInput] = useState<string>(() => {
-    const kbps = settings.globalSpeedLimitKb || 2048;
-    return kbps >= 1024 && kbps % 1024 === 0 ? String(kbps / 1024) : String(kbps);
-  });
+  const initialSpeed = deriveSpeedDraft(settings.globalSpeedLimitKb);
+  const [speedUnit, setSpeedUnit] = useState<'KB/s' | 'MB/s'>(initialSpeed.unit);
+  const [speedInput, setSpeedInput] = useState<string>(initialSpeed.input);
+  const [defaultPathDraft, setDefaultPathDraft] = useState<string>(
+    settings.defaultDownloadPath || ''
+  );
+  const [subfolderDrafts, setSubfolderDrafts] = useState<Record<CategorySubfolderKey, string>>(() =>
+    buildSubfolderMap(settings.categorySubfolders)
+  );
+  const [subfolderErrors, setSubfolderErrors] = useState<
+    Partial<Record<CategorySubfolderKey, string>>
+  >({});
+  const [timeoutDraft, setTimeoutDraft] = useState<string>(
+    String(settings.connectionTimeoutSeconds)
+  );
+  const [retriesDraft, setRetriesDraft] = useState<string>(String(settings.maxRetries));
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [copiedExtPath, setCopiedExtPath] = useState(false);
   const [fetchedBridgeStatus, setFetchedBridgeStatus] =
     useState<BrowserIntegrationStatus | null>(null);
   const [checkingBridge, setCheckingBridge] = useState(false);
 
+  const [prevSettings, setPrevSettings] = useState<RheowSettings>(settings);
   const latestRef = useRef(settings);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const storageSectionRef = useRef<HTMLElement>(null);
   const browserSectionRef = useRef<HTMLElement>(null);
+  const updatesSectionRef = useRef<HTMLElement>(null);
+  const speedDebounceRef = useRef<number | null>(null);
+  const defaultPathDebounceRef = useRef<number | null>(null);
+  const subfolderDebounceRef = useRef<Partial<Record<CategorySubfolderKey, number>>>({});
+  const timeoutDebounceRef = useRef<number | null>(null);
+  const retriesDebounceRef = useRef<number | null>(null);
+
+  const syncDraftsFromSettings = useCallback((source: RheowSettings) => {
+    const nextSpeed = deriveSpeedDraft(source.globalSpeedLimitKb);
+    setSpeedInput(nextSpeed.input);
+    if (source.globalSpeedLimitKb && source.globalSpeedLimitKb > 0) {
+      setSpeedUnit(nextSpeed.unit);
+    }
+    setDefaultPathDraft(source.defaultDownloadPath || '');
+    setSubfolderDrafts(buildSubfolderMap(source.categorySubfolders));
+    setSubfolderErrors({});
+    setTimeoutDraft(String(source.connectionTimeoutSeconds));
+    setRetriesDraft(String(source.maxRetries));
+  }, []);
+
+  if (settings !== prevSettings) {
+    setPrevSettings(settings);
+    const nextSpeed = deriveSpeedDraft(settings.globalSpeedLimitKb);
+    setSpeedInput(nextSpeed.input);
+    if (settings.globalSpeedLimitKb && settings.globalSpeedLimitKb > 0) {
+      setSpeedUnit(nextSpeed.unit);
+    }
+    setDefaultPathDraft(settings.defaultDownloadPath || '');
+    setSubfolderDrafts(buildSubfolderMap(settings.categorySubfolders));
+    setSubfolderErrors({});
+    setTimeoutDraft(String(settings.connectionTimeoutSeconds));
+    setRetriesDraft(String(settings.maxRetries));
+  }
 
   useEffect(() => {
     latestRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    const subTimers = subfolderDebounceRef.current;
+    return () => {
+      if (speedDebounceRef.current) window.clearTimeout(speedDebounceRef.current);
+      if (defaultPathDebounceRef.current) window.clearTimeout(defaultPathDebounceRef.current);
+      if (timeoutDebounceRef.current) window.clearTimeout(timeoutDebounceRef.current);
+      if (retriesDebounceRef.current) window.clearTimeout(retriesDebounceRef.current);
+      for (const timer of Object.values(subTimers)) {
+        if (timer) window.clearTimeout(timer);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (controlledBrowserStatus !== undefined) return;
@@ -175,6 +268,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       container.scrollTop = Math.max(0, browserSectionRef.current.offsetTop - 70);
     } else if (scrollAnchor === 'storage' && storageSectionRef.current) {
       container.scrollTop = Math.max(0, storageSectionRef.current.offsetTop - 70);
+    } else if (scrollAnchor === 'updates' && updatesSectionRef.current) {
+      container.scrollTop = Math.max(0, updatesSectionRef.current.offsetTop - 70);
     } else {
       container.scrollTop = 0;
     }
@@ -186,53 +281,221 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const refreshBridgeStatus = async () => {
     setCheckingBridge(true);
     try {
-      const info = await getBrowserIntegrationStatus();
-      setFetchedBridgeStatus(info);
+      if (onRefreshBrowserStatus) {
+        await onRefreshBrowserStatus();
+      }
+      if (controlledBrowserStatus === undefined) {
+        const info = await getBrowserIntegrationStatus();
+        setFetchedBridgeStatus(info);
+      }
     } catch {
-      setFetchedBridgeStatus(null);
+      if (controlledBrowserStatus === undefined) {
+        setFetchedBridgeStatus(null);
+      }
     } finally {
       setCheckingBridge(false);
     }
   };
 
-  const update = (patch: Partial<RheowSettings>) => {
-    const next: RheowSettings = { ...latestRef.current, ...patch };
-    latestRef.current = next;
-    void onSave(next);
-  };
+  const update = useCallback(
+    async (patch: Partial<RheowSettings>) => {
+      const previous = latestRef.current;
+      const next: RheowSettings = { ...previous, ...patch };
+      latestRef.current = next;
+      setSaveError(null);
+      try {
+        await onSave(next);
+      } catch (err) {
+        latestRef.current = previous;
+        syncDraftsFromSettings(previous);
+        const message =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : typeof err === 'string' && err.trim()
+              ? err
+              : 'Failed to save settings.';
+        setSaveError(message);
+      }
+    },
+    [onSave, syncDraftsFromSettings]
+  );
 
   const handleBrowseFolder = async () => {
     try {
       const selected = await pickDestinationFolder();
       if (selected && selected.trim()) {
-        update({ defaultDownloadPath: selected });
+        setDefaultPathDraft(selected);
+        void update({ defaultDownloadPath: selected });
       }
     } catch {
       // Dialog unavailable
     }
   };
 
-  const handleSpeedCommit = (rawVal: string, unit: 'KB/s' | 'MB/s') => {
-    const parsed = parseFloat(rawVal);
-    if (Number.isNaN(parsed) || parsed <= 0) return;
-    const kbps = unit === 'MB/s' ? Math.round(parsed * 1024) : Math.round(parsed);
-    update({ globalSpeedLimitKb: Math.max(16, kbps) });
+  const commitDefaultPath = (val: string) => {
+    if (defaultPathDebounceRef.current) {
+      window.clearTimeout(defaultPathDebounceRef.current);
+      defaultPathDebounceRef.current = null;
+    }
+    if (val === (latestRef.current.defaultDownloadPath || '')) return;
+    void update({ defaultDownloadPath: val });
   };
 
-  const handleSelectPreset = (kbps: number) => {
+  const handleSpeedCommit = (rawVal: string, unit: 'KB/s' | 'MB/s') => {
+    if (speedDebounceRef.current) {
+      window.clearTimeout(speedDebounceRef.current);
+      speedDebounceRef.current = null;
+    }
+    const trimmed = rawVal.trim();
+    if (!trimmed) {
+      if (latestRef.current.globalSpeedLimitKb !== null) {
+        void update({ globalSpeedLimitKb: null });
+      }
+      return;
+    }
+    const parsed = parseFloat(trimmed);
+    if (Number.isNaN(parsed) || parsed < 0) return;
+    if (parsed === 0) {
+      setSpeedInput('');
+      if (latestRef.current.globalSpeedLimitKb !== null) {
+        void update({ globalSpeedLimitKb: null });
+      }
+      return;
+    }
+    const kbps = Math.max(16, unit === 'MB/s' ? Math.round(parsed * 1024) : Math.round(parsed));
+    if (latestRef.current.globalSpeedLimitKb !== kbps) {
+      void update({ globalSpeedLimitKb: kbps });
+    }
+  };
+
+  const handleSelectPreset = (kbps: number | null) => {
+    if (speedDebounceRef.current) {
+      window.clearTimeout(speedDebounceRef.current);
+      speedDebounceRef.current = null;
+    }
+    if (kbps === null) {
+      setSpeedInput('');
+      void update({ globalSpeedLimitKb: null });
+      return;
+    }
     const nextUnit: 'KB/s' | 'MB/s' = kbps >= 1024 && kbps % 1024 === 0 ? 'MB/s' : 'KB/s';
     setSpeedUnit(nextUnit);
     setSpeedInput(nextUnit === 'MB/s' ? String(kbps / 1024) : String(kbps));
-    update({ globalSpeedLimitKb: kbps });
+    void update({ globalSpeedLimitKb: kbps });
   };
 
-  const handleSubfolderChange = (key: CategorySubfolderKey, value: string) => {
-    const merged = {
-      ...DEFAULT_CATEGORY_SUBFOLDERS,
-      ...(settings.categorySubfolders || {}),
-      [key]: value,
-    };
-    update({ categorySubfolders: merged });
+  const commitSubfolder = (key: CategorySubfolderKey, value: string) => {
+    const existingTimer = subfolderDebounceRef.current[key];
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+      delete subfolderDebounceRef.current[key];
+    }
+    if (hasPathTraversal(value)) {
+      setSubfolderErrors((prev) => ({ ...prev, [key]: "Parent path '..' is not allowed." }));
+      return;
+    }
+    setSubfolderErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    const current = buildSubfolderMap(latestRef.current.categorySubfolders);
+    if (current[key] === value) return;
+    void update({
+      categorySubfolders: {
+        ...current,
+        [key]: value,
+      },
+    });
+  };
+
+  const handleSubfolderInput = (key: CategorySubfolderKey, value: string) => {
+    setSubfolderDrafts((prev) => ({ ...prev, [key]: value }));
+    const existingTimer = subfolderDebounceRef.current[key];
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+      delete subfolderDebounceRef.current[key];
+    }
+    if (hasPathTraversal(value)) {
+      setSubfolderErrors((prev) => ({ ...prev, [key]: "Parent path '..' is not allowed." }));
+      return;
+    }
+    setSubfolderErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    subfolderDebounceRef.current[key] = window.setTimeout(() => {
+      commitSubfolder(key, value);
+    }, 300);
+  };
+
+  const handleBrowseSubfolder = async (key: CategorySubfolderKey) => {
+    try {
+      const selected = await pickDestinationFolder();
+      if (selected && selected.trim()) {
+        setSubfolderDrafts((prev) => ({ ...prev, [key]: selected }));
+        commitSubfolder(key, selected);
+      }
+    } catch {
+      // Dialog unavailable
+    }
+  };
+
+  const handleResetSubfolder = (key: CategorySubfolderKey) => {
+    const defaultVal = DEFAULT_CATEGORY_SUBFOLDERS[key];
+    setSubfolderDrafts((prev) => ({ ...prev, [key]: defaultVal }));
+    commitSubfolder(key, defaultVal);
+  };
+
+  const handleCopyExtensionPath = async () => {
+    try {
+      try {
+        await copyTextToClipboard(extFolderDisplay);
+      } catch {
+        await navigator.clipboard.writeText(extFolderDisplay);
+      }
+      setCopiedExtPath(true);
+      window.setTimeout(() => setCopiedExtPath(false), 1600);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const commitTimeout = (rawVal: string) => {
+    if (timeoutDebounceRef.current) {
+      window.clearTimeout(timeoutDebounceRef.current);
+      timeoutDebounceRef.current = null;
+    }
+    const n = parseInt(rawVal, 10);
+    if (Number.isNaN(n)) {
+      setTimeoutDraft(String(latestRef.current.connectionTimeoutSeconds));
+      return;
+    }
+    const clamped = Math.max(5, Math.min(300, n));
+    setTimeoutDraft(String(clamped));
+    if (clamped !== latestRef.current.connectionTimeoutSeconds) {
+      void update({ connectionTimeoutSeconds: clamped });
+    }
+  };
+
+  const commitRetries = (rawVal: string) => {
+    if (retriesDebounceRef.current) {
+      window.clearTimeout(retriesDebounceRef.current);
+      retriesDebounceRef.current = null;
+    }
+    const n = parseInt(rawVal, 10);
+    if (Number.isNaN(n)) {
+      setRetriesDraft(String(latestRef.current.maxRetries));
+      return;
+    }
+    const clamped = Math.max(0, Math.min(50, n));
+    setRetriesDraft(String(clamped));
+    if (clamped !== latestRef.current.maxRetries) {
+      void update({ maxRetries: clamped });
+    }
   };
 
   const handleOpenExtensionFolder = async () => {
@@ -262,15 +525,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     bridgeStatus?.extension_path ||
     '%LOCALAPPDATA%\\com.rheow.app\\browser-extension';
 
-  const currentKbps = settings.globalSpeedLimitKb || 2048;
+  const currentKbps =
+    settings.globalSpeedLimitKb && settings.globalSpeedLimitKb > 0
+      ? settings.globalSpeedLimitKb
+      : null;
   const segLabel = settings.segmentationMode === 'fixed' ? 'Fixed' : 'Dynamic';
 
-  const categorySubfolders = {
-    ...DEFAULT_CATEGORY_SUBFOLDERS,
-    ...(settings.categorySubfolders || {}),
-  };
   const anySubfolderActive = CATEGORY_SUBFOLDER_KEYS.some((k) =>
-    Boolean((categorySubfolders[k] || '').trim())
+    Boolean((subfolderDrafts[k] || '').trim())
   );
 
   const hideDesktop = Boolean(mockHiddenSections?.includes('desktop'));
@@ -284,6 +546,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       } select-none`}
     >
       <div className="max-w-[720px] w-full mx-auto flex flex-col gap-2">
+        {saveError && (
+          <div
+            role="alert"
+            className="rounded-lg bg-surface-danger-subtle border border-border-danger-subtle px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-ink-danger-light"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <AlertCircle
+                size={13}
+                strokeWidth={1.8}
+                className="text-ink-danger-bright shrink-0"
+                aria-hidden="true"
+              />
+              <span className="truncate">{saveError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSaveError(null)}
+              aria-label="Dismiss error"
+              className="text-ink-danger-light hover:text-white p-0.5 rounded transition-colors shrink-0"
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         {/* 1. Downloads & Speed */}
         <section className="flex flex-col gap-[5px]">
           <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">
@@ -303,14 +590,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-bg-canvas border border-border-default">
-                {CONNECTION_COUNT_OPTIONS.filter((n) => n !== 24).map((count) => {
+                {CONNECTION_COUNT_OPTIONS.map((count) => {
                   const active = settings.maxConnections === count;
                   return (
                     <button
                       key={count}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => update({ maxConnections: count })}
+                      onClick={() => void update({ maxConnections: count })}
                       className={`min-w-[32px] h-[26px] px-2 rounded-sm border text-[12px] font-medium transition-colors ${
                         active
                           ? 'bg-surface-info-subtle border-accent-primary text-white'
@@ -351,7 +638,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       key={opt.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => update({ speedLimiterMode: opt.id })}
+                      onClick={() => {
+                        if (opt.id === 'global' && !latestRef.current.globalSpeedLimitKb) {
+                          setSpeedInput('2');
+                          setSpeedUnit('MB/s');
+                          void update({
+                            speedLimiterMode: 'global',
+                            globalSpeedLimitKb: 2048,
+                          });
+                        } else {
+                          void update({ speedLimiterMode: opt.id });
+                        }
+                      }}
                       className={`h-[26px] px-3 rounded-sm border text-[12px] font-medium transition-colors ${
                         active
                           ? 'bg-surface-info-subtle border-accent-primary text-white'
@@ -385,21 +683,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex items-center gap-3">
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     aria-label="Global speed limit"
+                    placeholder="Unlimited"
                     value={speedInput}
                     onChange={(e) => {
-                      setSpeedInput(e.target.value);
-                      handleSpeedCommit(e.target.value, speedUnit);
+                      const val = e.target.value;
+                      setSpeedInput(val);
+                      if (speedDebounceRef.current) window.clearTimeout(speedDebounceRef.current);
+                      speedDebounceRef.current = window.setTimeout(() => {
+                        handleSpeedCommit(val, speedUnit);
+                      }, 300);
                     }}
-                    className="w-[68px] h-7 px-3 rounded-md bg-bg-canvas border border-accent-primary focus:border-accent-ring font-mono text-[12px] text-text-primary focus:outline-none select-text"
+                    onBlur={(e) => handleSpeedCommit(e.target.value, speedUnit)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        handleSpeedCommit(speedInput, speedUnit);
+                      }
+                    }}
+                    className="w-[92px] h-7 px-3 rounded-md bg-bg-canvas border border-accent-primary focus:border-accent-ring font-mono text-[12px] text-text-primary placeholder:text-text-muted focus:outline-none select-text"
                   />
                   <Select
                     ariaLabel="Speed unit"
                     value={speedUnit}
                     onChange={(nextUnit) => {
                       setSpeedUnit(nextUnit);
-                      handleSpeedCommit(speedInput, nextUnit);
+                      if (speedInput.trim()) {
+                        handleSpeedCommit(speedInput, nextUnit);
+                      }
                     }}
                     options={SPEED_UNIT_OPTIONS}
                     className="h-7 w-[80px]"
@@ -470,8 +781,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <input
                     type="text"
                     aria-label="Default download folder"
-                    value={settings.defaultDownloadPath || ''}
-                    onChange={(e) => update({ defaultDownloadPath: e.target.value })}
+                    value={defaultPathDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDefaultPathDraft(val);
+                      if (defaultPathDebounceRef.current) {
+                        window.clearTimeout(defaultPathDebounceRef.current);
+                      }
+                      defaultPathDebounceRef.current = window.setTimeout(() => {
+                        commitDefaultPath(val);
+                      }, 300);
+                    }}
+                    onBlur={(e) => commitDefaultPath(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        commitDefaultPath(defaultPathDraft);
+                      }
+                    }}
                     placeholder="C:\Users\USER\Downloads\Rheow"
                     className="flex-1 bg-transparent font-mono text-[12px] text-text-primary placeholder:text-border-input focus:outline-none min-w-0 select-text"
                   />
@@ -556,20 +882,72 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <div className="px-4 pb-[13px] pt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-[14px] gap-y-2">
                       {CATEGORY_META.filter((m) => CATEGORY_SUBFOLDER_KEYS.includes(m.key)).map(
-                        (cat) => (
-                          <div key={cat.key} className="flex items-center gap-2 min-w-0">
-                            <FileTypeBadge category={cat.badge} size="row" />
-                            <div className="flex-1 min-w-0 h-[30px] rounded-md bg-bg-canvas border border-border-input focus-within:border-accent-primary px-3 flex items-center transition-colors">
-                              <input
-                                type="text"
-                                aria-label={`${cat.label} subfolder`}
-                                value={categorySubfolders[cat.key] || ''}
-                                onChange={(e) => handleSubfolderChange(cat.key, e.target.value)}
-                                className="w-full bg-transparent text-[12px] text-text-primary focus:outline-none min-w-0 select-text"
-                              />
+                        (cat) => {
+                          const draftValue = subfolderDrafts[cat.key] ?? '';
+                          const errorMsg = subfolderErrors[cat.key];
+                          const isDefault = draftValue === DEFAULT_CATEGORY_SUBFOLDERS[cat.key];
+                          const errorId = `subfolder-err-${cat.key.toLowerCase()}`;
+                          return (
+                            <div key={cat.key} className="flex flex-col gap-1 min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <FileTypeBadge category={cat.badge} size="row" />
+                                <div
+                                  className={`flex-1 min-w-0 h-[30px] rounded-md bg-bg-canvas border px-2.5 flex items-center transition-colors ${
+                                    errorMsg
+                                      ? 'border-status-danger focus-within:border-status-danger'
+                                      : 'border-border-input focus-within:border-accent-primary'
+                                  }`}
+                                >
+                                  <input
+                                    type="text"
+                                    aria-label={`${cat.label} subfolder`}
+                                    aria-invalid={Boolean(errorMsg)}
+                                    aria-describedby={errorMsg ? errorId : undefined}
+                                    value={draftValue}
+                                    onChange={(e) => handleSubfolderInput(cat.key, e.target.value)}
+                                    onBlur={(e) => commitSubfolder(cat.key, e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        commitSubfolder(cat.key, draftValue);
+                                      }
+                                    }}
+                                    className="w-full bg-transparent text-[12px] text-text-primary focus:outline-none min-w-0 select-text"
+                                  />
+                                </div>
+                                <Button
+                                  variant="icon"
+                                  size="sm"
+                                  onClick={() => void handleBrowseSubfolder(cat.key)}
+                                  title={`Browse ${cat.label} folder`}
+                                  aria-label={`Browse ${cat.label} folder`}
+                                  className="w-[26px] h-[26px] shrink-0"
+                                >
+                                  <FolderOpen size={12} aria-hidden="true" />
+                                </Button>
+                                <Button
+                                  variant="icon"
+                                  size="sm"
+                                  disabled={isDefault && !errorMsg}
+                                  onClick={() => handleResetSubfolder(cat.key)}
+                                  title={`Reset ${cat.label} subfolder`}
+                                  aria-label={`Reset ${cat.label} subfolder`}
+                                  className="w-[26px] h-[26px] shrink-0"
+                                >
+                                  <RotateCcw size={12} aria-hidden="true" />
+                                </Button>
+                              </div>
+                              {errorMsg && (
+                                <p
+                                  id={errorId}
+                                  role="alert"
+                                  className="pl-7 text-[11px] font-medium text-ink-danger-bright"
+                                >
+                                  {errorMsg}
+                                </p>
+                              )}
                             </div>
-                          </div>
-                        )
+                          );
+                        }
                       )}
                     </div>
                   </motion.div>
@@ -707,39 +1085,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="min-h-[42px] px-4 py-[7px] flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <Globe size={14} className="text-accent-text shrink-0" aria-hidden="true" />
-                    <span className="text-[13px] font-normal text-text-primary">
-                      Browser Extension
-                    </span>
-                    <StatusBadge
-                      status={isExtConnected ? 'connected' : 'idle'}
-                      label={
-                        isExtConnected
-                          ? `Connected${bridgeStatus?.extension_version ? ` · v${bridgeStatus.extension_version}` : ''}`
-                          : 'Not connected'
-                      }
-                    />
+                <div className="px-4 py-[9px] flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Globe size={14} className="text-accent-text shrink-0" aria-hidden="true" />
+                      <span className="text-[13px] font-normal text-text-primary">
+                        Browser Extension
+                      </span>
+                      <StatusBadge
+                        status={isExtConnected ? 'connected' : 'idle'}
+                        label={
+                          isExtConnected
+                            ? `Connected${bridgeStatus?.extension_version ? ` · v${bridgeStatus.extension_version}` : ''}`
+                            : 'Not connected'
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleOpenExtensionFolder()}
+                        leftIcon={<FolderOpen size={13} aria-hidden="true" />}
+                        className="h-7 pl-[11px] pr-[13px]"
+                      >
+                        Open Folder
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={onOpenBrowserSetup}
+                        leftIcon={<ExternalLink size={13} aria-hidden="true" />}
+                        className="h-7 pl-[11px] pr-[13px]"
+                      >
+                        Open Setup Wizard
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0 h-7 rounded-md bg-bg-canvas border border-border-input px-2.5 flex items-center gap-2">
+                      <Folder size={12} className="text-text-muted shrink-0" aria-hidden="true" />
+                      <span className="font-mono text-[11.5px] text-text-secondary truncate select-text">
+                        {extFolderDisplay}
+                      </span>
+                    </div>
                     <Button
-                      variant="ghost"
+                      variant="icon"
                       size="sm"
-                      onClick={() => void handleOpenExtensionFolder()}
-                      leftIcon={<FolderOpen size={13} aria-hidden="true" />}
-                      className="h-7 pl-[11px] pr-[13px]"
+                      onClick={() => void handleCopyExtensionPath()}
+                      title={copiedExtPath ? 'Copied path' : 'Copy extension path'}
+                      aria-label="Copy extension path"
+                      className="w-7 h-7 shrink-0"
                     >
-                      Open Folder
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={onOpenBrowserSetup}
-                      leftIcon={<ExternalLink size={13} aria-hidden="true" />}
-                      className="h-7 pl-[11px] pr-[13px]"
-                    >
-                      Open Setup Wizard
+                      {copiedExtPath ? (
+                        <Check size={12} className="text-status-success" aria-hidden="true" />
+                      ) : (
+                        <Copy size={12} aria-hidden="true" />
+                      )}
                     </Button>
                   </div>
                 </div>
@@ -811,13 +1213,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </span>
                     <StatusBadge status="idle" label="Not connected" />
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2">
                     <div className="flex-1 min-w-0 h-8 rounded-md bg-bg-canvas border border-border-input px-3 flex items-center gap-2">
                       <Folder size={13} className="text-text-muted shrink-0" aria-hidden="true" />
                       <span className="font-mono text-[12px] text-text-secondary truncate select-text">
                         {extFolderDisplay}
                       </span>
                     </div>
+                    <Button
+                      variant="icon"
+                      size="lg"
+                      onClick={() => void handleCopyExtensionPath()}
+                      title={copiedExtPath ? 'Copied path' : 'Copy extension path'}
+                      aria-label="Copy extension path"
+                      className="shrink-0"
+                    >
+                      {copiedExtPath ? (
+                        <Check size={13} className="text-status-success" aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} aria-hidden="true" />
+                      )}
+                    </Button>
                     <Button
                       variant="ghost"
                       size="md"
@@ -835,7 +1251,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {/* 5. App Updates */}
-        <section className="flex flex-col gap-[5px]">
+        <section ref={updatesSectionRef} className="flex flex-col gap-[5px] scroll-mt-[70px]">
           <h2 className="h-4 leading-4 text-[12px] font-medium text-text-secondary px-0.5">App Updates</h2>
           <UpdatesTab
             state={updateState}
@@ -942,13 +1358,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="number"
                             min={5}
                             max={300}
-                            value={settings.connectionTimeoutSeconds}
+                            value={timeoutDraft}
                             onChange={(e) => {
-                              const n = parseInt(e.target.value, 10);
-                              if (!Number.isNaN(n)) {
-                                update({
-                                  connectionTimeoutSeconds: Math.max(5, Math.min(300, n)),
-                                });
+                              const val = e.target.value;
+                              setTimeoutDraft(val);
+                              if (timeoutDebounceRef.current) {
+                                window.clearTimeout(timeoutDebounceRef.current);
+                              }
+                              timeoutDebounceRef.current = window.setTimeout(() => {
+                                commitTimeout(val);
+                              }, 300);
+                            }}
+                            onBlur={(e) => commitTimeout(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                commitTimeout(timeoutDraft);
                               }
                             }}
                             className="w-full bg-transparent font-mono text-[12px] text-text-primary focus:outline-none select-text"
@@ -970,11 +1394,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             type="number"
                             min={0}
                             max={50}
-                            value={settings.maxRetries}
+                            value={retriesDraft}
                             onChange={(e) => {
-                              const n = parseInt(e.target.value, 10);
-                              if (!Number.isNaN(n)) {
-                                update({ maxRetries: Math.max(0, Math.min(50, n)) });
+                              const val = e.target.value;
+                              setRetriesDraft(val);
+                              if (retriesDebounceRef.current) {
+                                window.clearTimeout(retriesDebounceRef.current);
+                              }
+                              retriesDebounceRef.current = window.setTimeout(() => {
+                                commitRetries(val);
+                              }, 300);
+                            }}
+                            onBlur={(e) => commitRetries(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                commitRetries(retriesDraft);
                               }
                             }}
                             className="w-full bg-transparent font-mono text-[12px] text-text-primary focus:outline-none select-text"

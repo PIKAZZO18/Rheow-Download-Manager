@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   ClipboardPaste,
   Clock,
@@ -33,6 +34,7 @@ export interface BatchItem {
   status: 'idle' | 'probing' | 'ready' | 'error';
   errorMessage?: string;
   selected: boolean;
+  referer?: string | null;
   etag?: string;
   lastModified?: string;
 }
@@ -45,6 +47,7 @@ export interface BatchAddModalProps {
   defaultSegmentCount?: number;
   connectionTimeoutSeconds?: number;
   initialUrls?: string[];
+  initialReferer?: string | null;
   initialStep?: 'input' | 'review';
   initialSaveFolder?: string;
   initialItems?: BatchDownloadItem[];
@@ -116,6 +119,7 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
   categorySubfolders,
   connectionTimeoutSeconds = 30,
   initialUrls,
+  initialReferer = null,
   initialStep = 'input',
   initialSaveFolder,
   initialItems,
@@ -139,6 +143,12 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const customBasePathRef = useRef<string>(initialSaveFolder ?? '');
+  const probeSessionRef = useRef<number>(0);
+
+  useEffect(() => {
+    customBasePathRef.current = customBasePath;
+  }, [customBasePath]);
 
   useEffect(() => {
     if (step !== 'input') return;
@@ -167,7 +177,7 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
   const detectedUrls = parseUrls(rawText);
 
   const buildPath = (cat: DownloadCategory, name: string, baseOverride?: string) => {
-    const base = baseOverride ?? customBasePath;
+    const base = baseOverride !== undefined ? baseOverride : customBasePathRef.current;
     if (base) {
       return `${base.replace(/[\\/]+$/, '')}\\${name}`;
     }
@@ -211,6 +221,7 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
 
   const handleReviewAndProbe = async () => {
     if (detectedUrls.length === 0) return;
+    const sessionId = ++probeSessionRef.current;
     const initialEntries: BatchItem[] = detectedUrls.map((url, idx) => {
       const name = filenameFromUrl(url);
       const cat = guessCategory(name);
@@ -224,6 +235,7 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
         destinationPath: buildPath(cat, name),
         status: 'probing',
         selected: true,
+        referer: initialReferer ?? null,
       };
     });
     setItems(initialEntries);
@@ -235,9 +247,10 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
           const res = await nativeBridge.probeDownload({
             url: entry.url,
             cookie: null,
-            referer: null,
+            referer: initialReferer ?? null,
             timeoutSeconds: connectionTimeoutSeconds,
           });
+          if (probeSessionRef.current !== sessionId) return;
           const resolvedName = res.filename || entry.filename;
           const cat = normalizeDownloadCategory(res.category || entry.category);
           setItems((prev) =>
@@ -250,18 +263,27 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
                     totalSize: res.total_size || 0,
                     supportsRange: res.supports_range !== false,
                     destinationPath: buildPath(cat, resolvedName),
+                    referer: initialReferer ?? null,
                     etag: res.etag ?? undefined,
                     lastModified: res.last_modified ?? undefined,
                     status: 'ready',
+                    errorMessage: undefined,
                   }
                 : it
             )
           );
         } catch (err) {
+          if (probeSessionRef.current !== sessionId) return;
+          const message =
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : typeof err === 'string' && err.trim()
+                ? err
+                : 'Probe failed';
           setItems((prev) =>
             prev.map((it) =>
               it.id === entry.id
-                ? { ...it, status: 'error', errorMessage: String(err) }
+                ? { ...it, status: 'error', selected: false, errorMessage: message }
                 : it
             )
           );
@@ -274,6 +296,7 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
     try {
       const selected = await nativeBridge.pickDestinationFolder();
       if (typeof selected === 'string' && selected.trim()) {
+        customBasePathRef.current = selected;
         setCustomBasePath(selected);
         setItems((prev) =>
           prev.map((it) => ({
@@ -294,12 +317,13 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
   };
 
   const selectedItems = items.filter((it) => it.selected);
+  const hasSelectedProbing = selectedItems.some((it) => it.status === 'probing');
   const selectedTotalBytes = selectedItems.reduce((sum, it) => sum + (it.totalSize || 0), 0);
   const isInsufficientDisk =
     freeDiskBytes !== null && selectedTotalBytes > 0 && freeDiskBytes < selectedTotalBytes;
 
   const handleConfirm = async (startImmediately: boolean) => {
-    if (selectedItems.length === 0 || isInsufficientDisk) return;
+    if (selectedItems.length === 0 || isInsufficientDisk || hasSelectedProbing) return;
     setSubmitting(true);
     try {
       await onConfirmBatch(selectedItems, startImmediately, selectedQueueId);
@@ -307,6 +331,11 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleBackToInput = () => {
+    probeSessionRef.current += 1;
+    setStep('input');
   };
 
   return (
@@ -461,7 +490,7 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
                 <div
                   key={item.id}
                   onClick={() => toggleItemSelection(item.id)}
-                  className={`h-[43px] px-3 py-[9px] flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                  className={`min-h-[43px] px-3 py-2 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
                     item.selected ? 'bg-bg-popover' : 'bg-transparent hover:bg-bg-card'
                   }`}
                 >
@@ -475,13 +504,27 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
                       />
                     </span>
                     <FileTypeBadge category={item.category} size="row" />
-                    <span
-                      className={`text-[13px] font-normal truncate ${
-                        item.selected ? 'text-text-primary' : 'text-text-muted'
-                      }`}
-                    >
-                      {truncateFileName(item.filename, 46)}
-                    </span>
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <span
+                        className={`text-[13px] font-normal truncate ${
+                          item.status === 'error'
+                            ? 'text-ink-danger-light'
+                            : item.selected
+                              ? 'text-text-primary'
+                              : 'text-text-muted'
+                        }`}
+                      >
+                        {truncateFileName(item.filename, 46)}
+                      </span>
+                      {item.status === 'error' && item.errorMessage && (
+                        <span
+                          className="text-[11px] text-ink-danger-bright truncate"
+                          title={item.errorMessage}
+                        >
+                          {item.errorMessage}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-[14px] shrink-0">
@@ -494,6 +537,12 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
                           size={12}
                           className="animate-spin inline text-accent-text"
                           aria-hidden="true"
+                        />
+                      ) : item.status === 'error' ? (
+                        <AlertCircle
+                          size={13}
+                          className="inline text-ink-danger-bright"
+                          aria-label="Probe failed"
                         />
                       ) : item.totalSize > 0 ? (
                         formatBatchSize(item.totalSize)
@@ -508,16 +557,33 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
           </div>
 
           <ModalFooter align="between">
-            <span className="font-mono text-[11px] text-text-secondary tabular-nums">
-              {selectedItems.length} of {items.length} selected
-              {selectedTotalBytes > 0 ? ` · ${formatBatchSize(selectedTotalBytes)}` : ''}
-            </span>
+            <div className="flex items-center gap-3 min-w-0">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={submitting}
+                onClick={handleBackToInput}
+                leftIcon={<ArrowLeft size={12} strokeWidth={1.8} aria-hidden="true" />}
+                className="h-7 px-2.5 shrink-0"
+              >
+                Back
+              </Button>
+              <span className="font-mono text-[11px] text-text-secondary tabular-nums truncate">
+                {selectedItems.length} of {items.length} selected
+                {selectedTotalBytes > 0 ? ` · ${formatBatchSize(selectedTotalBytes)}` : ''}
+              </span>
+            </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 shrink-0">
               <Button
                 variant="ghost"
                 size="md"
-                disabled={submitting || selectedItems.length === 0 || isInsufficientDisk}
+                disabled={
+                  submitting ||
+                  selectedItems.length === 0 ||
+                  isInsufficientDisk ||
+                  hasSelectedProbing
+                }
                 onClick={() => void handleConfirm(false)}
                 leftIcon={<Clock size={13} strokeWidth={1.8} aria-hidden="true" />}
               >
@@ -527,11 +593,15 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
                 variant="primary"
                 size="md"
                 loading={submitting}
-                disabled={selectedItems.length === 0 || isInsufficientDisk}
+                disabled={
+                  selectedItems.length === 0 || isInsufficientDisk || hasSelectedProbing
+                }
                 onClick={() => void handleConfirm(true)}
                 leftIcon={<Download size={13} strokeWidth={1.8} aria-hidden="true" />}
               >
-                Download Selected ({selectedItems.length})
+                {hasSelectedProbing
+                  ? 'Probing…'
+                  : `Download Selected (${selectedItems.length})`}
               </Button>
             </div>
           </ModalFooter>

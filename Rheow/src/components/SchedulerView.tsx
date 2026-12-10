@@ -1,9 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   Check,
   CircleDot,
   Clock,
+  FolderOpen,
   Gauge,
   HardDrive,
   Layers,
@@ -18,6 +21,7 @@ import {
   Plus,
   Power,
   Tag,
+  XCircle,
 } from 'lucide-react';
 import type { DownloadItem } from '../types/download';
 import type {
@@ -27,6 +31,7 @@ import type {
   SchedulerSettings,
 } from '../types/settings';
 import { formatBytes } from '../utils/format';
+import { POPOVER_VARIANTS, resolveMotionTransition, springSnappy } from '../utils/motion';
 import { TimePicker } from './TimePicker';
 import { Button } from './ui/Button';
 import { Checkbox } from './ui/Checkbox';
@@ -43,9 +48,10 @@ export interface SchedulerViewProps {
   onSaveSettings: (updated: SchedulerSettings, isMasterToggle?: boolean) => Promise<void>;
   onStartQueue: (queueId?: string) => void;
   onPauseQueue: (queueId?: string) => void;
-  onResumeDownload: (id: string) => void;
-  onCancelDownload: (id: string) => void;
-  onOpenFolder: (path: string) => void;
+  onResumeDownload?: (id: string) => void;
+  onStartDownloadNow?: (id: string) => void;
+  onCancelDownload?: (id: string) => void;
+  onOpenFolder?: (path: string) => void;
   onOpenAddModal: () => void;
   /** Optional mock-fixture control to open a TimePicker on mount (`03D`). */
   initialTimePickerOpen?: 'start' | 'stop' | null;
@@ -110,7 +116,9 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
   onStartQueue,
   onPauseQueue,
   onResumeDownload,
+  onStartDownloadNow,
   onCancelDownload,
+  onOpenFolder,
   onOpenAddModal,
   initialTimePickerOpen = null,
   initialSavedIndicator = false,
@@ -120,14 +128,74 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
   const [justSaved, setJustSaved] = useState(initialSavedIndicator);
   const [startPickerOpen, setStartPickerOpen] = useState(initialTimePickerOpen === 'start');
   const [stopPickerOpen, setStopPickerOpen] = useState(initialTimePickerOpen === 'stop');
-  const [selectedQueueIds, setSelectedQueueIds] = useState<Set<string>>(() => new Set());
+  const [openMenu, setOpenMenu] = useState<{
+    item: DownloadItem;
+    anchorRect: DOMRect;
+  } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number; placement: 'bottom' | 'top' }>({
+    left: 0,
+    top: 0,
+    placement: 'bottom',
+  });
   const saveTimerRef = useRef<number | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!openMenu) return;
+    const menuWidth = 204;
+    const measuredHeight = menuRef.current?.getBoundingClientRect().height || 124;
+    const { anchorRect } = openMenu;
+    const left = Math.max(8, Math.min(anchorRect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const fitsBelow = anchorRect.bottom + 6 + measuredHeight <= window.innerHeight - 8;
+    const top = fitsBelow
+      ? anchorRect.bottom + 6
+      : Math.max(8, anchorRect.top - measuredHeight - 6);
+    setMenuPos({ left, top, placement: fitsBelow ? 'bottom' : 'top' });
+  }, [openMenu]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (menuRef.current && !menuRef.current.contains(target)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpenMenu(null);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const items = menuRef.current?.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]:not(:disabled)'
+        );
+        if (!items || items.length === 0) return;
+        const arr = Array.from(items);
+        const currentIdx = arr.indexOf(document.activeElement as HTMLButtonElement);
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + delta + arr.length) % arr.length;
+        arr[nextIdx]?.focus();
+      }
+    };
+    const onViewportChange = () => setOpenMenu(null);
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onViewportChange);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onViewportChange);
+    };
+  }, [openMenu]);
 
   const formState = draftOverride ?? settings;
 
@@ -147,6 +215,22 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
   const targetQueue = queues.find((q) => q.id === targetQueueId);
   const isQueueRunning = targetQueue ? targetQueue.isRunning : queueDetails.isRunning;
 
+  const targetQueueItems = queuedDownloads.filter(
+    (item) => (item.queueId || 'main') === targetQueueId
+  );
+  const usingFallbackAll =
+    targetQueueItems.length === 0 && queuedDownloads.length > 0 && targetQueueId === 'main';
+  const displayedQueuedDownloads = usingFallbackAll ? queuedDownloads : targetQueueItems;
+
+  const queueNameById = new Map(queues.map((q) => [q.id, q.name]));
+  const handleStartNow = (id: string) => {
+    if (onStartDownloadNow) {
+      onStartDownloadNow(id);
+    } else {
+      onResumeDownload?.(id);
+    }
+  };
+
   const activeDays =
     formState.days && formState.days.length > 0 ? formState.days : [1, 2, 3, 4, 5, 6, 7];
   const isEveryday = activeDays.length === 7;
@@ -163,29 +247,6 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
       : [...activeDays, dayId].sort((a, b) => a - b);
     if (nextDays.length === 0) nextDays = [dayId];
     void persist({ ...formState, days: nextDays.length === 7 ? [] : nextDays });
-  };
-
-  const allSelected =
-    queuedDownloads.length > 0 && queuedDownloads.every((item) => selectedQueueIds.has(item.id));
-  const someSelected =
-    !allSelected && queuedDownloads.some((item) => selectedQueueIds.has(item.id));
-
-  const toggleRowSelect = (id: string) => {
-    setSelectedQueueIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const toggleAllSelect = () => {
-    setSelectedQueueIds((prev) => {
-      if (allSelected) return new Set();
-      const next = new Set(prev);
-      queuedDownloads.forEach((d) => next.add(d.id));
-      return next;
-    });
   };
 
   return (
@@ -298,11 +359,11 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
             </div>
 
             <div
-              className={`min-h-[82px] rounded-popover border p-3 flex flex-col gap-2 transition-colors ${
+              className={`min-h-[82px] rounded-popover border p-3 flex flex-col gap-2 transition-all ${
                 stopPickerOpen
                   ? 'bg-bg-popover border-accent-primary'
                   : 'bg-bg-canvas border-border-default hover:border-border-hover'
-              }`}
+              } ${!formState.enabled ? 'opacity-65' : ''}`}
             >
               <div className="h-[22px] flex items-center justify-between gap-2">
                 <span
@@ -314,7 +375,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                 </span>
                 <Checkbox
                   id="scheduler-stop-enabled"
-                  checked={stopEnabled && formState.enabled}
+                  checked={stopEnabled}
                   onChange={(checked) =>
                     void persist({
                       ...formState,
@@ -338,7 +399,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
           </div>
 
           {/* Active Days */}
-          <div className="flex flex-col gap-2">
+          <div className={`flex flex-col gap-2 transition-opacity ${!formState.enabled ? 'opacity-65' : ''}`}>
             <div className="flex items-center justify-between text-[11px] font-medium">
               <span className="text-text-muted">Active Days</span>
               <span className="text-text-secondary">
@@ -351,7 +412,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
             </div>
             <div className="grid grid-cols-7 gap-1.5">
               {WEEKDAYS.map((day) => {
-                const active = formState.enabled && activeDays.includes(day.id);
+                const active = activeDays.includes(day.id);
                 return (
                   <button
                     key={day.id}
@@ -436,7 +497,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
               </Button>
             ) : (
               <Button
-                variant={queuedDownloads.length > 0 && !formState.enabled ? 'primary' : 'secondary'}
+                variant={displayedQueuedDownloads.length > 0 && !formState.enabled ? 'primary' : 'secondary'}
                 size="md"
                 onClick={() => onStartQueue(targetQueueId)}
                 leftIcon={<Play size={13} aria-hidden="true" />}
@@ -495,7 +556,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
       </div>
 
       {/* Bottom: Queued Downloads Table (`03A`/`03B`/`03D`) or Empty Card (`03C`) */}
-      {queuedDownloads.length === 0 ? (
+      {displayedQueuedDownloads.length === 0 ? (
         <div className="flex-1 min-h-[210px] rounded-lg bg-bg-card/60 border border-border-default flex flex-col items-center justify-center text-center px-6 py-10">
           <ListOrdered size={20} strokeWidth={1.6} className="text-text-muted mb-3" aria-hidden="true" />
           <p className="text-[13.5px] font-semibold text-text-primary">
@@ -520,7 +581,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
             <div className="flex items-center gap-2">
               <ListOrdered size={14} strokeWidth={1.8} className="text-icon-violet" aria-hidden="true" />
               <span className="text-[13px] font-semibold text-text-primary">
-                Queued Downloads ({queuedDownloads.length})
+                Queued Downloads ({displayedQueuedDownloads.length})
               </span>
             </div>
             <Button
@@ -536,12 +597,6 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
           {/* Table Header Row matching `03A`/`03B`/`03D` (`932px` total, `908px` inner) */}
           <div className="h-[45px] px-3 bg-bg-canvas border-b border-border-divider grid grid-cols-[minmax(272px,1fr)_100px_186px_96px_72px_106px_76px] items-center gap-0 text-[12px] font-medium text-text-muted">
             <div className="flex items-center gap-2.5 min-w-0 pr-3">
-              <Checkbox
-                checked={allSelected}
-                indeterminate={someSelected}
-                onChange={toggleAllSelect}
-                ariaLabel="Select all queued downloads"
-              />
               <span>Name &amp; Origin</span>
             </div>
             <span className="flex items-center gap-1.5 truncate pr-2">
@@ -569,31 +624,34 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
 
           {/* Rows */}
           <div className="flex flex-col">
-            {queuedDownloads.map((item, idx) => {
-              const checked = selectedQueueIds.has(item.id);
+            {displayedQueuedDownloads.map((item, idx) => {
+              const itemQueueId = item.queueId || 'main';
+              const showQueueBadge =
+                queues.length > 1 && (usingFallbackAll || itemQueueId !== targetQueueId);
+              const queueBadgeName = queueNameById.get(itemQueueId) ?? itemQueueId;
+              const isMenuOpenForRow = openMenu?.item.id === item.id;
               return (
                 <div
                   key={item.id}
-                  className={`h-[57px] px-3 border-b border-border-divider grid grid-cols-[minmax(272px,1fr)_100px_186px_96px_72px_106px_76px] items-center gap-0 transition-colors ${
-                    checked ? 'bg-bg-popover' : 'hover:bg-bg-card/75'
-                  }`}
+                  className="h-[57px] px-3 border-b border-border-divider grid grid-cols-[minmax(272px,1fr)_100px_186px_96px_72px_106px_76px] items-center gap-0 transition-colors hover:bg-bg-card/75"
                 >
                   <div className="flex items-center gap-2.5 min-w-0 pr-3">
-                    <Checkbox
-                      checked={checked}
-                      onChange={() => toggleRowSelect(item.id)}
-                      ariaLabel={`Select ${item.fileName}`}
-                      stopPropagation
-                    />
                     <FileTypeBadge category={item.category} size="row" />
                     <div className="flex flex-col min-w-0 leading-tight gap-0.5">
                       <span className="text-[13px] font-medium text-text-primary truncate">
                         {item.fileName}
                       </span>
-                      <span className="flex items-center gap-1 text-[11.5px] text-text-muted truncate">
-                        <Link2 size={10} className="shrink-0 opacity-75" aria-hidden="true" />
-                        <span className="truncate">{item.domain || extractHost(item.url)}</span>
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="flex items-center gap-1 text-[11.5px] text-text-muted truncate">
+                          <Link2 size={10} className="shrink-0 opacity-75" aria-hidden="true" />
+                          <span className="truncate">{item.domain || extractHost(item.url)}</span>
+                        </span>
+                        {showQueueBadge && (
+                          <span className="shrink-0 h-4 px-1.5 rounded-sm bg-bg-muted border border-badge-neutral-border text-[10px] font-medium text-text-secondary inline-flex items-center leading-none">
+                            {queueBadgeName}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <span className="text-[13px] text-text-secondary truncate pr-2">{item.category}</span>
@@ -622,7 +680,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                     <Button
                       variant="icon"
                       size="sm"
-                      onClick={() => onResumeDownload(item.id)}
+                      onClick={() => handleStartNow(item.id)}
                       title="Start now"
                       aria-label={`Start ${item.fileName} now`}
                     >
@@ -631,9 +689,17 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                     <Button
                       variant="icon"
                       size="sm"
-                      onClick={() => onCancelDownload(item.id)}
-                      title="Remove from queue"
-                      aria-label={`Remove ${item.fileName} from queue`}
+                      aria-haspopup="menu"
+                      aria-expanded={isMenuOpenForRow}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setOpenMenu((prev) =>
+                          prev?.item.id === item.id ? null : { item, anchorRect: rect }
+                        );
+                      }}
+                      title="More actions"
+                      aria-label={`More actions for ${item.fileName}`}
                     >
                       <MoreHorizontal size={13} aria-hidden="true" />
                     </Button>
@@ -644,6 +710,77 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
           </div>
         </div>
       )}
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {openMenu && (
+              <motion.div
+                ref={menuRef}
+                role="menu"
+                aria-label={`Actions for ${openMenu.item.fileName}`}
+                variants={POPOVER_VARIANTS}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                transition={resolveMotionTransition(springSnappy)}
+                style={{
+                  position: 'fixed',
+                  left: menuPos.left,
+                  top: menuPos.top,
+                  width: 204,
+                  transformOrigin: `${menuPos.placement === 'top' ? 'bottom' : 'top'} right`,
+                }}
+                className="rheow-popover-glass z-50 rounded-[10px] p-1.5 select-none flex flex-col gap-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleStartNow(openMenu.item.id);
+                    setOpenMenu(null);
+                  }}
+                  className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-text-primary hover:bg-bg-hover focus-visible:bg-bg-hover flex items-center gap-2.5 transition-colors duration-100 text-left"
+                >
+                  <Play size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                  <span>Start Now</span>
+                </button>
+                {onOpenFolder && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenFolder(openMenu.item.destinationPath);
+                      setOpenMenu(null);
+                    }}
+                    className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-text-primary hover:bg-bg-hover focus-visible:bg-bg-hover flex items-center gap-2.5 transition-colors duration-100 text-left"
+                  >
+                    <FolderOpen size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                    <span>Open Containing Folder</span>
+                  </button>
+                )}
+                {onCancelDownload && (
+                  <>
+                    <div role="separator" className="h-px bg-border-hover/70 mx-1.5 my-1 shrink-0" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onCancelDownload(openMenu.item.id);
+                        setOpenMenu(null);
+                      }}
+                      className="w-full h-[30px] px-2.5 rounded-[6px] text-[12px] leading-none font-normal text-ink-danger-bright hover:bg-surface-danger-subtle focus-visible:bg-surface-danger-subtle flex items-center gap-2.5 transition-colors duration-100 text-left"
+                    >
+                      <XCircle size={13} strokeWidth={1.75} className="text-ink-danger-bright shrink-0" aria-hidden="true" />
+                      <span>Cancel Download</span>
+                    </button>
+                  </>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </div>
   );
 };

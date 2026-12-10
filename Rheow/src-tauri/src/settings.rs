@@ -51,6 +51,9 @@ pub struct EngineSettings {
     pub segmentation_mode: String,
     /// Verify ETag and Last-Modified headers before resuming saved segments.
     pub validate_resume_headers: bool,
+    /// Connection speed preset selected in Settings ("high_speed", "medium_speed", or "low_speed").
+    #[serde(default)]
+    pub connection_speed_preset: Option<String>,
 }
 
 impl Default for EngineSettings {
@@ -74,6 +77,7 @@ impl Default for EngineSettings {
             notify_on_completion: true,
             segmentation_mode: "dynamic".to_string(),
             validate_resume_headers: true,
+            connection_speed_preset: None,
         }
     }
 }
@@ -109,6 +113,14 @@ impl EngineSettings {
                 "dynamic".to_string()
             },
             validate_resume_headers: self.validate_resume_headers,
+            connection_speed_preset: self.connection_speed_preset.as_deref().and_then(|preset| {
+                match preset.trim() {
+                    "high_speed" => Some("high_speed".to_string()),
+                    "medium_speed" => Some("medium_speed".to_string()),
+                    "low_speed" => Some("low_speed".to_string()),
+                    _ => None,
+                }
+            }),
         }
     }
 
@@ -482,5 +494,39 @@ mod tests {
         assert!(sanitized.enable_speed_limiter_on_startup);
         assert!(!sanitized.notify_on_completion);
         assert!(!sanitized.validate_resume_headers);
+        assert_eq!(legacy.connection_speed_preset, None);
+    }
+
+    #[test]
+    fn connection_speed_preset_roundtrips_and_sanitizes() {
+        let settings = EngineSettings {
+            connection_speed_preset: Some("high_speed".to_string()),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(
+            settings.connection_speed_preset.as_deref(),
+            Some("high_speed")
+        );
+
+        let json = serde_json::to_value(&settings).expect("settings should serialize");
+        assert_eq!(
+            json.get("connectionSpeedPreset"),
+            Some(&serde_json::json!("high_speed"))
+        );
+
+        let parsed: EngineSettings =
+            serde_json::from_value(json).expect("settings should deserialize");
+        assert_eq!(
+            parsed.connection_speed_preset.as_deref(),
+            Some("high_speed")
+        );
+
+        let invalid = EngineSettings {
+            connection_speed_preset: Some("warp_speed".to_string()),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(invalid.connection_speed_preset, None);
     }
 }

@@ -47,6 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
   onTogglePauseResumeAll,
   onAddClick,
   onAddBatchClick,
+  onAddToQueueClick,
   onNewQueueClick,
   onStopAllQueuesClick,
   hasActiveQueues,
@@ -114,6 +115,16 @@ export const Header: React.FC<HeaderProps> = ({
             >
               New Queue
             </Button>
+            {onAddToQueueClick && (
+              <Button
+                variant="primary"
+                size="md"
+                onClick={onAddToQueueClick}
+                leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
+              >
+                Add to Queue
+              </Button>
+            )}
           </>
         )}
 
@@ -133,7 +144,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onAddClick}
               leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
             >
-              New Schedule
+              Add to Queue
             </Button>
           </>
         )}

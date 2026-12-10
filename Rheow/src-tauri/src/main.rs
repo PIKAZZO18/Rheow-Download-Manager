@@ -140,11 +140,20 @@ async fn probe_download(
     url: String,
     cookie: Option<String>,
     referer: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
     timeout_seconds: Option<u64>,
 ) -> Result<ProbeResult, String> {
     let timeout = timeout_seconds.unwrap_or(30);
-    engine::probe::probe_url_with_timeout(&url, cookie.as_deref(), referer.as_deref(), timeout)
-        .await
+    engine::probe::probe_url_with_timeout(
+        &url,
+        cookie.as_deref(),
+        referer.as_deref(),
+        username.as_deref(),
+        password.as_deref(),
+        timeout,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -879,6 +888,7 @@ fn notification_download_id(performed: &ActionPerformed) -> Option<String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn add_and_start_download(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -897,6 +907,8 @@ async fn add_and_start_download(
     download_later: Option<bool>,
     supports_range: Option<bool>,
     queue_id: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let is_later = download_later.unwrap_or(false);
@@ -905,6 +917,14 @@ async fn add_and_start_download(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "main".to_string());
+    let auth_username = username
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty());
+    let auth_password = if auth_username.is_some() {
+        password
+    } else {
+        None
+    };
 
     let record = DownloadRecord {
         id: id.clone(),
@@ -928,6 +948,9 @@ async fn add_and_start_download(
         segment_count: Some(segment_count as i64),
         supports_range: supports_range.unwrap_or(true),
         queue_id: target_queue.clone(),
+        auth_username: auth_username.clone(),
+        auth_password: auth_password.clone(),
+        segments: Vec::new(),
     };
 
     state
@@ -964,6 +987,8 @@ async fn add_and_start_download(
                     etag,
                     last_modified,
                     speed_limit_kb,
+                    auth_username,
+                    auth_password,
                 )
                 .await;
         });
@@ -988,9 +1013,15 @@ async fn add_and_start_download(
             }),
         );
 
-        if state.engine.is_queue_running()
-            || state.engine.is_specific_queue_running(&target_queue).await
-        {
+        let should_wake = state
+            .engine
+            .ensure_queue_running_if_auto_or_active(&target_queue)
+            .await;
+
+        if should_wake || state.engine.is_queue_running() {
+            if should_wake {
+                let _ = app.emit("queues-updated", serde_json::json!({}));
+            }
             let engine = state.engine.clone();
             let app_clone = app.clone();
             tokio::spawn(async move {
@@ -1014,11 +1045,18 @@ async fn check_resume_support(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Download not found".to_string())?;
 
-    let timeout = 15;
+    let settings = state
+        .db
+        .get_engine_settings()
+        .unwrap_or_default()
+        .sanitized();
+    let timeout = settings.connection_timeout_seconds;
     let probe = engine::probe::probe_url_with_timeout(
         &record.url,
         record.cookie.as_deref(),
         record.referer.as_deref(),
+        record.auth_username.as_deref(),
+        record.auth_password.as_deref(),
         timeout,
     )
     .await
@@ -1185,6 +1223,9 @@ async fn create_queue(
         .db
         .create_queue(&name, max_concurrent, auto_start, &download_order)
         .map_err(|e| e.to_string())?;
+    if queue.auto_start {
+        state.engine.register_running_queue(&queue.id).await;
+    }
     let _ = app.emit("queues-updated", serde_json::json!({}));
     Ok(queue)
 }
@@ -1199,7 +1240,7 @@ async fn update_queue(
     auto_start: Option<bool>,
     download_order: Option<String>,
 ) -> Result<QueueRecord, String> {
-    let updated = state
+    let mut updated = state
         .db
         .update_queue(
             &id,
@@ -1214,6 +1255,10 @@ async fn update_queue(
         if let Some(mc) = max_concurrent {
             state.engine.set_max_concurrent_downloads(mc);
         }
+    }
+    if auto_start == Some(true) && !updated.is_running {
+        state.engine.register_running_queue(&updated.id).await;
+        updated.is_running = true;
     }
     let _ = app.emit("queues-updated", serde_json::json!({}));
     if updated.is_running {
@@ -1245,11 +1290,33 @@ async fn move_downloads_to_queue(
     ids: Vec<String>,
     queue_id: String,
 ) -> Result<(), String> {
+    let target = if queue_id.trim().is_empty() {
+        "main".to_string()
+    } else {
+        queue_id.trim().to_string()
+    };
     state
         .db
-        .move_downloads_to_queue(&ids, &queue_id)
+        .move_downloads_to_queue(&ids, &target)
         .map_err(|e| e.to_string())?;
+    state
+        .engine
+        .update_active_download_queue(&ids, &target)
+        .await;
+
+    let should_wake = state
+        .engine
+        .ensure_queue_running_if_auto_or_active(&target)
+        .await;
     let _ = app.emit("queues-updated", serde_json::json!({}));
+
+    if should_wake {
+        let engine = state.engine.clone();
+        let app_clone = app.clone();
+        tokio::spawn(async move {
+            engine.process_next_queued(app_clone).await;
+        });
+    }
     Ok(())
 }
 
@@ -1331,19 +1398,26 @@ async fn save_scheduler_settings(
     state: State<'_, AppState>,
     settings: settings::SchedulerSettings,
 ) -> Result<(), String> {
-    let sanitized = settings.sanitized();
-    state
-        .db
-        .save_scheduler_settings(&sanitized)
-        .map_err(|e| e.to_string())?;
-    state
-        .engine
-        .set_max_concurrent_downloads(sanitized.max_concurrent_queue);
+    let sanitized = state.engine.apply_scheduler_settings(&settings)?;
     {
         let mut guard = state.scheduler_settings.lock().await;
         *guard = sanitized.clone();
     }
     let _ = app.emit("scheduler-settings-changed", &sanitized);
+    let _ = app.emit("queues-updated", serde_json::json!({}));
+
+    let target_qid = if sanitized.target_queue_id.trim().is_empty() {
+        "main"
+    } else {
+        sanitized.target_queue_id.trim()
+    };
+    if state.engine.is_specific_queue_running(target_qid).await {
+        let engine = state.engine.clone();
+        let app_clone = app.clone();
+        tokio::spawn(async move {
+            engine.process_next_queued(app_clone).await;
+        });
+    }
     Ok(())
 }
 
@@ -1475,6 +1549,7 @@ async fn update_download_url(
     auto_resume: Option<bool>,
 ) -> Result<(), String> {
     // 1. If etag and last_modified were not supplied, probe the new URL
+    let existing_record = state.db.get_download_by_id(&id).ok().flatten();
     let (final_etag, final_last_modified) = if etag.is_none() && last_modified.is_none() {
         let settings = state
             .db
@@ -1485,6 +1560,12 @@ async fn update_download_url(
             &url,
             cookie.as_deref(),
             referer.as_deref(),
+            existing_record
+                .as_ref()
+                .and_then(|r| r.auth_username.as_deref()),
+            existing_record
+                .as_ref()
+                .and_then(|r| r.auth_password.as_deref()),
             settings.connect_timeout().as_secs(),
         )
         .await

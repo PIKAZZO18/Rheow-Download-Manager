@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CircleDot,
@@ -34,9 +34,11 @@ export interface SiteGrabberViewProps {
   onToggleSelect: (id: string) => void;
   onToggleSelectAll: (visibleIds: string[]) => void;
   onDownloadItem: (item: GrabbedSiteItem) => Promise<void>;
-  onDownloadSelected?: () => Promise<void>;
-  onQueueSelected?: () => Promise<void>;
+  onDownloadSelected?: (items: GrabbedSiteItem[]) => Promise<void> | void;
+  onQueueSelected?: (items: GrabbedSiteItem[]) => Promise<void> | void;
   urlInputRef?: React.RefObject<HTMLInputElement | null>;
+  /** Incremented by parent ("New Grab") to clear the URL input and focus it. */
+  resetSignal?: number;
   /** Optional mock-fixture initial values (`04A`/`04B`/`04C`). */
   initialUrl?: string;
   initialMaxDepth?: number;
@@ -107,6 +109,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
   onDownloadSelected,
   onQueueSelected,
   urlInputRef,
+  resetSignal,
   initialUrl = '',
   initialMaxDepth = 2,
   initialFilters = ['all'],
@@ -119,6 +122,25 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
   const [activeFilters, setActiveFilters] = useState<string[]>(initialFilters);
   const [hasUserFiltered, setHasUserFiltered] = useState(false);
   const [inputError, setInputError] = useState<string | null>(null);
+  const [prevResetSignal, setPrevResetSignal] = useState<number | undefined>(resetSignal);
+  const prevFocusResetRef = useRef<number | undefined>(resetSignal);
+
+  if (resetSignal !== prevResetSignal) {
+    setPrevResetSignal(resetSignal);
+    if (resetSignal !== undefined) {
+      setTargetUrl('');
+      setInputError(null);
+      setActiveFilters(['all']);
+      setHasUserFiltered(false);
+    }
+  }
+
+  useEffect(() => {
+    if (resetSignal === undefined || resetSignal === prevFocusResetRef.current) return;
+    prevFocusResetRef.current = resetSignal;
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+    return () => window.clearTimeout(timer);
+  }, [resetSignal, inputRef]);
 
   const toggleFilter = (id: string) => {
     setHasUserFiltered(true);
@@ -170,7 +192,9 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
       return;
     }
     setInputError(null);
-    await onStartScan(normalized, maxDepth, 'all');
+    const nonAllFilters = activeFilters.filter((f) => f !== 'all');
+    const scanFilter = nonAllFilters.length === 1 ? nonAllFilters[0] : 'all';
+    await onStartScan(normalized, maxDepth, scanFilter);
   };
 
   const handlePaste = async () => {
@@ -186,8 +210,9 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
   };
 
   const handleDownloadSelected = async () => {
+    if (selectedVisible.length === 0) return;
     if (onDownloadSelected) {
-      await onDownloadSelected();
+      await onDownloadSelected(selectedVisible);
       return;
     }
     for (const item of selectedVisible) {
@@ -356,7 +381,7 @@ export const SiteGrabberView: React.FC<SiteGrabberViewProps> = ({
                   variant="secondary"
                   size="md"
                   disabled={selectedVisible.length === 0}
-                  onClick={() => void onQueueSelected()}
+                  onClick={() => void onQueueSelected(selectedVisible)}
                   leftIcon={<ListPlus size={13} aria-hidden="true" />}
                   className="h-[30px] pl-[11px] pr-[13px]"
                 >

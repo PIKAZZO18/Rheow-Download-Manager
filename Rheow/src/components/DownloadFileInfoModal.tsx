@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  AlertCircle,
   Check,
   Clock,
   Copy,
@@ -8,10 +9,17 @@ import {
   FolderOpen,
   Globe,
   HardDrive,
+  Loader2,
   Lock,
+  Play,
+  RefreshCw,
 } from 'lucide-react';
 import { nativeBridge } from '../lib/native-bridge';
-import type { BrowserAddDownloadPayload, DownloadCategory } from '../types/download';
+import type {
+  BrowserAddDownloadPayload,
+  DownloadCategory,
+  PartitionInfo,
+} from '../types/download';
 import {
   resolveCategoryPathPreview,
   type QueueRecord,
@@ -41,7 +49,8 @@ export interface DownloadFileInfoModalProps {
   openFolderOnFinishDefault?: boolean;
   queues?: QueueRecord[];
   defaultQueueId?: string;
-  initialData?: BrowserAddDownloadPayload | null;
+  partitions?: PartitionInfo[];
+  initialData?: (BrowserAddDownloadPayload & { username?: string; password?: string }) | null;
   initialCategoryLabel?: string;
   initialProbing?: boolean;
   initialSupportsRange?: boolean;
@@ -58,6 +67,8 @@ export interface DownloadFileInfoModalProps {
     openFolderOnFinish: boolean;
     cookie?: string;
     referer?: string;
+    username?: string | null;
+    password?: string | null;
     etag?: string;
     lastModified?: string;
     speedLimitKb?: number;
@@ -112,6 +123,17 @@ function formatBadgeBytes(bytes: number): string {
   return formatted.replace(/\.00\s+(MB|GB|TB)$/, ' $1');
 }
 
+function resolveDriveLabel(path: string, partitions?: PartitionInfo[]): string {
+  const match = path.match(/^([A-Za-z]):/);
+  if (!match) return 'target drive';
+  const letter = match[1].toUpperCase();
+  const part = partitions?.find((p) => p.letter.replace(/:$/, '').toUpperCase() === letter);
+  if (part) {
+    return part.name ? `${part.name} (${letter}:)` : `Drive ${letter}:`;
+  }
+  return `Drive ${letter}:`;
+}
+
 type DownloadFileInfoBodyProps = Omit<DownloadFileInfoModalProps, 'isOpen'>;
 
 const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
@@ -124,6 +146,7 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
   openFolderOnFinishDefault = false,
   queues = [],
   defaultQueueId = 'main',
+  partitions,
   initialData,
   initialCategoryLabel,
   initialProbing,
@@ -174,6 +197,8 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
   const [isProbing, setIsProbing] = useState<boolean>(
     isDeterministicPreset ? (initialProbing ?? false) : Boolean(url)
   );
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [probeAttempt, setProbeAttempt] = useState(0);
   const [openFolderOnFinish, setOpenFolderOnFinish] = useState<boolean>(
     initialOpenFolderOnFinish ?? openFolderOnFinishDefault
   );
@@ -185,29 +210,56 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
     useState<DownloadFileInfoDiskWarning | null>(initialDiskWarning);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const probeIdRef = useRef(0);
+  const dirtyFilenameRef = useRef(false);
+  const dirtyCategoryRef = useRef(false);
+  const dirtyPathRef = useRef(Boolean(initialData?.destinationPath));
+  const currentFilenameRef = useRef(filename);
+  const currentCategoryRef = useRef(category);
+
+  useEffect(() => {
+    currentFilenameRef.current = filename;
+  }, [filename]);
+
+  useEffect(() => {
+    currentCategoryRef.current = category;
+  }, [category]);
 
   useEffect(() => {
     if (!url || isDeterministicPreset) return;
     const myId = ++probeIdRef.current;
 
     const runProbe = async () => {
+      setIsProbing(true);
+      setProbeError(null);
       try {
         const res = await nativeBridge.probeDownload({
           url,
           cookie: initialData?.cookie ?? null,
           referer: initialData?.referer ?? null,
+          username: initialData?.username ?? null,
+          password: initialData?.password ?? null,
           timeoutSeconds: connectionTimeoutSeconds,
         });
         if (probeIdRef.current !== myId) return;
-        const nextName = initialData?.filename || res.filename || resolvedInitName;
-        const nextCat = normalizeCategory(res.category);
-        setFilename(nextName);
-        setCategory(nextCat);
+        const nextName = dirtyFilenameRef.current
+          ? currentFilenameRef.current
+          : initialData?.filename || res.filename || resolvedInitName;
+        const nextCat = dirtyCategoryRef.current
+          ? currentCategoryRef.current
+          : normalizeCategory(res.category);
+        if (!dirtyFilenameRef.current) {
+          setFilename(nextName);
+          currentFilenameRef.current = nextName;
+        }
+        if (!dirtyCategoryRef.current) {
+          setCategory(nextCat);
+          currentCategoryRef.current = nextCat;
+        }
         setTotalSize(res.total_size || 0);
         setSupportsRange(res.supports_range !== false);
         setEtag(res.etag ?? undefined);
         setLastModified(res.last_modified ?? undefined);
-        if (!initialData?.destinationPath) {
+        if (!initialData?.destinationPath && !dirtyPathRef.current) {
           try {
             const defaultDest = await nativeBridge.getDefaultDestination({
               category: nextCat,
@@ -215,17 +267,25 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
               basePath: defaultDownloadPath || null,
               categorySubfolders: categorySubfolders ?? null,
             });
-            if (probeIdRef.current === myId) {
+            if (probeIdRef.current === myId && !dirtyPathRef.current) {
               setSavePath(defaultDest);
             }
           } catch {
-            if (probeIdRef.current === myId) {
+            if (probeIdRef.current === myId && !dirtyPathRef.current) {
               setSavePath(buildDestPath(nextCat, nextName, null));
             }
           }
         }
-      } catch {
-        // Preserve initial values on probe error
+      } catch (err) {
+        if (probeIdRef.current === myId) {
+          const message =
+            err instanceof Error && err.message.trim()
+              ? err.message
+              : typeof err === 'string' && err.trim()
+                ? err
+                : 'Could not inspect server headers. You can retry or start manually.';
+          setProbeError(message);
+        }
       } finally {
         if (probeIdRef.current === myId) setIsProbing(false);
       }
@@ -235,11 +295,14 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
   }, [
     url,
     isDeterministicPreset,
+    probeAttempt,
     resolvedInitName,
     initialData?.filename,
     initialData?.destinationPath,
     initialData?.cookie,
     initialData?.referer,
+    initialData?.username,
+    initialData?.password,
     connectionTimeoutSeconds,
     defaultDownloadPath,
     categorySubfolders,
@@ -271,14 +334,14 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
     effectiveFreeBytes < effectiveRequiredBytes;
   const isSingleStream = !supportsRange;
   const isSizeUnknown = Boolean(initialSizeUnknown) || totalSize <= 0;
-  const driveMatch = savePath.match(/^([A-Za-z]:)/);
   const driveLabel =
-    diskWarningOverride?.driveLabel ?? (driveMatch ? `OS (${driveMatch[1]})` : 'target drive');
+    diskWarningOverride?.driveLabel ?? resolveDriveLabel(savePath, partitions);
 
   const handleBrowseFolder = async () => {
     try {
       const selected = await nativeBridge.pickDestinationFolder();
       if (typeof selected === 'string' && selected.trim()) {
+        dirtyPathRef.current = true;
         setDiskWarningOverride(null);
         setCustomDir(selected);
         setSavePath(buildDestPath(category, filename, selected));
@@ -289,6 +352,8 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
   };
 
   const handleCategoryChange = (nextCat: DownloadCategory) => {
+    dirtyCategoryRef.current = true;
+    currentCategoryRef.current = nextCat;
     setCategory(nextCat);
     setSavePath(buildDestPath(nextCat, filename, customDir));
   };
@@ -308,17 +373,19 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
   };
 
   const handleStart = (downloadLater: boolean) => {
-    if (isInsufficientDisk) return;
+    if (isInsufficientDisk || isProbing) return;
     onStartDownload({
       url,
       filename: filename.trim() || deriveFilenameFromUrl(url),
       category,
       destinationPath: savePath,
       totalSize: totalSize > 0 ? totalSize : 0,
-      segmentCount: supportsRange ? defaultSegmentCount : 1,
+      segmentCount: defaultSegmentCount,
       openFolderOnFinish,
       cookie: initialData?.cookie ?? undefined,
       referer: initialData?.referer ?? undefined,
+      username: initialData?.username ?? undefined,
+      password: initialData?.password ?? undefined,
       etag,
       lastModified,
       downloadLater,
@@ -327,6 +394,8 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
     });
     onClose();
   };
+
+  const actionsDisabled = isInsufficientDisk || isProbing;
 
   const categoryOptions = CATEGORY_LIST.map((cat) => ({
     value: cat,
@@ -366,8 +435,11 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
               aria-label="Filename"
               value={filename}
               onChange={(e) => {
-                setFilename(e.target.value);
-                setSavePath(buildDestPath(category, e.target.value, customDir));
+                const nextName = e.target.value;
+                dirtyFilenameRef.current = true;
+                currentFilenameRef.current = nextName;
+                setFilename(nextName);
+                setSavePath(buildDestPath(category, nextName, customDir));
               }}
               className="w-full bg-transparent text-[14px] font-semibold leading-[19px] text-text-primary focus:outline-none truncate select-text"
             />
@@ -418,6 +490,31 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
               )}
             </button>
           </div>
+          {probeError && !isProbing && (
+            <div
+              role="alert"
+              className="rounded-md bg-surface-danger-subtle border border-border-danger-subtle px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11.5px] text-ink-danger-light"
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <AlertCircle
+                  size={12}
+                  strokeWidth={1.8}
+                  className="text-ink-danger-bright shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{probeError}</span>
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setProbeAttempt((n) => n + 1)}
+                leftIcon={<RefreshCw size={11} aria-hidden="true" />}
+                className="h-6 px-2 text-[11px] shrink-0"
+              >
+                Retry
+              </Button>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-3">
@@ -457,8 +554,14 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
                 type="text"
                 value={savePath}
                 onChange={(e) => {
+                  const nextPath = e.target.value;
+                  dirtyPathRef.current = true;
                   setDiskWarningOverride(null);
-                  setSavePath(e.target.value);
+                  setSavePath(nextPath);
+                  const dirMatch = nextPath.match(/^(.*)[\\/][^\\/]*$/);
+                  if (dirMatch && dirMatch[1]) {
+                    setCustomDir(dirMatch[1]);
+                  }
                 }}
                 className="flex-1 bg-transparent font-mono text-[12px] text-text-primary focus:outline-none min-w-0 select-text"
               />
@@ -475,7 +578,7 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
           </div>
         </div>
 
-        {isQueueMode && queues.length > 1 && (
+        {queues.length > 1 && (
           <div className="flex items-center justify-between gap-3">
             <label
               htmlFor="file-info-queue"
@@ -538,11 +641,17 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
           <Button
             variant="ghost"
             size="md"
-            disabled={isInsufficientDisk}
-            onClick={() => handleStart(true)}
-            leftIcon={<Clock size={13} strokeWidth={1.8} aria-hidden="true" />}
+            disabled={actionsDisabled}
+            onClick={() => handleStart(!isQueueMode)}
+            leftIcon={
+              isQueueMode ? (
+                <Play size={13} strokeWidth={1.8} aria-hidden="true" />
+              ) : (
+                <Clock size={13} strokeWidth={1.8} aria-hidden="true" />
+              )
+            }
             style={
-              isInsufficientDisk
+              actionsDisabled
                 ? {
                     background: 'var(--tok-btn-disabled-bg)',
                     borderColor: 'var(--tok-border-zinc)',
@@ -552,16 +661,24 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
                 : undefined
             }
           >
-            Download Later
+            {isQueueMode ? 'Start Now' : 'Download Later'}
           </Button>
           <Button
             variant="primary"
             size="md"
-            disabled={isInsufficientDisk}
+            disabled={actionsDisabled}
             onClick={() => handleStart(isQueueMode)}
-            leftIcon={<Download size={13} strokeWidth={1.8} aria-hidden="true" />}
+            leftIcon={
+              isProbing ? (
+                <Loader2 size={13} strokeWidth={2} className="animate-spin" aria-hidden="true" />
+              ) : isQueueMode ? (
+                <Clock size={13} strokeWidth={1.8} aria-hidden="true" />
+              ) : (
+                <Download size={13} strokeWidth={1.8} aria-hidden="true" />
+              )
+            }
             style={
-              isInsufficientDisk
+              actionsDisabled
                 ? {
                     background: 'var(--tok-btn-primary-disabled-bg)',
                     borderColor: 'var(--tok-btn-primary-disabled-border)',
@@ -572,7 +689,7 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
                 : undefined
             }
           >
-            {isQueueMode ? 'Add to Queue' : 'Start Download'}
+            {isProbing ? 'Probing…' : isQueueMode ? 'Add to Queue' : 'Start Download'}
           </Button>
         </div>
       </ModalFooter>
@@ -593,6 +710,7 @@ export const DownloadFileInfoModal: React.FC<DownloadFileInfoModalProps> = ({
     props.initialData?.url ?? '',
     props.initialData?.filename ?? '',
     props.initialData?.destinationPath ?? '',
+    props.initialData?.username ?? '',
     String(props.initialProbing ?? ''),
     String(props.initialSupportsRange ?? ''),
     String(props.initialSizeUnknown ?? ''),

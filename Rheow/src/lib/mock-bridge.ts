@@ -237,7 +237,7 @@ export interface MockScenario {
     categorySubfolders: boolean;
     advancedEngine: boolean;
   };
-  settingsScrollAnchor?: 'top' | 'browser' | 'storage';
+  settingsScrollAnchor?: 'top' | 'browser' | 'storage' | 'updates';
   settingsHiddenSections?: Array<'desktop' | 'browser'>;
   schedulerSavedIndicator?: boolean;
   downloads: DownloadItem[];
@@ -1708,6 +1708,15 @@ function itemToRecord(item: DownloadItem): DownloadRecord {
     segment_count: item.segmentCount ?? 8,
     supports_range: item.supportsRange !== false,
     queue_id: item.queueId || 'main',
+    segments: item.segments.map((s) => ({
+      id: s.id,
+      segment_index: s.segmentIndex,
+      start_offset: s.startOffset,
+      end_offset: s.endOffset,
+      current_offset: s.currentOffset,
+      is_completed: s.isCompleted,
+      progress_percentage: s.progressPercentage,
+    })),
   };
 }
 
@@ -1827,6 +1836,9 @@ export async function mockInvoke<T>(
 
     case 'probe_download': {
       const params = args as unknown as ProbeDownloadParams;
+      // Accept optional Basic Auth credentials cleanly in mock mode
+      void params.username;
+      void params.password;
       const canned = state.scenario.probeResponses?.[params.url];
       if (canned) {
         if ('error' in canned) {
@@ -1915,6 +1927,8 @@ export async function mockInvoke<T>(
 
     case 'add_and_start_download': {
       const p = args as unknown as AddDownloadParams;
+      void p.username;
+      void p.password;
       const id = `mock-dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const rec: DownloadRecord = {
         id,
@@ -1938,6 +1952,7 @@ export async function mockInvoke<T>(
         segment_count: p.segmentCount,
         supports_range: p.supportsRange !== false,
         queue_id: p.queueId || 'main',
+        segments: [],
       };
       state.downloads = [rec, ...state.downloads];
       emitMockEvent('download-status-changed', { id, status: rec.status });
@@ -1999,9 +2014,18 @@ export async function mockInvoke<T>(
     case 'redownload': {
       const id = String(args.id ?? '');
       state.downloads = state.downloads.map((d) =>
-        d.id === id ? { ...d, status: 'downloading', downloaded_size: 0, speed: 0 } : d
+        d.id === id
+          ? { ...d, status: 'downloading', downloaded_size: 0, speed: 0, segments: [] }
+          : d
       );
-      emitMockEvent('download-status-changed', { id, status: 'downloading' });
+      emitMockEvent('download-status-changed', {
+        id,
+        status: 'downloading',
+        downloaded_bytes: 0,
+        progress: 0,
+        speed: 0,
+        eta: 'Queued',
+      });
       return undefined as T;
     }
 

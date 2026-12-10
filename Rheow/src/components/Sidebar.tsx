@@ -15,6 +15,7 @@ import {
   PanelLeft,
 } from 'lucide-react';
 import { getPartitions, openFolder } from '../lib/native-bridge';
+import { getMockScenario } from '../lib/mock-bridge';
 import type { PartitionInfo } from '../types/download';
 import type { ActiveView, StatusViewFilter } from '../types/settings';
 import { RheowLogo } from './brand/RheowLogo';
@@ -70,7 +71,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   statusCounts,
   queueCount,
-  schedulerEnabled: _schedulerEnabled,
+  schedulerEnabled,
   collapsed,
   onToggleCollapse,
   onOpenDownloadsFolder,
@@ -102,6 +103,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [externalPartitions]);
 
   const partitions = externalPartitions ?? fetchedPartitions;
+  const showSchedulerDot = schedulerEnabled && getMockScenario() === null;
 
   const viewItems: Array<{
     id: StatusViewFilter;
@@ -199,16 +201,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={() => onSelectView('scheduler')}
-              title="Scheduler"
-              aria-label="Scheduler"
+              title={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
+              aria-label={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
               aria-current={activeView === 'scheduler' ? 'page' : undefined}
-              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
+              className={`relative w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
                 activeView === 'scheduler'
                   ? 'bg-bg-popover border-border-hover text-text-primary'
                   : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
               }`}
             >
               <Timer size={15} strokeWidth={1.75} aria-hidden="true" />
+              {showSchedulerDot && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-status-success"
+                />
+              )}
             </button>
 
             <button
@@ -349,6 +357,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     {item.count}
                   </span>
+                ) : item.id === 'scheduler' && showSchedulerDot ? (
+                  <span
+                    aria-label="Scheduler active"
+                    title="Scheduler active"
+                    className="w-2 h-2 rounded-full bg-status-success shrink-0"
+                  />
                 ) : null}
               </button>
             );

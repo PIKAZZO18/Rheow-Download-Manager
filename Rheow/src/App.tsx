@@ -131,7 +131,11 @@ export function App() {
 
   // Domain Hooks (all 57 IPC commands + 18 events encapsulated)
   const settingsHook = useSettings({ mockScenario, onToast: showToast });
-  const dl = useDownloads({ mockScenario, onToast: showToast });
+  const dl = useDownloads({
+    mockScenario,
+    onToast: showToast,
+    onDownloadCompleted: () => void settingsHook.refreshPartitions(),
+  });
   const qs = useQueuesAndScheduler({
     mockScenario,
     downloads: dl.downloads,
@@ -142,6 +146,10 @@ export function App() {
   const grabber = useSiteGrabber({ mockScenario });
 
   // Transient UI modal states
+  const [settingsScrollAnchor, setSettingsScrollAnchor] = useState<
+    'top' | 'browser' | 'storage' | 'updates' | undefined
+  >(() => mockScenario?.settingsScrollAnchor);
+  const [grabberResetSignal, setGrabberResetSignal] = useState(0);
   const [isAddUrlOpen, setIsAddUrlOpen] = useState<boolean>(() => mockModal?.kind === 'add-url');
   const [isQueueAddMode, setIsQueueAddMode] = useState(false);
   const [manualFileInfo, setManualFileInfo] = useState<BrowserAddDownloadPayload | null>(() =>
@@ -246,6 +254,18 @@ export function App() {
     });
   }, [dl.downloads, statusFilter, searchQuery]);
 
+  const filteredQueueDownloads = useMemo(() => {
+    const inQueue = dl.downloads.filter((d) => (d.queueId || 'main') === qs.activeQueueId);
+    if (!searchQuery.trim()) return inQueue;
+    const q = searchQuery.toLowerCase();
+    return inQueue.filter(
+      (d) =>
+        d.fileName.toLowerCase().includes(q) ||
+        d.url.toLowerCase().includes(q) ||
+        d.domain.toLowerCase().includes(q)
+    );
+  }, [dl.downloads, qs.activeQueueId, searchQuery]);
+
   const handleCopyUrl = useCallback(
     async (url: string) => {
       try {
@@ -286,17 +306,18 @@ export function App() {
   );
 
   const handleBulkDeleteRequest = useCallback(
-    (initialDeleteFile = false) => {
-      if (dl.selectedDownloads.length === 0) return;
+    (targets?: DownloadItem[], initialDeleteFile = false) => {
+      const list = targets ?? dl.selectedDownloads;
+      if (list.length === 0) return;
       if (!settingsHook.settings.confirmDeletePrompt) {
         void dl.bulkDelete(
           settingsHook.settings.deleteFileFromDiskDefault || initialDeleteFile,
-          dl.selectedDownloads
+          list
         );
         return;
       }
       setDeleteModalState({
-        items: dl.selectedDownloads,
+        items: list,
         initialDeleteFile: initialDeleteFile || settingsHook.settings.deleteFileFromDiskDefault,
       });
     },
@@ -325,7 +346,7 @@ export function App() {
   );
 
   const handleDownloadGrabbedItem = useCallback(
-    async (item: GrabbedSiteItem) => {
+    async (item: GrabbedSiteItem, downloadLater = false) => {
       let dest = '';
       try {
         dest = await getDefaultDestination({
@@ -345,32 +366,39 @@ export function App() {
         totalSize: item.size > 0 ? item.size : 0,
         segmentCount: settingsHook.settings.maxConnections,
         openFolderOnFinish: settingsHook.settings.openFolderOnFinishDefault,
-        downloadLater: true,
+        downloadLater,
         queueId: qs.activeQueueId,
       });
     },
     [dl, qs.activeQueueId, settingsHook.settings]
   );
 
-  const handleDownloadGrabberSelected = useCallback(async () => {
-    const chosen = grabber.items.filter((i) => grabber.selectedIds.has(i.id));
-    for (const item of chosen) {
-      await handleDownloadGrabbedItem(item);
-    }
-    grabber.clearSelection();
-    if (chosen.length > 0) {
-      showToast(`Queued ${chosen.length} grabbed file${chosen.length === 1 ? '' : 's'}`);
-    }
-  }, [grabber, handleDownloadGrabbedItem, showToast]);
+  const handleGrabberBatchAction = useCallback(
+    async (chosen: GrabbedSiteItem[], downloadLater: boolean) => {
+      if (chosen.length === 0) return;
+      for (const item of chosen) {
+        await handleDownloadGrabbedItem(item, downloadLater);
+      }
+      grabber.clearSelection();
+      showToast(
+        downloadLater
+          ? `Queued ${chosen.length} grabbed file${chosen.length === 1 ? '' : 's'}`
+          : `Started ${chosen.length} grabbed download${chosen.length === 1 ? '' : 's'}`
+      );
+    },
+    [grabber, handleDownloadGrabbedItem, showToast]
+  );
 
   const bulkActions = useMemo(
     () => ({
-      pause: () => void dl.bulkPause(),
-      resume: () => void dl.bulkResume(),
-      delete: () => handleBulkDeleteRequest(),
-      moveToQueue: (qid: string) => {
+      pause: (targets?: DownloadItem[]) => void dl.bulkPause(targets),
+      resume: (targets?: DownloadItem[]) => void dl.bulkResume(targets),
+      delete: (targets?: DownloadItem[]) => handleBulkDeleteRequest(targets),
+      moveToQueue: (qid: string, ids?: string[]) => {
+        const targetIds = ids ?? Array.from(dl.selectedIds);
+        if (targetIds.length === 0) return;
         const qName = qs.queues.find((q) => q.id === qid)?.name;
-        void dl.moveToQueue(Array.from(dl.selectedIds), qid, qName);
+        void dl.moveToQueue(targetIds, qid, qName);
       },
       canPause: dl.selectedDownloads.some(
         (d) => d.status === 'downloading' || d.status === 'queued'
@@ -389,6 +417,35 @@ export function App() {
   const isBatchOpen = isBatchAddOpen || Boolean(dl.incomingBrowserBatch);
   const isHeroOpen = Boolean(
     dl.selectedId && dl.activeSelectedItem && activeView === 'downloads'
+  );
+  const isQueueHeroOpen = Boolean(
+    dl.selectedId &&
+      dl.activeSelectedItem &&
+      activeView === 'queues' &&
+      (dl.activeSelectedItem.queueId || 'main') === qs.activeQueueId
+  );
+
+  const diskFullDriveLabel = useMemo(() => {
+    if (mockModal?.kind === 'disk-full') return mockModal.driveLabel;
+    const dest = dl.diskFullItem?.destinationPath;
+    if (!dest) return undefined;
+    const match = dest.match(/^([A-Za-z]:)/);
+    if (!match) return undefined;
+    const letter = match[1].toUpperCase();
+    const found = settingsHook.partitions.find((p) => p.letter.toUpperCase() === letter);
+    return found?.name?.trim() || `Drive ${letter}`;
+  }, [mockModal, dl.diskFullItem, settingsHook.partitions]);
+
+  const modalDefaultQueueId =
+    activeView === 'scheduler'
+      ? qs.schedulerSettings.targetQueueId || 'main'
+      : activeView === 'queues'
+        ? qs.activeQueueId
+        : 'main';
+
+  const visibleSelectedCount = useMemo(
+    () => filteredDownloads.filter((d) => dl.selectedIds.has(d.id)).length,
+    [filteredDownloads, dl.selectedIds]
   );
 
   const effectiveSidebarCounts = mockScenario?.sidebarCountsOverride
@@ -438,6 +495,11 @@ export function App() {
           dl.clearSelection();
         }}
         onSelectView={(view) => {
+          if (view !== 'settings') {
+            setSettingsScrollAnchor(mockScenario?.settingsScrollAnchor);
+          } else {
+            setSettingsScrollAnchor(mockScenario?.settingsScrollAnchor ?? 'top');
+          }
           setActiveView(view);
           dl.clearSelection();
         }}
@@ -491,8 +553,14 @@ export function App() {
           grabberCount={grabber.items.length}
           grabberSelectedCount={grabber.selectedIds.size}
           onClearGrabber={grabber.clearResults}
-          onNewGrabClick={grabber.clearResults}
-          onDownloadGrabberSelected={() => void handleDownloadGrabberSelected()}
+          onNewGrabClick={() => {
+            grabber.clearResults();
+            setGrabberResetSignal((n) => n + 1);
+          }}
+          onDownloadGrabberSelected={() => {
+            const chosen = grabber.items.filter((i) => grabber.selectedIds.has(i.id));
+            void handleGrabberBatchAction(chosen, false);
+          }}
           onOpenAppDataFolder={() => void openAppDataFolder()}
           onResetSettingsDefaults={() => void settingsHook.resetToDefaults()}
         />
@@ -511,8 +579,11 @@ export function App() {
                 onSaveUpdaterSettings={updater.updateUpdaterSettings}
                 onViewCurrentNotes={() => void updater.openCurrentNotes()}
                 browserStatus={settingsHook.browserStatus}
+                onRefreshBrowserStatus={async () => {
+                  await settingsHook.refreshBrowserStatus();
+                }}
                 initialExpandedDisclosures={mockScenario?.settingsExpanded}
-                scrollAnchor={mockScenario?.settingsScrollAnchor}
+                scrollAnchor={settingsScrollAnchor}
                 mockHiddenSections={mockScenario?.settingsHiddenSections}
                 updateSpeedHint={
                   mockScenario?.slug === 'rheow-05b-settings-browser-offline-update-68'
@@ -579,12 +650,48 @@ export function App() {
                   }}
                   selectedIds={dl.selectedIds}
                   onToggleSelect={dl.toggleSelect}
-                  onToggleSelectAll={() =>
-                    dl.toggleSelectAll(
-                      dl.downloads.filter((d) => (d.queueId || 'main') === qs.activeQueueId)
-                    )
-                  }
+                  onToggleSelectAll={() => dl.toggleSelectAll(filteredQueueDownloads)}
                   bulkActions={bulkActions}
+                  heroSlot={
+                    <AnimatePresence initial={false}>
+                      {isQueueHeroOpen && dl.activeSelectedItem && (
+                        <motion.div
+                          key="queue-hero-card"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={resolveMotionTransition(springDefault)}
+                          className="overflow-hidden shrink-0"
+                        >
+                          <HeroActiveCard
+                            item={dl.activeSelectedItem}
+                            maxConnections={settingsHook.settings.maxConnections}
+                            speedLimiterMode={settingsHook.settings.speedLimiterMode}
+                            globalSpeedLimitKb={settingsHook.settings.globalSpeedLimitKb}
+                            enableSpeedLimiterOnStartup={
+                              settingsHook.settings.enableSpeedLimiterOnStartup
+                            }
+                            isGlobalCapLive={settingsHook.isGlobalCapLive}
+                            onPauseToggle={(id) => void dl.togglePause(id)}
+                            onOpenFolder={(p) => void openFolder(p)}
+                            onLimitSpeedClick={() => {
+                              if (dl.activeSelectedItem) {
+                                handleLimitSpeedClick(dl.activeSelectedItem);
+                              }
+                            }}
+                            onClose={() => dl.setSelectedId(undefined)}
+                            onRefreshLink={(item) => {
+                              dl.setRefreshModalItem(item);
+                              dl.setExpiredPrompt(null);
+                            }}
+                            onCheckResumeSupport={async (id) => {
+                              await dl.checkResume(id);
+                            }}
+                          />
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  }
                   searchQuery={searchQuery}
                   onSearchChange={setSearchQuery}
                   sortField={sortField}
@@ -605,12 +712,14 @@ export function App() {
                   onStartQueue={(qid) => void qs.startQueueById(qid)}
                   onPauseQueue={(qid) => void qs.pauseQueueById(qid)}
                   onResumeDownload={(id) => void dl.togglePause(id)}
+                  onStartDownloadNow={(id) => void dl.resumeOne(id)}
                   onCancelDownload={(id) => void dl.cancelOne(id)}
                   onOpenFolder={(p) => void openFolder(p)}
                   onOpenAddModal={() => {
                     setIsQueueAddMode(true);
                     setIsAddUrlOpen(true);
                   }}
+                  showTargetQueueSelector={qs.queues.length > 1}
                   initialTimePickerOpen={mockScenario?.timePickerOpen ?? null}
                   initialSavedIndicator={mockScenario?.schedulerSavedIndicator ?? false}
                 />
@@ -623,9 +732,10 @@ export function App() {
                   onStopScan={grabber.stopScan}
                   onToggleSelect={grabber.toggleSelect}
                   onToggleSelectAll={grabber.toggleSelectAll}
-                  onDownloadItem={handleDownloadGrabbedItem}
-                  onDownloadSelected={handleDownloadGrabberSelected}
-                  onQueueSelected={handleDownloadGrabberSelected}
+                  onDownloadItem={(item) => handleDownloadGrabbedItem(item, false)}
+                  onDownloadSelected={(items) => void handleGrabberBatchAction(items, false)}
+                  onQueueSelected={(items) => void handleGrabberBatchAction(items, true)}
+                  resetSignal={grabberResetSignal}
                   initialUrl={mockScenario?.grabber.urlInput}
                   initialMaxDepth={mockScenario?.grabber.maxDepth}
                   initialFilters={mockScenario?.grabber.activeFilters}
@@ -648,6 +758,10 @@ export function App() {
                           maxConnections={settingsHook.settings.maxConnections}
                           speedLimiterMode={settingsHook.settings.speedLimiterMode}
                           globalSpeedLimitKb={settingsHook.settings.globalSpeedLimitKb}
+                          enableSpeedLimiterOnStartup={
+                            settingsHook.settings.enableSpeedLimiterOnStartup
+                          }
+                          isGlobalCapLive={settingsHook.isGlobalCapLive}
                           onPauseToggle={(id) => void dl.togglePause(id)}
                           onOpenFolder={(p) => void openFolder(p)}
                           onLimitSpeedClick={() => {
@@ -663,7 +777,6 @@ export function App() {
                           onCheckResumeSupport={async (id) => {
                             await dl.checkResume(id);
                           }}
-                          onOpenFolderToggle={dl.setOpenFolderOnFinishLocal}
                         />
                       </motion.div>
                     )}
@@ -678,7 +791,7 @@ export function App() {
                       setSortField(f);
                       setSortDirection(d);
                     }}
-                    selectionCount={dl.selectedIds.size}
+                    selectionCount={visibleSelectedCount}
                     allSelected={
                       filteredDownloads.length > 0 &&
                       filteredDownloads.every((d) => dl.selectedIds.has(d.id))
@@ -759,7 +872,11 @@ export function App() {
         }}
         onSubmit={(params) => {
           setIsAddUrlOpen(false);
-          setManualFileInfo({ url: params.url });
+          setManualFileInfo({
+            url: params.url,
+            username: params.username,
+            password: params.password,
+          });
         }}
       />
 
@@ -772,7 +889,8 @@ export function App() {
         connectionTimeoutSeconds={settingsHook.settings.connectionTimeoutSeconds}
         openFolderOnFinishDefault={settingsHook.settings.openFolderOnFinishDefault}
         queues={qs.queues}
-        defaultQueueId={activeView === 'queues' ? qs.activeQueueId : 'main'}
+        defaultQueueId={modalDefaultQueueId}
+        partitions={settingsHook.partitions}
         initialData={activeFileInfoData}
         initialCategoryLabel={
           mockModal?.kind === 'file-info' ? mockModal.categoryLabel : undefined
@@ -799,6 +917,7 @@ export function App() {
       <BatchAddModal
         isOpen={isBatchOpen}
         initialUrls={activeBatchUrls}
+        initialReferer={dl.incomingBrowserBatch?.referer ?? null}
         initialStep={mockModal?.kind === 'batch-add' ? mockModal.step : undefined}
         initialSaveFolder={mockModal?.kind === 'batch-add' ? mockModal.saveFolder : undefined}
         initialItems={mockModal?.kind === 'batch-add' ? mockModal.items : undefined}
@@ -807,14 +926,21 @@ export function App() {
         connectionTimeoutSeconds={settingsHook.settings.connectionTimeoutSeconds}
         defaultSegmentCount={settingsHook.settings.maxConnections}
         queues={qs.queues}
-        defaultQueueId={activeView === 'queues' ? qs.activeQueueId : 'main'}
+        defaultQueueId={modalDefaultQueueId}
+        showQueueSelector={qs.queues.length > 1}
         onClose={() => {
           setIsBatchAddOpen(false);
           setManualBatchUrls([]);
           dl.clearIncomingBrowserBatch();
         }}
-        onConfirmBatch={(items, startImmediately, queueId) =>
-          dl.confirmBatchDownloads(items, startImmediately, queueId, settingsHook.settings)
+        onConfirmBatch={(items, startImmediately, queueId, referer?: string | null) =>
+          dl.confirmBatchDownloads(
+            items,
+            startImmediately,
+            queueId,
+            settingsHook.settings,
+            referer ?? dl.incomingBrowserBatch?.referer ?? null
+          )
         }
       />
 
@@ -892,7 +1018,7 @@ export function App() {
       <DiskFullModal
         isOpen={Boolean(dl.diskFullItem)}
         item={dl.diskFullItem}
-        driveLabel={mockModal?.kind === 'disk-full' ? mockModal.driveLabel : undefined}
+        driveLabel={diskFullDriveLabel}
         onClose={() => dl.setDiskFullItem(null)}
         onResume={(id) => dl.resumeOne(id)}
       />
@@ -913,12 +1039,14 @@ export function App() {
         onClose={() => {
           window.localStorage.setItem(BROWSER_SETUP_DONE_KEY, '1');
           setIsBrowserSetupOpen(false);
+          void settingsHook.refreshBrowserStatus();
         }}
       />
 
       <RefreshLinkModal
         isOpen={Boolean(dl.refreshModalItem)}
         item={dl.refreshModalItem}
+        connectionTimeoutSeconds={settingsHook.settings.connectionTimeoutSeconds}
         incomingBrowserAdd={dl.incomingBrowserForRefresh}
         onClearIncomingBrowserAdd={dl.clearIncomingBrowserForRefresh}
         initialState={
@@ -943,7 +1071,13 @@ export function App() {
             url: updatedItem.url,
             cookie: updatedItem.cookie,
             referer: updatedItem.referer,
-            status: 'downloading',
+            status: updatedItem.status ?? 'downloading',
+            totalSize: updatedItem.totalSize,
+            downloadedSize: updatedItem.downloadedSize,
+            progressPercentage: updatedItem.progressPercentage,
+            eTag: updatedItem.eTag,
+            lastModified: updatedItem.lastModified,
+            supportsRange: updatedItem.supportsRange,
           });
           showToast(`Updated address for '${updatedItem.fileName}'`);
         }}
@@ -987,7 +1121,10 @@ export function App() {
       {showUpdateNotice && updater.updateState && (
         <UpdateNotice
           state={updater.updateState}
-          onOpen={() => setActiveView('settings')}
+          onOpen={() => {
+            setSettingsScrollAnchor('updates');
+            setActiveView('settings');
+          }}
           onDismiss={updater.dismissCurrentUpdate}
         />
       )}

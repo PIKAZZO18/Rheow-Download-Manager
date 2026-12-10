@@ -137,6 +137,8 @@ export function probeDownload(params: ProbeDownloadParams): Promise<ProbeResult>
     cookie: params.cookie ?? null,
     referer: params.referer ?? null,
     timeoutSeconds: params.timeoutSeconds ?? null,
+    username: params.username ?? null,
+    password: params.password ?? null,
   });
 }
 
@@ -230,6 +232,8 @@ export function addAndStartDownload(params: AddDownloadParams): Promise<string> 
     downloadLater: params.downloadLater ?? false,
     supportsRange: params.supportsRange !== false,
     queueId: params.queueId ?? 'main',
+    username: params.username ?? null,
+    password: params.password ?? null,
   });
 }
 

@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect, useId } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useId, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, Check } from 'lucide-react';
 import { POPOVER_VARIANTS, resolveMotionTransition, springSnappy } from '../../utils/motion';
@@ -37,40 +38,104 @@ export function Select<T extends string | number = string>({
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const [menuPos, setMenuPos] = useState<{
+    left: number;
+    top: number;
+    minWidth: number;
+    placement: 'bottom' | 'top';
+  }>({
+    left: 0,
+    top: 0,
+    minWidth: 0,
+    placement: 'bottom',
+  });
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
 
   const selectedIndex = options.findIndex((o) => o.value === value);
   const current = options[selectedIndex] ?? options[0];
 
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const estimatedHeight = Math.min(220, options.length * 32 + 12);
+    const measuredRect = listboxRef.current?.getBoundingClientRect();
+    const menuHeight = measuredRect && measuredRect.height > 0 ? measuredRect.height : estimatedHeight;
+    const menuWidth = measuredRect && measuredRect.width > 0 ? measuredRect.width : rect.width;
+
+    const fitsBelow = rect.bottom + 6 + menuHeight <= window.innerHeight - 8;
+    const fitsAbove = rect.top - 6 - menuHeight >= 8;
+    const placement: 'bottom' | 'top' = !fitsBelow && fitsAbove ? 'top' : 'bottom';
+
+    const top =
+      placement === 'top'
+        ? Math.max(8, rect.top - 6 - menuHeight)
+        : Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - menuHeight - 8));
+
+    const rawLeft = align === 'right' ? rect.right - menuWidth : rect.left;
+    const left = Math.max(8, Math.min(rawLeft, window.innerWidth - menuWidth - 8));
+
+    setMenuPos({
+      left,
+      top,
+      minWidth: rect.width,
+      placement,
+    });
+  }, [align, options.length]);
+
   const openMenu = () => {
     setHighlightedIndex(selectedIndex >= 0 ? selectedIndex : 0);
+    if (typeof document !== 'undefined') {
+      const dialogHost = triggerRef.current?.closest('dialog') as HTMLElement | null;
+      setPortalTarget(dialogHost ?? document.body);
+    }
     setOpen(true);
   };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const rafId = window.requestAnimationFrame(() => updatePosition());
+    return () => window.cancelAnimationFrame(rafId);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
 
     const onPointerDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        rootRef.current &&
+        !rootRef.current.contains(target) &&
+        (!listboxRef.current || !listboxRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
     };
+    const onViewportChange = () => updatePosition();
     document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   const commitIndex = (idx: number) => {
     const opt = options[idx];
@@ -146,50 +211,61 @@ export function Select<T extends string | number = string>({
         />
       </button>
 
-      <AnimatePresence>
-        {open && !disabled && (
-          <motion.div
-            id={listboxId}
-            role="listbox"
-            aria-label={ariaLabel}
-            variants={POPOVER_VARIANTS}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            transition={resolveMotionTransition(springSnappy)}
-            style={{ transformOrigin: align === 'right' ? 'top right' : 'top left' }}
-            className={`rheow-popover-glass absolute top-[calc(100%+6px)] ${
-              align === 'right' ? 'right-0' : 'left-0'
-            } min-w-full w-max max-h-[220px] overflow-y-auto custom-scrollbar rounded-popover p-[5px] flex flex-col gap-[2px] z-50`}
-          >
-            {options.map((opt, idx) => {
-              const selected = opt.value === value;
-              const highlighted = idx === highlightedIndex;
-              return (
-                <button
-                  key={String(opt.value)}
-                  id={`${listboxId}-opt-${idx}`}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onMouseEnter={() => setHighlightedIndex(idx)}
-                  onClick={() => commitIndex(idx)}
-                  className={`w-full h-[30px] px-2.5 rounded-sm text-[12px] flex items-center justify-between gap-4 transition-colors text-left whitespace-nowrap select-none ${
-                    selected || highlighted
-                      ? 'bg-bg-hover text-text-primary font-medium'
-                      : 'text-text-primary font-normal hover:bg-bg-hover/70'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  {selected && (
-                    <Check size={12} strokeWidth={2.2} className="text-accent-text shrink-0" aria-hidden="true" />
-                  )}
-                </button>
-              );
-            })}
-          </motion.div>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && !disabled && (
+              <motion.div
+                ref={listboxRef}
+                id={listboxId}
+                role="listbox"
+                aria-label={ariaLabel}
+                variants={POPOVER_VARIANTS}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                transition={resolveMotionTransition(springSnappy)}
+                style={{
+                  position: 'fixed',
+                  left: menuPos.left,
+                  top: menuPos.top,
+                  minWidth: menuPos.minWidth,
+                  transformOrigin: `${menuPos.placement === 'top' ? 'bottom' : 'top'} ${
+                    align === 'right' ? 'right' : 'left'
+                  }`,
+                }}
+                className="rheow-popover-glass w-max max-w-[calc(100vw-16px)] max-h-[220px] overflow-y-auto custom-scrollbar rounded-popover p-[5px] flex flex-col gap-[2px] z-[60]"
+              >
+                {options.map((opt, idx) => {
+                  const selected = opt.value === value;
+                  const highlighted = idx === highlightedIndex;
+                  return (
+                    <button
+                      key={String(opt.value)}
+                      id={`${listboxId}-opt-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onMouseEnter={() => setHighlightedIndex(idx)}
+                      onClick={() => commitIndex(idx)}
+                      className={`w-full h-[30px] px-2.5 rounded-sm text-[12px] flex items-center justify-between gap-4 transition-colors text-left whitespace-nowrap select-none ${
+                        selected || highlighted
+                          ? 'bg-bg-hover text-text-primary font-medium'
+                          : 'text-text-primary font-normal hover:bg-bg-hover/70'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {selected && (
+                        <Check size={12} strokeWidth={2.2} className="text-accent-text shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          portalTarget ?? document.body
         )}
-      </AnimatePresence>
     </div>
   );
 }
