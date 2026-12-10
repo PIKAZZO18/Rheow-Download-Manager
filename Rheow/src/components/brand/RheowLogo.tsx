@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React from 'react';
 
 export type LogoVariant =
   | 'flow'
@@ -27,8 +27,8 @@ const SIZE_CLASSES: Record<LogoSize, string> = {
 
 /**
  * Official Rheow Brand Logo component.
- * `'flow'` / `'tile-dark'` render the exact 1:1 exported 3-stream flow squircle mark
- * from FigCraft Page 11 (`Rheow / Brand Logo`, node `23054`: SM 22px, MD 28px, LG 36px).
+ * `'flow'` / `'tile-dark'` render the official Midnight Dark squircle emblem
+ * from `rheow-app-tile-dark.svg` (#0a0a0a tile + Vivid Sapphire #3b82f6 & #ffffff Concurrency Chute).
  */
 export const RheowLogo: React.FC<RheowLogoProps> = ({
   variant = 'flow',
@@ -37,7 +37,6 @@ export const RheowLogo: React.FC<RheowLogoProps> = ({
   title = 'Rheow',
   ...props
 }) => {
-  const clipId = useId();
   const resolvedClass = className ?? SIZE_CLASSES[size];
 
   switch (variant) {
@@ -46,61 +45,20 @@ export const RheowLogo: React.FC<RheowLogoProps> = ({
       return (
         <svg
           xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 22 22"
-          fill="none"
+          viewBox="0 0 256 256"
           role="img"
           aria-label={title}
           className={`shrink-0 rheow-logo-tile ${resolvedClass}`}
           {...props}
         >
           <title>{title}</title>
-          <defs>
-            <clipPath id={clipId}>
-              <path d="M9.6 0L12.4 0C15.76 0 17.44 0 18.724 0.654C19.853 1.229 20.771 2.147 21.346 3.276C22 4.56 22 6.24 22 9.6L22 12.4C22 15.76 22 17.44 21.346 18.724C20.771 19.853 19.853 20.771 18.724 21.346C17.44 22 15.76 22 12.4 22L9.6 22C6.24 22 4.56 22 3.276 21.346C2.147 20.771 1.229 19.853 0.654 18.724C0 17.44 0 15.76 0 12.4L0 9.6C0 6.24 0 4.56 0.654 3.276C1.229 2.147 2.147 1.229 3.276 0.654C4.56 0 6.24 0 9.6 0Z" />
-            </clipPath>
-          </defs>
-          <g>
-            {/* Squircle surface (#1F1F24) */}
-            <path
-              d="M9.6 0L12.4 0C15.76 0 17.44 0 18.724 0.654C19.853 1.229 20.771 2.147 21.346 3.276C22 4.56 22 6.24 22 9.6L22 12.4C22 15.76 22 17.44 21.346 18.724C20.771 19.853 19.853 20.771 18.724 21.346C17.44 22 15.76 22 12.4 22L9.6 22C6.24 22 4.56 22 3.276 21.346C2.147 20.771 1.229 19.853 0.654 18.724C0 17.44 0 15.76 0 12.4L0 9.6C0 6.24 0 4.56 0.654 3.276C1.229 2.147 2.147 1.229 3.276 0.654C4.56 0 6.24 0 9.6 0Z"
-              fill="var(--tok-popover, #1F1F24)"
-            />
-            {/* Exact 3-stream flow paths from FigCraft node 23054 */}
-            <g clipPath={`url(#${clipId})`}>
-              <path
-                transform="translate(4.8 7.46)"
-                d="M0 0L3.69 0C5.76 0 6.94 2.8 9.01 2.8L12.4 2.8"
-                fill="none"
-                stroke="var(--tok-foreground, #F4F4F5)"
-                strokeWidth="2.07"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                transform="translate(4.8 11.44)"
-                d="M0 0L3.25 0C5.02 0 6.2 3.1 8.71 3.1L12.4 3.1"
-                fill="none"
-                stroke="var(--tok-primary-accent, #3B82F6)"
-                strokeWidth="2.07"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                transform="translate(4.8 15.43)"
-                d="M0 0L3.25 0"
-                fill="none"
-                stroke="var(--tok-border-input-strong, #71717A)"
-                strokeWidth="2.07"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
+          <rect width="256" height="256" rx="54" fill="#0a0a0a" />
+          <g transform="translate(18, 18) scale(0.859375)">
+            <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+              <path stroke="#3b82f6" strokeWidth="28" d="M 102 48 L 168 114" />
+              <path stroke="#ffffff" strokeWidth="28" d="M 52 98 L 126 172 A 26 26 0 0 0 144 180 L 204 180" />
+              <path stroke="#ffffff" strokeWidth="28" d="M 52 154 L 82 184" />
             </g>
-            {/* 1px inside squircle border (#34343D) */}
-            <path
-              d="M3.276 0.654C4.56 0 6.24 0 9.6 0L12.4 0C15.76 0 17.44 0 18.724 0.654C19.853 1.229 20.771 2.147 21.346 3.276C22 4.56 22 6.24 22 9.6L22 12.4C22 15.76 22 17.44 21.346 18.724C20.771 19.853 19.853 20.771 18.724 21.346C17.44 22 15.76 22 12.4 22L9.6 22C6.24 22 4.56 22 3.276 21.346C2.147 20.771 1.229 19.853 0.654 18.724C0 17.44 0 15.76 0 12.4L0 9.6C0 6.24 0 4.56 0.654 3.276C1.229 2.147 2.147 1.229 3.276 0.654ZM3.73 1.545C2.789 2.024 2.024 2.789 1.545 3.73C0.963 4.873 1 6.397 1 9.6L1 12.4C1 15.603 0.963 17.127 1.545 18.27C2.024 19.211 2.789 19.976 3.73 20.455C4.873 21.037 6.397 21 9.6 21L12.4 21C15.603 21 17.127 21.037 18.27 20.455C19.211 19.976 19.976 19.211 20.455 18.27C21.037 17.127 21 15.603 21 12.4L21 9.6C21 6.397 21.037 4.873 20.455 3.73C19.976 2.789 19.211 2.024 18.27 1.545C17.127 0.963 15.603 1 12.4 1L9.6 1C6.397 1 4.873 0.963 3.73 1.545Z"
-              fill="var(--tok-border-hover, #34343D)"
-              fillRule="evenodd"
-            />
           </g>
         </svg>
       );
