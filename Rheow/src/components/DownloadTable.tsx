@@ -35,6 +35,24 @@ const TABLE_MIN_WIDTH = 1048;
 const TABLE_GRID_COLS =
   'grid-cols-[minmax(272px,1fr)_100px_186px_96px_72px_106px_116px_76px]';
 
+const ScrollArrowIcon: React.FC<{ direction: 'up' | 'down' | 'left' | 'right' }> = ({
+  direction,
+}) => {
+  const path =
+    direction === 'up'
+      ? 'M7 4.2Q7.4 4.2 7.7 4.6L10.3 8.6Q10.6 9.2 9.9 9.2L4.1 9.2Q3.4 9.2 3.7 8.6L6.3 4.6Q6.6 4.2 7 4.2Z'
+      : direction === 'down'
+        ? 'M4.1 4.8L9.9 4.8Q10.6 4.8 10.3 5.4L7.7 9.4Q7.4 9.8 7 9.8Q6.6 9.8 6.3 9.4L3.7 5.4Q3.4 4.8 4.1 4.8Z'
+        : direction === 'left'
+          ? 'M4.2 7Q4.2 6.6 4.6 6.3L8.6 3.7Q9.2 3.4 9.2 4.1L9.2 9.9Q9.2 10.6 8.6 10.3L4.6 7.7Q4.2 7.4 4.2 7Z'
+          : 'M4.8 4.1L4.8 9.9Q4.8 10.6 5.4 10.3L9.4 7.7Q9.8 7.4 9.8 7Q9.8 6.6 9.4 6.3L5.4 3.7Q4.8 3.4 4.8 4.1Z';
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+};
+
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function formatDateAdded(raw?: string): string {
@@ -488,99 +506,199 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   const moveMenuRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hScrollRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const dragStateRef = useRef<{ startX: number; startScrollLeft: number } | null>(null);
+  const vScrollRef = useRef<HTMLDivElement>(null);
+  const hTrackRef = useRef<HTMLDivElement>(null);
+  const vTrackRef = useRef<HTMLDivElement>(null);
+  const hDragRef = useRef<{ startX: number; startScrollLeft: number } | null>(null);
+  const vDragRef = useRef<{ startY: number; startScrollTop: number } | null>(null);
 
   const [viewportWidth, setViewportWidth] = useState(0);
   const [scrollLeft, setScrollLeft] = useState(0);
-  const [isDraggingScrollbar, setIsDraggingScrollbar] = useState(false);
+  const [vMetrics, setVMetrics] = useState({ clientHeight: 0, scrollHeight: 0, scrollTop: 0 });
+  const [isDraggingH, setIsDraggingH] = useState(false);
+  const [isDraggingV, setIsDraggingV] = useState(false);
 
   const syncScrollMetrics = useCallback(() => {
     const container = containerRef.current;
     if (container) {
       setViewportWidth(Math.round(container.clientWidth));
     }
-    const scroller = hScrollRef.current;
-    if (scroller) {
-      setScrollLeft(scroller.scrollLeft);
+    const hScroller = hScrollRef.current;
+    if (hScroller) {
+      setScrollLeft(hScroller.scrollLeft);
+    }
+    const vScroller = vScrollRef.current;
+    if (vScroller) {
+      setVMetrics({
+        clientHeight: vScroller.clientHeight,
+        scrollHeight: vScroller.scrollHeight,
+        scrollTop: vScroller.scrollTop,
+      });
     }
   }, []);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    const observer = new ResizeObserver((entries) => {
-      const width = Math.round(entries[0]?.contentRect.width ?? container.clientWidth);
-      setViewportWidth(width);
-      const scroller = hScrollRef.current;
-      if (scroller) {
-        setScrollLeft(scroller.scrollLeft);
-      }
+    const observer = new ResizeObserver(() => {
+      syncScrollMetrics();
     });
     observer.observe(container);
+    const vScroller = vScrollRef.current;
+    if (vScroller) {
+      observer.observe(vScroller);
+      if (vScroller.firstElementChild) {
+        observer.observe(vScroller.firstElementChild);
+      }
+    }
     return () => observer.disconnect();
-  }, [items.length]);
+  }, [items.length, syncScrollMetrics]);
 
-  const effectiveViewportW = viewportWidth > 0 ? viewportWidth : TABLE_MIN_WIDTH;
-  const needsHorizontalScroll = viewportWidth > 0 && viewportWidth < TABLE_MIN_WIDTH;
-  const maxScrollLeft = Math.max(0, TABLE_MIN_WIDTH - effectiveViewportW);
+  const hasVerticalScroll =
+    vMetrics.clientHeight > 0 && vMetrics.scrollHeight > vMetrics.clientHeight + 1;
+  const contentViewportW = Math.max(
+    0,
+    (viewportWidth > 0 ? viewportWidth : TABLE_MIN_WIDTH) - (hasVerticalScroll ? 14 : 0)
+  );
+  const needsHorizontalScroll = viewportWidth > 0 && contentViewportW < TABLE_MIN_WIDTH;
+  const maxScrollLeft = Math.max(0, TABLE_MIN_WIDTH - contentViewportW);
   const clampedScrollLeft = Math.min(maxScrollLeft, Math.max(0, scrollLeft));
-  const thumbWidthPct = Math.min(100, Math.max(12, (effectiveViewportW / TABLE_MIN_WIDTH) * 100));
-  const thumbLeftPct =
-    maxScrollLeft > 0 ? (clampedScrollLeft / maxScrollLeft) * (100 - thumbWidthPct) : 0;
+  const hThumbWidthPct = Math.min(100, Math.max(12, (contentViewportW / TABLE_MIN_WIDTH) * 100));
+  const hThumbLeftPct =
+    maxScrollLeft > 0 ? (clampedScrollLeft / maxScrollLeft) * (100 - hThumbWidthPct) : 0;
   const showRightFade = needsHorizontalScroll && clampedScrollLeft < maxScrollLeft - 2;
 
-  const handleTrackPointerDown = useCallback(
+  const maxScrollTop = Math.max(0, vMetrics.scrollHeight - vMetrics.clientHeight);
+  const clampedScrollTop = Math.min(maxScrollTop, Math.max(0, vMetrics.scrollTop));
+  const vThumbHeightPct =
+    vMetrics.scrollHeight > 0
+      ? Math.min(100, Math.max(12, (vMetrics.clientHeight / vMetrics.scrollHeight) * 100))
+      : 100;
+  const vThumbTopPct =
+    maxScrollTop > 0 ? (clampedScrollTop / maxScrollTop) * (100 - vThumbHeightPct) : 0;
+
+  const stepHorizontal = useCallback(
+    (delta: number) => {
+      const scroller = hScrollRef.current;
+      if (!scroller || maxScrollLeft <= 0) return;
+      scroller.scrollBy({ left: delta, behavior: 'smooth' });
+    },
+    [maxScrollLeft]
+  );
+
+  const stepVertical = useCallback(
+    (delta: number) => {
+      const scroller = vScrollRef.current;
+      if (!scroller || maxScrollTop <= 0) return;
+      scroller.scrollBy({ top: delta, behavior: 'smooth' });
+    },
+    [maxScrollTop]
+  );
+
+  const handleHTrackPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const scroller = hScrollRef.current;
-      const track = trackRef.current;
+      const track = hTrackRef.current;
       if (!scroller || !track || maxScrollLeft <= 0) return;
       const rect = track.getBoundingClientRect();
-      const thumbPx = (thumbWidthPct / 100) * rect.width;
+      const thumbPx = (hThumbWidthPct / 100) * rect.width;
       const usableTrack = Math.max(1, rect.width - thumbPx);
       const clickX = e.clientX - rect.left - thumbPx / 2;
       const ratio = Math.min(1, Math.max(0, clickX / usableTrack));
       scroller.scrollLeft = ratio * maxScrollLeft;
       setScrollLeft(scroller.scrollLeft);
     },
-    [maxScrollLeft, thumbWidthPct]
+    [maxScrollLeft, hThumbWidthPct]
   );
 
-  const handleThumbPointerDown = useCallback(
+  const handleHThumbPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
       const scroller = hScrollRef.current;
       if (!scroller || maxScrollLeft <= 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);
-      dragStateRef.current = { startX: e.clientX, startScrollLeft: scroller.scrollLeft };
-      setIsDraggingScrollbar(true);
+      hDragRef.current = { startX: e.clientX, startScrollLeft: scroller.scrollLeft };
+      setIsDraggingH(true);
     },
     [maxScrollLeft]
   );
 
-  const handleThumbPointerMove = useCallback(
+  const handleHThumbPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      const drag = dragStateRef.current;
+      const drag = hDragRef.current;
       const scroller = hScrollRef.current;
-      const track = trackRef.current;
+      const track = hTrackRef.current;
       if (!drag || !scroller || !track || maxScrollLeft <= 0) return;
       const rect = track.getBoundingClientRect();
-      const thumbPx = (thumbWidthPct / 100) * rect.width;
+      const thumbPx = (hThumbWidthPct / 100) * rect.width;
       const usableTrack = Math.max(1, rect.width - thumbPx);
       const dx = e.clientX - drag.startX;
       const nextScroll = drag.startScrollLeft + (dx / usableTrack) * maxScrollLeft;
       scroller.scrollLeft = Math.min(maxScrollLeft, Math.max(0, nextScroll));
       setScrollLeft(scroller.scrollLeft);
     },
-    [maxScrollLeft, thumbWidthPct]
+    [maxScrollLeft, hThumbWidthPct]
   );
 
-  const handleThumbPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+  const handleHThumbPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    dragStateRef.current = null;
-    setIsDraggingScrollbar(false);
+    hDragRef.current = null;
+    setIsDraggingH(false);
+  }, []);
+
+  const handleVTrackPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const scroller = vScrollRef.current;
+      const track = vTrackRef.current;
+      if (!scroller || !track || maxScrollTop <= 0) return;
+      const rect = track.getBoundingClientRect();
+      const thumbPx = (vThumbHeightPct / 100) * rect.height;
+      const usableTrack = Math.max(1, rect.height - thumbPx);
+      const clickY = e.clientY - rect.top - thumbPx / 2;
+      const ratio = Math.min(1, Math.max(0, clickY / usableTrack));
+      scroller.scrollTop = ratio * maxScrollTop;
+      syncScrollMetrics();
+    },
+    [maxScrollTop, vThumbHeightPct, syncScrollMetrics]
+  );
+
+  const handleVThumbPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      const scroller = vScrollRef.current;
+      if (!scroller || maxScrollTop <= 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      vDragRef.current = { startY: e.clientY, startScrollTop: scroller.scrollTop };
+      setIsDraggingV(true);
+    },
+    [maxScrollTop]
+  );
+
+  const handleVThumbPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = vDragRef.current;
+      const scroller = vScrollRef.current;
+      const track = vTrackRef.current;
+      if (!drag || !scroller || !track || maxScrollTop <= 0) return;
+      const rect = track.getBoundingClientRect();
+      const thumbPx = (vThumbHeightPct / 100) * rect.height;
+      const usableTrack = Math.max(1, rect.height - thumbPx);
+      const dy = e.clientY - drag.startY;
+      const nextScroll = drag.startScrollTop + (dy / usableTrack) * maxScrollTop;
+      scroller.scrollTop = Math.min(maxScrollTop, Math.max(0, nextScroll));
+      syncScrollMetrics();
+    },
+    [maxScrollTop, vThumbHeightPct, syncScrollMetrics]
+  );
+
+  const handleVThumbPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    vDragRef.current = null;
+    setIsDraggingV(false);
   }, []);
 
   const updateMoveMenuPos = useCallback(() => {
@@ -772,14 +890,20 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
         {needsHorizontalScroll && (
           <div
             aria-hidden="true"
-            className="h-[10px] px-3 bg-bg-card border-t border-border-divider flex items-center shrink-0"
+            className="h-[14px] px-[2px] bg-[#1F1F24] flex items-center gap-[3px] shrink-0"
           >
-            <div className="relative w-full h-1">
+            <span className="w-[14px] h-[14px] flex items-center justify-center text-[#686873] shrink-0">
+              <ScrollArrowIcon direction="left" />
+            </span>
+            <div className="relative flex-1 h-[6px]">
               <div
-                className="absolute top-0 bottom-0 left-0 rounded-full bg-[#3F3F46]"
-                style={{ width: `${thumbWidthPct}%` }}
+                className="absolute top-0 bottom-0 left-0 rounded-full bg-[#686873]"
+                style={{ width: `${hThumbWidthPct}%` }}
               />
             </div>
+            <span className="w-[14px] h-[14px] flex items-center justify-center text-[#686873] shrink-0">
+              <ScrollArrowIcon direction="right" />
+            </span>
           </div>
         )}
       </div>
@@ -905,180 +1029,269 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
         </div>
       ) : null}
 
-      {/* Horizontally Scrollable Table Viewport (`min-w-[1048px]`) + Right-Edge Scroll Fade */}
-      <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
-        <div
-          ref={hScrollRef}
-          onScroll={syncScrollMetrics}
-          className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden flex flex-col rheow-hide-hscroll"
-        >
-          <div className="min-w-[1048px] flex-1 min-h-0 flex flex-col">
-            {!(checkedCount > 0 && bulkActions) && (
+      {/* Horizontally & Vertically Scrollable Table Area + Pinned Unified 14px Right Vertical Rail */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div className="flex-1 min-w-0 min-h-0 relative flex flex-col overflow-hidden">
+          <div
+            ref={hScrollRef}
+            onScroll={syncScrollMetrics}
+            className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden flex flex-col rheow-hide-scroll"
+          >
+            <div className="min-w-[1048px] flex-1 min-h-0 flex flex-col">
+              {!(checkedCount > 0 && bulkActions) && (
+                <div
+                  role="row"
+                  className={`h-[45px] px-3 bg-bg-canvas border-b border-border-divider grid ${TABLE_GRID_COLS} items-center gap-0 text-[12px] font-medium text-text-muted shrink-0`}
+                >
+                  <div role="columnheader" className="flex items-center gap-2 min-w-0 pr-3">
+                    {onToggleSelectAll && (
+                      <Checkbox
+                        checked={allChecked}
+                        indeterminate={someChecked}
+                        ariaLabel="Select all downloads"
+                        onChange={() => onToggleSelectAll()}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleSortClick('name')}
+                      className="truncate hover:text-text-primary transition-colors text-left"
+                    >
+                      Name &amp; Origin
+                    </button>
+                  </div>
+
+                  <div role="columnheader" className="flex items-center gap-2 truncate pr-2">
+                    <Tag size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                    <span>Category</span>
+                  </div>
+
+                  <div role="columnheader" className="pr-5">
+                    <button
+                      type="button"
+                      onClick={() => handleSortClick('size')}
+                      className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+                    >
+                      <HardDrive size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                      <span>Size &amp; Progress</span>
+                    </button>
+                  </div>
+
+                  <div role="columnheader" className="flex justify-end pr-4">
+                    <button
+                      type="button"
+                      onClick={() => handleSortClick('speed')}
+                      className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
+                    >
+                      <Gauge size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                      <span>Speed</span>
+                    </button>
+                  </div>
+
+                  <div role="columnheader" className="flex justify-end pr-4">
+                    <button
+                      type="button"
+                      onClick={() => handleSortClick('timeLeft')}
+                      className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
+                    >
+                      <Clock size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                      <span>ETA</span>
+                    </button>
+                  </div>
+
+                  <div role="columnheader">
+                    <button
+                      type="button"
+                      onClick={() => handleSortClick('status')}
+                      className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+                    >
+                      <CircleDot size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                      <span>Status</span>
+                    </button>
+                  </div>
+
+                  <div role="columnheader" className="pr-3">
+                    <button
+                      type="button"
+                      onClick={() => handleSortClick('createdAt')}
+                      className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+                    >
+                      <Calendar size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                      <span>Date Added</span>
+                    </button>
+                  </div>
+
+                  <div role="columnheader" className="text-right">
+                    Actions
+                  </div>
+                </div>
+              )}
+
+              {/* Table Rows (native scrollbar hidden; driven by unified 14px pinned right rail) */}
               <div
-                role="row"
-                className={`h-[45px] px-3 bg-bg-canvas border-b border-border-divider grid ${TABLE_GRID_COLS} items-center gap-0 text-[12px] font-medium text-text-muted shrink-0`}
+                ref={vScrollRef}
+                role="rowgroup"
+                className="flex-1 min-h-0 overflow-y-auto rheow-hide-scroll"
+                onScroll={() => {
+                  syncScrollMetrics();
+                  if (userContextMenu) handleCloseContextMenu();
+                }}
               >
-                <div role="columnheader" className="flex items-center gap-2 min-w-0 pr-3">
-                  {onToggleSelectAll && (
-                    <Checkbox
-                      checked={allChecked}
-                      indeterminate={someChecked}
-                      ariaLabel="Select all downloads"
-                      onChange={() => onToggleSelectAll()}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleSortClick('name')}
-                    className="truncate hover:text-text-primary transition-colors text-left"
-                  >
-                    Name &amp; Origin
-                  </button>
-                </div>
+                <div>
+                  {sortedItems.map((item) => {
+                    const isChecked = selectedIds?.has(item.id) ?? false;
+                    const isSelected = selectedId === item.id || isChecked;
+                    const isContextTarget = activeContextMenu?.item.id === item.id;
 
-                <div role="columnheader" className="flex items-center gap-2 truncate pr-2">
-                  <Tag size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-                  <span>Category</span>
-                </div>
-
-                <div role="columnheader" className="pr-5">
-                  <button
-                    type="button"
-                    onClick={() => handleSortClick('size')}
-                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
-                  >
-                    <HardDrive size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-                    <span>Size &amp; Progress</span>
-                  </button>
-                </div>
-
-                <div role="columnheader" className="flex justify-end pr-4">
-                  <button
-                    type="button"
-                    onClick={() => handleSortClick('speed')}
-                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
-                  >
-                    <Gauge size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-                    <span>Speed</span>
-                  </button>
-                </div>
-
-                <div role="columnheader" className="flex justify-end pr-4">
-                  <button
-                    type="button"
-                    onClick={() => handleSortClick('timeLeft')}
-                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
-                  >
-                    <Clock size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-                    <span>ETA</span>
-                  </button>
-                </div>
-
-                <div role="columnheader">
-                  <button
-                    type="button"
-                    onClick={() => handleSortClick('status')}
-                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
-                  >
-                    <CircleDot size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-                    <span>Status</span>
-                  </button>
-                </div>
-
-                <div role="columnheader" className="pr-3">
-                  <button
-                    type="button"
-                    onClick={() => handleSortClick('createdAt')}
-                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
-                  >
-                    <Calendar size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-                    <span>Date Added</span>
-                  </button>
-                </div>
-
-                <div role="columnheader" className="text-right">
-                  Actions
+                    return (
+                      <DownloadTableRow
+                        key={item.id}
+                        item={item}
+                        queueIndex={queueIndexById.get(item.id) ?? 0}
+                        isChecked={isChecked}
+                        isSelected={isSelected}
+                        isContextTarget={isContextTarget}
+                        showCheckbox={Boolean(onToggleSelect)}
+                        onSelectItem={onSelectItem}
+                        onOpenFile={onOpenFile}
+                        onToggleSelect={onToggleSelect}
+                        onPauseToggle={onPauseToggle}
+                        onOpenFolder={onOpenFolder}
+                        onRefreshLink={onRefreshLink}
+                        onOpenContextMenu={handleOpenContextMenu}
+                      />
+                    );
+                  })}
                 </div>
               </div>
-            )}
-
-            {/* Table Rows */}
-            <div
-              role="rowgroup"
-              className="flex-1 min-h-0 overflow-y-auto custom-scrollbar"
-              onScroll={() => {
-                if (userContextMenu) handleCloseContextMenu();
-              }}
-            >
-              {sortedItems.map((item) => {
-                const isChecked = selectedIds?.has(item.id) ?? false;
-                const isSelected = selectedId === item.id || isChecked;
-                const isContextTarget = activeContextMenu?.item.id === item.id;
-
-                return (
-                  <DownloadTableRow
-                    key={item.id}
-                    item={item}
-                    queueIndex={queueIndexById.get(item.id) ?? 0}
-                    isChecked={isChecked}
-                    isSelected={isSelected}
-                    isContextTarget={isContextTarget}
-                    showCheckbox={Boolean(onToggleSelect)}
-                    onSelectItem={onSelectItem}
-                    onOpenFile={onOpenFile}
-                    onToggleSelect={onToggleSelect}
-                    onPauseToggle={onPauseToggle}
-                    onOpenFolder={onOpenFolder}
-                    onRefreshLink={onRefreshLink}
-                    onOpenContextMenu={handleOpenContextMenu}
-                  />
-                );
-              })}
             </div>
           </div>
+
+          {/* Apple-style subtle right-edge scroll fade when horizontal overflow remains */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-0 right-0 bottom-0 w-8 transition-opacity duration-150 ${
+              showRightFade ? 'opacity-100' : 'opacity-0'
+            }`}
+            style={{
+              background:
+                'linear-gradient(to right, rgba(20, 20, 22, 0), rgba(20, 20, 22, 0.94))',
+            }}
+          />
         </div>
 
-        {/* Apple-style subtle right-edge scroll fade when horizontal overflow remains */}
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute top-0 right-0 bottom-0 w-8 transition-opacity duration-150 ${
-            showRightFade ? 'opacity-100' : 'opacity-0'
-          }`}
-          style={{
-            background: 'linear-gradient(to right, rgba(20, 20, 22, 0), rgba(20, 20, 22, 0.9))',
-          }}
-        />
+        {/* Unified 14px Vertical Scrollbar Rail (matches FigCraft v2 & reference) */}
+        {hasVerticalScroll && (
+          <div
+            role="scrollbar"
+            aria-label="Scroll download table vertically"
+            aria-orientation="vertical"
+            aria-valuemin={0}
+            aria-valuemax={maxScrollTop}
+            aria-valuenow={Math.round(clampedScrollTop)}
+            className={`w-[14px] bg-[#1F1F24] flex flex-col items-center py-[2px] gap-[3px] shrink-0 ${
+              needsHorizontalScroll ? 'rounded-t-[4px]' : 'rounded-[4px]'
+            } ${!(checkedCount > 0 && bulkActions) ? 'mt-[45px]' : ''}`}
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Scroll up"
+              onClick={() => stepVertical(-114)}
+              className="w-[14px] h-[14px] flex items-center justify-center text-[#686873] hover:text-[#A1A1AA] transition-colors shrink-0"
+            >
+              <ScrollArrowIcon direction="up" />
+            </button>
+            <div
+              ref={vTrackRef}
+              onPointerDown={handleVTrackPointerDown}
+              className="relative flex-1 w-[6px] cursor-pointer"
+            >
+              <div
+                onPointerDown={handleVThumbPointerDown}
+                onPointerMove={handleVThumbPointerMove}
+                onPointerUp={handleVThumbPointerUp}
+                onPointerCancel={handleVThumbPointerUp}
+                className={`absolute left-0 right-0 rounded-full transition-colors duration-100 ${
+                  isDraggingV ? 'bg-[#A1A1AA]' : 'bg-[#686873] hover:bg-[#8B8B94]'
+                }`}
+                style={{
+                  height: `${vThumbHeightPct}%`,
+                  top: `${vThumbTopPct}%`,
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Scroll down"
+              onClick={() => stepVertical(114)}
+              className="w-[14px] h-[14px] flex items-center justify-center text-[#686873] hover:text-[#A1A1AA] transition-colors shrink-0"
+            >
+              <ScrollArrowIcon direction="down" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Bottom-Anchored Interactive Horizontal Scrollbar (`< 1048px`) */}
+      {/* Bottom-Anchored Unified 14px Horizontal Scrollbar + Seamless 14x14 L-Corner */}
       {needsHorizontalScroll && (
-        <div
-          role="scrollbar"
-          aria-label="Scroll download table horizontally"
-          aria-orientation="horizontal"
-          aria-valuemin={0}
-          aria-valuemax={maxScrollLeft}
-          aria-valuenow={Math.round(clampedScrollLeft)}
-          onPointerDown={handleTrackPointerDown}
-          className="h-[10px] px-3 bg-bg-card border-t border-border-divider flex items-center shrink-0 cursor-pointer"
-        >
-          <div ref={trackRef} className="relative w-full h-1">
+        <div className="h-[14px] flex items-center shrink-0">
+          <div
+            role="scrollbar"
+            aria-label="Scroll download table horizontally"
+            aria-orientation="horizontal"
+            aria-valuemin={0}
+            aria-valuemax={maxScrollLeft}
+            aria-valuenow={Math.round(clampedScrollLeft)}
+            className={`flex-1 h-[14px] px-[2px] bg-[#1F1F24] flex items-center gap-[3px] ${
+              hasVerticalScroll ? 'rounded-bl-[8px]' : 'rounded-b-[8px]'
+            }`}
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Scroll left"
+              onClick={() => stepHorizontal(-120)}
+              className="w-[14px] h-[14px] flex items-center justify-center text-[#686873] hover:text-[#A1A1AA] transition-colors shrink-0"
+            >
+              <ScrollArrowIcon direction="left" />
+            </button>
             <div
-              onPointerDown={handleThumbPointerDown}
-              onPointerMove={handleThumbPointerMove}
-              onPointerUp={handleThumbPointerUp}
-              onPointerCancel={handleThumbPointerUp}
-              className={`absolute top-0 bottom-0 rounded-full transition-colors duration-100 ${
-                isDraggingScrollbar
-                  ? 'bg-[#686873]'
-                  : 'bg-[#3F3F46] hover:bg-[#52525B]'
-              }`}
-              style={{
-                width: `${thumbWidthPct}%`,
-                left: `${thumbLeftPct}%`,
-              }}
-            />
+              ref={hTrackRef}
+              onPointerDown={handleHTrackPointerDown}
+              className="relative flex-1 h-[6px] cursor-pointer"
+            >
+              <div
+                onPointerDown={handleHThumbPointerDown}
+                onPointerMove={handleHThumbPointerMove}
+                onPointerUp={handleHThumbPointerUp}
+                onPointerCancel={handleHThumbPointerUp}
+                className={`absolute top-0 bottom-0 rounded-full transition-colors duration-100 ${
+                  isDraggingH ? 'bg-[#A1A1AA]' : 'bg-[#686873] hover:bg-[#8B8B94]'
+                }`}
+                style={{
+                  width: `${hThumbWidthPct}%`,
+                  left: `${hThumbLeftPct}%`,
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Scroll right"
+              onClick={() => stepHorizontal(120)}
+              className="w-[14px] h-[14px] flex items-center justify-center text-[#686873] hover:text-[#A1A1AA] transition-colors shrink-0"
+            >
+              <ScrollArrowIcon direction="right" />
+            </button>
           </div>
+          {hasVerticalScroll && (
+            <div
+              aria-hidden="true"
+              className="w-[14px] h-[14px] bg-[#1F1F24] rounded-br-[8px] shrink-0"
+            />
+          )}
         </div>
       )}
 

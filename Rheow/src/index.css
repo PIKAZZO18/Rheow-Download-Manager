@@ -29,8 +29,6 @@
 :root {
   color-scheme: dark;
   accent-color: var(--tok-primary-accent);
-  scrollbar-color: var(--tok-border-control) var(--tok-background);
-  scrollbar-width: thin;
 }
 
 @layer base {
@@ -253,59 +251,111 @@ html:has(dialog:modal) {
   }
 }
 
-/* Custom dark scrollbars (with scoped WebKit fallback for older engines) */
-.custom-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: var(--tok-border-control) transparent;
-}
-
-@supports not (scrollbar-color: auto) {
-  .custom-scrollbar::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  .custom-scrollbar::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: var(--tok-border-control);
-    border-radius: var(--tok-radius-full);
-  }
-  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: var(--tok-border-input-strong);
-  }
-}
-
-/* Sleek 4px Apple-style overlay scrollbar without OS arrow buttons */
-.rheow-thin-scroll {
-  scrollbar-width: auto;
-}
+/* ==========================================================================
+   Unified Mintify Bites Dark Scrollbar (14px #1F1F24 rail, 6px #686873 pill,
+   rounded triangular stepper arrows, seamless 8px L-corner junction)
+   Note: intentionally omits `scrollbar-width`/`scrollbar-color` so WebView2
+   (Chromium) honors all ::-webkit-scrollbar pseudo-elements consistently.
+   ========================================================================== */
+.custom-scrollbar::-webkit-scrollbar,
 .rheow-thin-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 14px;
+  height: 14px;
 }
+
+.custom-scrollbar::-webkit-scrollbar-track,
+.rheow-thin-scroll::-webkit-scrollbar-track {
+  background: #1f1f24;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb,
+.rheow-thin-scroll::-webkit-scrollbar-thumb {
+  background-color: #686873;
+  border-radius: 9999px;
+  border: 4px solid #1f1f24;
+  min-height: 32px;
+  min-width: 32px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover,
+.rheow-thin-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #8b8b94;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:active,
+.rheow-thin-scroll::-webkit-scrollbar-thumb:active {
+  background-color: #a1a1aa;
+}
+
+.custom-scrollbar::-webkit-scrollbar-corner,
+.rheow-thin-scroll::-webkit-scrollbar-corner {
+  background: #1f1f24;
+  border-bottom-right-radius: 8px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-button,
 .rheow-thin-scroll::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
-.rheow-thin-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.rheow-thin-scroll::-webkit-scrollbar-thumb {
-  background: #3f3f46;
-  border-radius: 9999px;
-}
-.rheow-thin-scroll::-webkit-scrollbar-thumb:hover {
-  background: #52525b;
+
+.custom-scrollbar::-webkit-scrollbar-button:single-button,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button {
+  display: block;
+  width: 14px;
+  height: 14px;
+  background-color: #1f1f24;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 14px 14px;
 }
 
-/* Hide native horizontal scrollbar when paired with custom bottom-anchored scrollbar */
-.rheow-hide-hscroll {
+.custom-scrollbar::-webkit-scrollbar-button:single-button:vertical:decrement,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:vertical:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M7 4.2Q7.4 4.2 7.7 4.6L10.3 8.6Q10.6 9.2 9.9 9.2L4.1 9.2Q3.4 9.2 3.7 8.6L6.3 4.6Q6.6 4.2 7 4.2Z' fill='%23686873'/%3E%3C/svg%3E");
+}
+.custom-scrollbar::-webkit-scrollbar-button:single-button:vertical:decrement:hover,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:vertical:decrement:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M7 4.2Q7.4 4.2 7.7 4.6L10.3 8.6Q10.6 9.2 9.9 9.2L4.1 9.2Q3.4 9.2 3.7 8.6L6.3 4.6Q6.6 4.2 7 4.2Z' fill='%23a1a1aa'/%3E%3C/svg%3E");
+}
+
+.custom-scrollbar::-webkit-scrollbar-button:single-button:vertical:increment,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:vertical:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M4.1 4.8L9.9 4.8Q10.6 4.8 10.3 5.4L7.7 9.4Q7.4 9.8 7 9.8Q6.6 9.8 6.3 9.4L3.7 5.4Q3.4 4.8 4.1 4.8Z' fill='%23686873'/%3E%3C/svg%3E");
+}
+.custom-scrollbar::-webkit-scrollbar-button:single-button:vertical:increment:hover,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:vertical:increment:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M4.1 4.8L9.9 4.8Q10.6 4.8 10.3 5.4L7.7 9.4Q7.4 9.8 7 9.8Q6.6 9.8 6.3 9.4L3.7 5.4Q3.4 4.8 4.1 4.8Z' fill='%23a1a1aa'/%3E%3C/svg%3E");
+}
+
+.custom-scrollbar::-webkit-scrollbar-button:single-button:horizontal:decrement,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:horizontal:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M4.2 7Q4.2 6.6 4.6 6.3L8.6 3.7Q9.2 3.4 9.2 4.1L9.2 9.9Q9.2 10.6 8.6 10.3L4.6 7.7Q4.2 7.4 4.2 7Z' fill='%23686873'/%3E%3C/svg%3E");
+}
+.custom-scrollbar::-webkit-scrollbar-button:single-button:horizontal:decrement:hover,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:horizontal:decrement:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M4.2 7Q4.2 6.6 4.6 6.3L8.6 3.7Q9.2 3.4 9.2 4.1L9.2 9.9Q9.2 10.6 8.6 10.3L4.6 7.7Q4.2 7.4 4.2 7Z' fill='%23a1a1aa'/%3E%3C/svg%3E");
+}
+
+.custom-scrollbar::-webkit-scrollbar-button:single-button:horizontal:increment,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:horizontal:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M4.8 4.1L4.8 9.9Q4.8 10.6 5.4 10.3L9.4 7.7Q9.8 7.4 9.8 7Q9.8 6.6 9.4 6.3L5.4 3.7Q4.8 3.4 4.8 4.1Z' fill='%23686873'/%3E%3C/svg%3E");
+}
+.custom-scrollbar::-webkit-scrollbar-button:single-button:horizontal:increment:hover,
+.rheow-thin-scroll::-webkit-scrollbar-button:single-button:horizontal:increment:hover {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M4.8 4.1L4.8 9.9Q4.8 10.6 5.4 10.3L9.4 7.7Q9.8 7.4 9.8 7Q9.8 6.6 9.4 6.3L5.4 3.7Q4.8 3.4 4.8 4.1Z' fill='%23a1a1aa'/%3E%3C/svg%3E");
+}
+
+/* Hide native scrollbars inside containers paired with custom pinned rails */
+.rheow-hide-hscroll,
+.rheow-hide-scroll {
   scrollbar-width: none;
 }
-.rheow-hide-hscroll::-webkit-scrollbar {
+.rheow-hide-hscroll::-webkit-scrollbar,
+.rheow-hide-scroll::-webkit-scrollbar {
   display: none;
+  width: 0;
   height: 0;
 }
 
