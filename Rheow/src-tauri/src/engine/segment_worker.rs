@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use super::limiter::TokenBucketLimiter;
+use super::net::{send_with_safe_redirects, SafeRequestOptions};
 
 #[derive(Clone)]
 pub struct SegmentConfig {
@@ -176,61 +177,76 @@ async fn run_segment_once(
     if let Ok(val) = HeaderValue::from_str(&range_str) {
         headers.insert(RANGE, val);
     }
-
-    if let Some(c) = cookie {
-        if let Ok(val) = HeaderValue::from_str(c) {
-            headers.insert("Cookie", val);
-        }
-    }
-    if let Some(r) = referer {
-        if let Ok(val) = HeaderValue::from_str(r) {
-            headers.insert("Referer", val);
-        }
-    }
     if let Some(e) = etag {
         if let Ok(val) = HeaderValue::from_str(e) {
             headers.insert("If-Range", val);
         }
     }
 
-    let mut req = client.get(url).headers(headers);
-    if let Some(u) = auth_username.map(str::trim).filter(|u| !u.is_empty()) {
-        req = req.basic_auth(u, auth_password);
-    }
+    let req_opts = SafeRequestOptions {
+        method: reqwest::Method::GET,
+        headers: &headers,
+        cookie,
+        referer,
+        auth_username,
+        auth_password,
+        max_redirects: 10,
+        enforce_same_host: None,
+        block_non_public_initial: false,
+    };
 
-    let resp = req.send().await.map_err(|e| {
-        WorkerFailure::retryable(format!("Segment {} request failed: {}", config.index, e))
-    })?;
+    let resp = send_with_safe_redirects(client, url, &req_opts)
+        .await
+        .map_err(|e| {
+            if e.is_policy() {
+                WorkerFailure::fatal(format!(
+                    "Segment {} blocked by redirect policy: {}",
+                    config.index, e
+                ))
+            } else {
+                WorkerFailure::retryable(format!("Segment {} request failed: {}", config.index, e))
+            }
+        })?;
 
     let expected_len = config.end_offset.saturating_sub(current) + 1;
 
     if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-        // Verify the server honoured the exact offset we asked for. Some CDNs
-        // silently clamp or reorder ranges; writing that data would corrupt the
-        // output file.
-        if let Some(range_header) = resp.headers().get(CONTENT_RANGE) {
-            if let Ok(range) = range_header.to_str() {
-                let start = range
-                    .strip_prefix("bytes ")
-                    .and_then(|r| r.split('-').next())
-                    .and_then(|s| s.trim().parse::<u64>().ok());
-                if let Some(server_start) = start {
-                    if server_start != current {
-                        return Err(WorkerFailure::fatal(format!(
-                            "Segment {} requested offset {} but server returned offset {}",
-                            config.index, current, server_start
-                        )));
-                    }
-                }
-            }
+        // Strictly verify the server honoured the exact offset we asked for.
+        // Missing, malformed, or mismatched Content-Range headers must be
+        // rejected so misaligned bytes are never written to disk.
+        let range_str = resp
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| {
+                WorkerFailure::fatal(format!(
+                    "Segment {} received HTTP 206 without a valid Content-Range header",
+                    config.index
+                ))
+            })?;
+
+        let server_start = parse_content_range_start(range_str).ok_or_else(|| {
+            WorkerFailure::fatal(format!(
+                "Segment {} received malformed Content-Range header: '{}'",
+                config.index, range_str
+            ))
+        })?;
+
+        if server_start != current {
+            return Err(WorkerFailure::fatal(format!(
+                "Segment {} requested offset {} but server returned offset {}",
+                config.index, current, server_start
+            )));
         }
     } else if resp.status().is_success() {
-        // Some servers ignore Range and reply 200 with the whole file. That is
-        // only safe if the body is exactly the byte span we requested.
-        if resp.content_length() != Some(expected_len) {
+        // HTTP 200/2xx always starts from byte 0. Never accept it when
+        // writing to a non-zero offset, and require exact length match.
+        if current != 0 || resp.content_length() != Some(expected_len) {
             return Err(WorkerFailure::fatal(format!(
-                "Segment {} was ignored by the server (HTTP 200 without a matching range); refusing to write misaligned data",
-                config.index
+                "Segment {} was ignored by the server (HTTP {} at offset {} without a matching range); refusing to write misaligned data",
+                config.index,
+                resp.status(),
+                current
             )));
         }
     } else {
@@ -346,4 +362,39 @@ async fn run_segment_once(
     })?;
 
     Ok(())
+}
+
+/// Parses a `Content-Range` header of the form `bytes <start>-<end>/<total>`
+/// (case-insensitive unit, `*` allowed for total) and returns `<start>` if
+/// `<start> <= <end>`.
+fn parse_content_range_start(header_value: &str) -> Option<u64> {
+    let trimmed = header_value.trim();
+    if trimmed.len() < 6 || !trimmed[..6].eq_ignore_ascii_case("bytes ") {
+        return None;
+    }
+    let range_spec = trimmed[6..].trim();
+    let (span, _total) = range_spec.split_once('/')?;
+    let (start_str, end_str) = span.split_once('-')?;
+    let start = start_str.trim().parse::<u64>().ok()?;
+    let end = end_str.trim().parse::<u64>().ok()?;
+    if start > end {
+        return None;
+    }
+    Some(start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_content_range_start_case_insensitively_and_rejects_malformed() {
+        assert_eq!(parse_content_range_start("bytes 500-999/1000"), Some(500));
+        assert_eq!(parse_content_range_start("Bytes 0-1023/*"), Some(0));
+        assert_eq!(parse_content_range_start("BYTES 128-255/1024"), Some(128));
+        assert_eq!(parse_content_range_start("bytes */1000"), None);
+        assert_eq!(parse_content_range_start("bytes 500-400/1000"), None);
+        assert_eq!(parse_content_range_start("items 0-10/20"), None);
+        assert_eq!(parse_content_range_start(""), None);
+    }
 }

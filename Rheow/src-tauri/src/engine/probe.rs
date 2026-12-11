@@ -1,3 +1,5 @@
+use crate::engine::net::{send_with_safe_redirects, SafeRequestOptions};
+use crate::engine::prealloc::sanitize_filename_component;
 use reqwest::header::{
     HeaderMap, HeaderValue, ACCEPT, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH,
     CONTENT_RANGE, RANGE,
@@ -38,23 +40,12 @@ pub async fn probe_url_with_timeout(
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Rheow/1.0")
         .connect_timeout(timeout)
         .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
 
-    let mut headers = HeaderMap::new();
-    headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
-    if let Some(c) = cookie {
-        if let Ok(val) = HeaderValue::from_str(c) {
-            headers.insert("Cookie", val);
-        }
-    }
-    if let Some(r) = referer {
-        if let Ok(val) = HeaderValue::from_str(r) {
-            headers.insert("Referer", val);
-        }
-    }
-
-    let auth_user = username.map(str::trim).filter(|u| !u.is_empty());
+    let mut base_headers = HeaderMap::new();
+    base_headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
 
     let mut total_size: i64 = -1;
     let mut supports_range = false;
@@ -65,13 +56,21 @@ pub async fn probe_url_with_timeout(
     let mut get_succeeded = false;
     let mut last_error: Option<String> = None;
 
-    // 1. Try HEAD request
-    let mut head_req = client.head(url).headers(headers.clone());
-    if let Some(u) = auth_user {
-        head_req = head_req.basic_auth(u, password);
-    }
+    // 1. Try HEAD request with safe redirect policy (strips credentials/referer
+    //    across origins, blocks HTTPS->HTTP downgrade & public->private SSRF).
+    let head_opts = SafeRequestOptions {
+        method: reqwest::Method::HEAD,
+        headers: &base_headers,
+        cookie,
+        referer,
+        auth_username: username,
+        auth_password: password,
+        max_redirects: 10,
+        enforce_same_host: None,
+        block_non_public_initial: false,
+    };
 
-    match head_req.send().await {
+    match send_with_safe_redirects(&client, url, &head_opts).await {
         Ok(resp) => {
             let status = resp.status();
             if status.is_success() {
@@ -106,6 +105,9 @@ pub async fn probe_url_with_timeout(
             }
         }
         Err(err) => {
+            if err.is_policy() {
+                return Err(err.to_string());
+            }
             last_error = Some(format!("Request failed: {}", err));
         }
     }
@@ -113,15 +115,22 @@ pub async fn probe_url_with_timeout(
     // 2. Fallback to GET Range: bytes=0-0. Also used when HEAD did not
     // advertise range support, because many servers only reveal it on GET.
     if !head_succeeded || total_size <= 0 || !supports_range {
-        let mut range_headers = headers.clone();
+        let mut range_headers = base_headers.clone();
         range_headers.insert(RANGE, HeaderValue::from_static("bytes=0-0"));
 
-        let mut get_req = client.get(url).headers(range_headers);
-        if let Some(u) = auth_user {
-            get_req = get_req.basic_auth(u, password);
-        }
+        let get_opts = SafeRequestOptions {
+            method: reqwest::Method::GET,
+            headers: &range_headers,
+            cookie,
+            referer,
+            auth_username: username,
+            auth_password: password,
+            max_redirects: 10,
+            enforce_same_host: None,
+            block_non_public_initial: false,
+        };
 
-        match get_req.send().await {
+        match send_with_safe_redirects(&client, url, &get_opts).await {
             Ok(resp) => {
                 let status = resp.status();
                 if status == reqwest::StatusCode::PARTIAL_CONTENT {
@@ -184,6 +193,9 @@ pub async fn probe_url_with_timeout(
                 }
             }
             Err(err) => {
+                if err.is_policy() {
+                    return Err(err.to_string());
+                }
                 if !head_succeeded {
                     last_error = Some(format!("Request failed: {}", err));
                 }
@@ -210,25 +222,58 @@ pub async fn probe_url_with_timeout(
     })
 }
 
-fn extract_filename_from_cd(cd: &str) -> Option<String> {
-    for part in cd.split(';') {
-        let trimmed = part.trim();
-        if trimmed.starts_with("filename*=") {
-            if let Some(val) = trimmed.strip_prefix("filename*=") {
-                let clean = val.trim_matches('"').trim_matches('\'');
-                let parts: Vec<&str> = clean.split("''").collect();
-                if let Some(last) = parts.last() {
-                    return Some(sanitize_filename(last));
-                }
-            }
-        } else if trimmed.starts_with("filename=") {
-            if let Some(val) = trimmed.strip_prefix("filename=") {
-                let clean = val.trim_matches('"').trim_matches('\'');
-                return Some(sanitize_filename(clean));
+fn percent_decode_utf8(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
             }
         }
+        out.push(bytes[i]);
+        i += 1;
     }
-    None
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn non_empty_sanitized_cd_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return None;
+    }
+    let decoded = percent_decode_utf8(trimmed);
+    let safe = sanitize_filename_component(&decoded);
+    if safe == "download.bin" && !decoded.eq_ignore_ascii_case("download.bin") {
+        None
+    } else {
+        Some(safe)
+    }
+}
+
+fn extract_filename_from_cd(cd: &str) -> Option<String> {
+    let mut fallback: Option<String> = None;
+    for part in cd.split(';') {
+        let trimmed = part.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("filename*=") {
+            let val = &trimmed["filename*=".len()..];
+            let clean = val.trim().trim_matches('"').trim_matches('\'');
+            let target = clean.rsplit("''").next().unwrap_or(clean);
+            if let Some(name) = non_empty_sanitized_cd_name(target) {
+                return Some(name);
+            }
+        } else if lower.starts_with("filename=") && fallback.is_none() {
+            let val = &trimmed["filename=".len()..];
+            fallback = non_empty_sanitized_cd_name(val);
+        }
+    }
+    fallback
 }
 
 fn extract_filename_from_url(url_str: &str) -> String {
@@ -236,7 +281,8 @@ fn extract_filename_from_url(url_str: &str) -> String {
         if let Some(segments) = parsed.path_segments() {
             if let Some(last) = segments.last() {
                 if !last.is_empty() {
-                    return sanitize_filename(last);
+                    let decoded = percent_decode_utf8(last);
+                    return sanitize_filename_component(&decoded);
                 }
             }
         }
@@ -265,6 +311,27 @@ pub fn determine_category(filename: &str) -> String {
     }
 }
 
-fn sanitize_filename(name: &str) -> String {
-    name.replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_")
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_disposition_rejects_empty_and_traversal_and_decodes_rfc5987() {
+        assert_eq!(
+            extract_filename_from_cd(r#"attachment; filename="""#),
+            None
+        );
+        assert_eq!(
+            extract_filename_from_cd(r#"attachment; filename="..""#),
+            None
+        );
+        assert_eq!(
+            extract_filename_from_cd(r#"attachment; FILENAME="report.pdf""#),
+            Some("report.pdf".to_string())
+        );
+        assert_eq!(
+            extract_filename_from_cd(r#"attachment; filename*=UTF-8''..%5C..%5Cevil.exe"#),
+            Some("evil.exe".to_string())
+        );
+    }
 }

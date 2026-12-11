@@ -15,7 +15,11 @@ import {
 import { nativeBridge } from '../lib/native-bridge';
 import type { BatchDownloadItem, DownloadCategory } from '../types/download';
 import { normalizeDownloadCategory } from '../types/download';
-import { resolveCategoryPathPreview, type QueueRecord } from '../types/settings';
+import {
+  resolveCategoryPathPreview,
+  sanitizeDownloadFilename,
+  type QueueRecord,
+} from '../types/settings';
 import { formatBytes, truncateFileName } from '../utils/format';
 import { Button } from './ui/Button';
 import { Checkbox } from './ui/Checkbox';
@@ -84,7 +88,7 @@ function filenameFromUrl(url: string): string {
   try {
     const u = new URL(url);
     const seg = u.pathname.split('/').filter(Boolean).pop();
-    if (seg) return decodeURIComponent(seg);
+    if (seg) return sanitizeDownloadFilename(decodeURIComponent(seg));
   } catch {
     // Ignore invalid URL
   }
@@ -177,14 +181,15 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
   const detectedUrls = parseUrls(rawText);
 
   const buildPath = (cat: DownloadCategory, name: string, baseOverride?: string) => {
+    const safeName = sanitizeDownloadFilename(name);
     const base = baseOverride !== undefined ? baseOverride : customBasePathRef.current;
     if (base) {
-      return `${base.replace(/[\\/]+$/, '')}\\${name}`;
+      return `${base.replace(/[\\/]+$/, '')}\\${safeName}`;
     }
     return resolveCategoryPathPreview(
       defaultDownloadPath || 'C:\\Users\\USER\\Downloads\\Rheow',
       cat,
-      name,
+      safeName,
       categorySubfolders
     );
   };
@@ -251,7 +256,7 @@ const BatchAddModalInner: React.FC<BatchAddModalInnerProps> = ({
             timeoutSeconds: connectionTimeoutSeconds,
           });
           if (probeSessionRef.current !== sessionId) return;
-          const resolvedName = res.filename || entry.filename;
+          const resolvedName = sanitizeDownloadFilename(res.filename || entry.filename);
           const cat = normalizeDownloadCategory(res.category || entry.category);
           setItems((prev) =>
             prev.map((it) =>

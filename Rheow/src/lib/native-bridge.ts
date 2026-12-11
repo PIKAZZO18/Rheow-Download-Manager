@@ -69,7 +69,7 @@ export type RheowEventName = keyof RheowEventMap;
  */
 export function isTauriRuntime(): boolean {
   if (typeof window === 'undefined') return false;
-  if (getMockScenario() !== null) return false;
+  if (import.meta.env.DEV && getMockScenario() !== null) return false;
   return '__TAURI_INTERNALS__' in window;
 }
 

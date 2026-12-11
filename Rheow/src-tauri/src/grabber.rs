@@ -1,12 +1,20 @@
+use crate::engine::net::{
+    is_same_origin_url, send_with_safe_redirects, url_has_non_public_literal,
+    url_resolves_to_non_public_ip, SafeRequestOptions,
+};
+use crate::engine::prealloc::sanitize_filename_component;
+use futures_util::StreamExt;
+use reqwest::header::HeaderMap;
 use serde::Serialize;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 const MAX_PAGES: usize = 150;
 const MAX_ASSETS: usize = 500;
+const MAX_HTML_BYTES: usize = 5 * 1024 * 1024;
 const REQUEST_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Debug, Clone, Serialize)]
@@ -34,7 +42,7 @@ pub struct GrabberProgressPayload {
 }
 
 pub struct GrabberManager {
-    cancel_flag: Arc<AtomicBool>,
+    active_cancel: Mutex<Option<Arc<AtomicBool>>>,
     running: Arc<AtomicBool>,
 }
 
@@ -47,13 +55,17 @@ impl Default for GrabberManager {
 impl GrabberManager {
     pub fn new() -> Self {
         Self {
-            cancel_flag: Arc::new(AtomicBool::new(false)),
+            active_cancel: Mutex::new(None),
             running: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn stop(&self, app: &AppHandle) {
-        self.cancel_flag.store(true, Ordering::Relaxed);
+        if let Ok(mut guard) = self.active_cancel.lock() {
+            if let Some(flag) = guard.take() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
         self.running.store(false, Ordering::Relaxed);
         let _ = app.emit(
             "site-grabber-progress",
@@ -86,15 +98,18 @@ impl GrabberManager {
             .ok_or_else(|| "URL must contain a valid hostname".to_string())?
             .to_ascii_lowercase();
 
-        // Cancel any previous scan cleanly before starting.
-        self.cancel_flag.store(true, Ordering::Relaxed);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        self.cancel_flag.store(false, Ordering::Relaxed);
+        // Cancel any previous scan cleanly with a dedicated per-scan flag so
+        // an in-flight previous task cannot leak events into the new scan.
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.active_cancel.lock() {
+            if let Some(prev) = guard.replace(cancel_flag.clone()) {
+                prev.store(true, Ordering::Relaxed);
+            }
+        }
         self.running.store(true, Ordering::Relaxed);
 
         let depth_limit = max_depth.clamp(1, 3);
         let active_filter = filter.unwrap_or_else(|| "all".to_string()).to_ascii_lowercase();
-        let cancel_flag = self.cancel_flag.clone();
         let running_flag = self.running.clone();
 
         tokio::spawn(async move {
@@ -126,7 +141,7 @@ async fn run_grab_task(
     let client = match reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) RheowSiteGrabber/1.0")
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(c) => c,
@@ -146,6 +161,10 @@ async fn run_grab_task(
             return;
         }
     };
+
+    let root_is_non_public = url_resolves_to_non_public_ip(&root_url)
+        .await
+        .unwrap_or_else(|_| url_has_non_public_literal(&root_url));
 
     let mut queue: VecDeque<(reqwest::Url, usize)> = VecDeque::new();
     let mut visited_pages: HashSet<String> = HashSet::new();
@@ -195,7 +214,19 @@ async fn run_grab_task(
             },
         );
 
-        let resp = match client.get(page_url.clone()).send().await {
+        let empty_headers = HeaderMap::new();
+        let page_opts = SafeRequestOptions {
+            method: reqwest::Method::GET,
+            headers: &empty_headers,
+            cookie: None,
+            referer: None,
+            auth_username: None,
+            auth_password: None,
+            max_redirects: 5,
+            enforce_same_host: Some(&root_host),
+            block_non_public_initial: !root_is_non_public,
+        };
+        let resp = match send_with_safe_redirects(&client, page_url.as_str(), &page_opts).await {
             Ok(r) => r,
             Err(err) => {
                 if pages_scanned == 1 {
@@ -237,7 +268,7 @@ async fn run_grab_task(
             continue;
         }
 
-        let html = match resp.text().await {
+        let html = match read_capped_text(resp, MAX_HTML_BYTES).await {
             Ok(body) => body,
             Err(_) => continue,
         };
@@ -254,7 +285,16 @@ async fn run_grab_task(
             let category = classify_url(&link);
 
             if is_probable_asset(&link) {
-                if category_matches_filter(&category, &active_filter)
+                // Prevent SSRF to loopback/private hosts: when crawling a
+                // public site, never queue links with non-public literals; when
+                // crawling a local/non-public site, stay strictly same-origin.
+                let allowed_asset_target = if root_is_non_public {
+                    is_same_origin_url(&link, &root_url)
+                } else {
+                    !url_has_non_public_literal(&link)
+                };
+                if allowed_asset_target
+                    && category_matches_filter(&category, &active_filter)
                     && !seen_assets.contains(&link_str)
                 {
                     candidate_assets.push(link);
@@ -281,8 +321,14 @@ async fn run_grab_task(
             for asset_url in &candidate_assets[idx..batch_end] {
                 let c = client.clone();
                 let u = asset_url.clone();
+                let block_non_public = !root_is_non_public;
+                let required_host = if root_is_non_public {
+                    Some(root_host.clone())
+                } else {
+                    None
+                };
                 handles.push(tokio::spawn(async move {
-                    probe_asset_head(&c, &u).await
+                    probe_asset_head(&c, &u, block_non_public, required_host.as_deref()).await
                 }));
             }
 
@@ -323,10 +369,48 @@ async fn run_grab_task(
     );
 }
 
-async fn probe_asset_head(client: &reqwest::Client, url: &reqwest::Url) -> (i64, String) {
-    match client.head(url.clone()).send().await {
+async fn read_capped_text(resp: reqwest::Response, max_bytes: usize) -> Result<String, String> {
+    let mut stream = resp.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| e.to_string())?;
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= max_bytes {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+async fn probe_asset_head(
+    client: &reqwest::Client,
+    url: &reqwest::Url,
+    block_non_public: bool,
+    enforce_same_host: Option<&str>,
+) -> (i64, String) {
+    let empty_headers = HeaderMap::new();
+    let opts = SafeRequestOptions {
+        method: reqwest::Method::HEAD,
+        headers: &empty_headers,
+        cookie: None,
+        referer: None,
+        auth_username: None,
+        auth_password: None,
+        max_redirects: 5,
+        enforce_same_host,
+        block_non_public_initial: block_non_public,
+    };
+    match send_with_safe_redirects(client, url.as_str(), &opts).await {
         Ok(resp) if resp.status().is_success() => {
-            let size = resp.content_length().map(|n| n as i64).unwrap_or(-1);
+            let size = resp
+                .content_length()
+                .and_then(|n| i64::try_from(n).ok())
+                .unwrap_or(-1);
             let mime = resp
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
@@ -359,7 +443,7 @@ fn emit_asset_if_matched(
         return false;
     }
 
-    let filename = filename_from_url(url);
+    let filename = sanitize_filename_component(&filename_from_url(url));
     let category = classify_filename_or_mime(&filename, mime_hint);
     if !category_matches_filter(&category, active_filter) {
         return false;

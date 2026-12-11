@@ -1389,3 +1389,116 @@ async fn test_auto_start_queue_scheduler_concurrency_and_move_wake() {
 
     let _ = fs::remove_file(&temp_db);
 }
+
+#[tokio::test]
+async fn test_segment_worker_rejects_missing_content_range_and_misaligned_200() {
+    use rheow_lib::engine::segment_worker::{run_segment_worker, SegmentConfig};
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc;
+
+    let temp_file = std::env::temp_dir().join(format!(
+        "rheow_seg_align_test_{}.bin",
+        uuid::Uuid::new_v4()
+    ));
+    fs::write(&temp_file, vec![0u8; 1024]).unwrap();
+
+    // Case 1: Server returns HTTP 206 without a Content-Range header for offset 512..1023.
+    let listener_206 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_206 = listener_206.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        if let Ok((mut sock, _)) = listener_206.accept().await {
+            let mut buf = vec![0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let body = vec![b'A'; 512];
+            let header = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(header.as_bytes()).await;
+            let _ = sock.write_all(&body).await;
+        }
+    });
+
+    // Case 2: Server returns HTTP 200 with Content-Length == 512 for offset 512..1023.
+    let listener_200 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_200 = listener_200.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        if let Ok((mut sock, _)) = listener_200.accept().await {
+            let mut buf = vec![0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let body = vec![b'B'; 512];
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(header.as_bytes()).await;
+            let _ = sock.write_all(&body).await;
+        }
+    });
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let cfg = SegmentConfig {
+        index: 1,
+        start_offset: 512,
+        end_offset: 1023,
+    };
+
+    let offset1 = Arc::new(AtomicU64::new(512));
+    let cancel1 = Arc::new(AtomicBool::new(false));
+    let (tx1, _rx1) = mpsc::channel(8);
+    let res_206 = run_segment_worker(
+        client.clone(),
+        format!("http://127.0.0.1:{}/chunk", port_206),
+        temp_file.clone(),
+        cfg.clone(),
+        offset1,
+        cancel1,
+        None,
+        None,
+        None,
+        None,
+        None,
+        0,
+        None,
+        None,
+        tx1,
+    )
+    .await;
+    assert!(
+        res_206.is_err(),
+        "HTTP 206 missing Content-Range must fail fatally"
+    );
+
+    let offset2 = Arc::new(AtomicU64::new(512));
+    let cancel2 = Arc::new(AtomicBool::new(false));
+    let (tx2, _rx2) = mpsc::channel(8);
+    let res_200 = run_segment_worker(
+        client,
+        format!("http://127.0.0.1:{}/chunk", port_200),
+        temp_file.clone(),
+        cfg,
+        offset2,
+        cancel2,
+        None,
+        None,
+        None,
+        None,
+        None,
+        0,
+        None,
+        None,
+        tx2,
+    )
+    .await;
+    assert!(
+        res_200.is_err(),
+        "HTTP 200 for non-zero offset must fail fatally"
+    );
+
+    let _ = fs::remove_file(&temp_file);
+}

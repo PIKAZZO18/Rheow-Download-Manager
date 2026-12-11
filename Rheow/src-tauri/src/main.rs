@@ -186,7 +186,9 @@ async fn get_default_destination(
 
     // The UI sends its current (possibly unsaved) mapping so the preview matches
     // what will be persisted; older callers fall back to the stored settings.
-    let overrides = category_subfolders.unwrap_or(saved.category_subfolders);
+    let overrides = settings::sanitize_category_subfolders(
+        &category_subfolders.unwrap_or(saved.category_subfolders),
+    );
 
     let target = engine::prealloc::resolve_category_destination(
         &downloads_dir,
@@ -290,7 +292,10 @@ async fn save_settings(
         .store(settings.close_to_tray, Ordering::Relaxed);
 
     let global_rate = if settings.speed_limiter_mode == "global" {
-        settings.global_speed_limit_kb.unwrap_or(0) * 1024
+        settings
+            .global_speed_limit_kb
+            .unwrap_or(0)
+            .saturating_mul(1024)
     } else {
         0
     };
@@ -329,17 +334,17 @@ fn find_extension_dir(app: &AppHandle) -> Option<PathBuf> {
         candidates.push(resource_dir.join("extension"));
     }
 
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("extension"),
-    );
-
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("extension"));
         }
     }
+
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("extension"),
+    );
 
     candidates
         .into_iter()
@@ -765,6 +770,9 @@ fn navigate_browser_to_extensions(executable: PathBuf, existing: Vec<isize>, url
         let size = std::mem::size_of::<Input>() as i32;
 
         Sleep(400);
+        if GetForegroundWindow() as isize != target {
+            return;
+        }
         let focus = [
             key(VK_CONTROL, false),
             key(VK_L, false),
@@ -774,6 +782,9 @@ fn navigate_browser_to_extensions(executable: PathBuf, existing: Vec<isize>, url
         SendInput(focus.len() as u32, focus.as_ptr(), size);
 
         Sleep(250);
+        if GetForegroundWindow() as isize != target {
+            return;
+        }
         let mut address = Vec::with_capacity(url.len() * 2);
         for code_unit in url.encode_utf16() {
             address.push(character(code_unit, false));
@@ -782,6 +793,9 @@ fn navigate_browser_to_extensions(executable: PathBuf, existing: Vec<isize>, url
         SendInput(address.len() as u32, address.as_ptr(), size);
 
         Sleep(250);
+        if GetForegroundWindow() as isize != target {
+            return;
+        }
         let enter = [key(VK_RETURN, false), key(VK_RETURN, true)];
         SendInput(enter.len() as u32, enter.as_ptr(), size);
     });
@@ -912,6 +926,14 @@ async fn add_and_start_download(
     page_url: Option<String>,
     description: Option<String>,
 ) -> Result<String, String> {
+    if !engine::net::is_http_or_https(&url) {
+        return Err("Only http:// and https:// download URLs are supported".to_string());
+    }
+    let url = url.trim().to_string();
+    let filename = engine::prealloc::sanitize_filename_component(&filename);
+    let validated_dest = engine::prealloc::validate_destination_path(Path::new(&destination_path))?;
+    let destination_path = validated_dest.to_string_lossy().to_string();
+
     let id = uuid::Uuid::new_v4().to_string();
     let is_later = download_later.unwrap_or(false);
     let initial_status = if is_later { "queued" } else { "downloading" };
@@ -1532,7 +1554,10 @@ async fn execute_scheduled_action_now(
 #[tauri::command]
 async fn open_browser_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+    if !engine::net::is_http_or_https(trimmed)
+        || trimmed.contains('"')
+        || trimmed.chars().any(|c| c.is_whitespace())
+    {
         return Err("Only http and https URLs are allowed".to_string());
     }
 
@@ -1565,8 +1590,33 @@ async fn update_download_url(
     last_modified: Option<String>,
     auto_resume: Option<bool>,
 ) -> Result<(), String> {
-    // 1. If etag and last_modified were not supplied, probe the new URL
+    if !engine::net::is_http_or_https(&url) {
+        return Err("Only http:// and https:// URLs are supported".to_string());
+    }
+    let url = url.trim().to_string();
+
+    // 1. Check whether the refreshed URL stays on the same origin. When the
+    //    origin changes, never forward prior Basic Auth credentials or retain
+    //    prior cookies/referer in SQLite.
     let existing_record = state.db.get_download_by_id(&id).ok().flatten();
+    let same_origin = existing_record
+        .as_ref()
+        .map(|r| engine::net::is_same_origin(&r.url, &url))
+        .unwrap_or(false);
+
+    let (probe_user, probe_pass) = if same_origin {
+        (
+            existing_record
+                .as_ref()
+                .and_then(|r| r.auth_username.as_deref()),
+            existing_record
+                .as_ref()
+                .and_then(|r| r.auth_password.as_deref()),
+        )
+    } else {
+        (None, None)
+    };
+
     let (final_etag, final_last_modified) = if etag.is_none() && last_modified.is_none() {
         let settings = state
             .db
@@ -1577,12 +1627,8 @@ async fn update_download_url(
             &url,
             cookie.as_deref(),
             referer.as_deref(),
-            existing_record
-                .as_ref()
-                .and_then(|r| r.auth_username.as_deref()),
-            existing_record
-                .as_ref()
-                .and_then(|r| r.auth_password.as_deref()),
+            probe_user,
+            probe_pass,
             settings.connect_timeout().as_secs(),
         )
         .await
@@ -1608,13 +1654,14 @@ async fn update_download_url(
     // 3. Update database row with new link and refreshed validators
     state
         .db
-        .update_download_url(
+        .update_download_url_scoped(
             &id,
             &url,
             cookie.as_deref(),
             referer.as_deref(),
             final_etag.as_deref(),
             final_last_modified.as_deref(),
+            !same_origin,
         )
         .map_err(|e| e.to_string())?;
 
@@ -1808,6 +1855,9 @@ fn execute_post_completion_action(action: &str, app: &AppHandle) {
     }
 }
 
+static COUNTDOWN_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 fn trigger_post_completion_countdown(
     action: &str,
     app: &AppHandle,
@@ -1820,6 +1870,7 @@ fn trigger_post_completion_countdown(
 
     let action_owned = action.to_string();
     let app_clone = app.clone();
+    let generation = COUNTDOWN_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     cancel_flag.store(false, Ordering::Relaxed);
 
     show_main_window(app);
@@ -1838,11 +1889,15 @@ fn trigger_post_completion_countdown(
         }
         for _ in 0..60 {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if cancel_flag.load(Ordering::Relaxed) {
+            if cancel_flag.load(Ordering::Relaxed)
+                || COUNTDOWN_GENERATION.load(Ordering::SeqCst) != generation
+            {
                 return;
             }
         }
-        if !cancel_flag.load(Ordering::Relaxed) {
+        if !cancel_flag.load(Ordering::Relaxed)
+            && COUNTDOWN_GENERATION.load(Ordering::SeqCst) == generation
+        {
             {
                 let mut guard = pending_action.lock().await;
                 *guard = None;

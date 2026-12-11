@@ -152,10 +152,32 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // Extract a safe basename from a path or URL. Chrome reports absolute paths in
 // DownloadItem.filename, which must never be forwarded as the filename.
 function baseName(pathOrUrl) {
-  if (!pathOrUrl) return null;
+  if (!pathOrUrl || typeof pathOrUrl !== 'string') return null;
   const withoutQuery = pathOrUrl.split(/[?#]/)[0];
-  const segment = withoutQuery.split(/[\\/]/).filter(Boolean).pop();
-  return segment || null;
+  let segment = withoutQuery.split(/[\\/]/).filter(Boolean).pop() || '';
+  try {
+    segment = decodeURIComponent(segment);
+  } catch {}
+  const leaf = segment.split(/[\\/]/).filter(Boolean).pop() || '';
+  const cleaned = Array.from(leaf)
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      return code < 0x20 || code === 0x7f || /[\\/:*?"<>|]/.test(ch) ? '_' : ch;
+    })
+    .join('')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') return null;
+  return cleaned;
+}
+
+function isSameOrigin(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 function extensionOf(pathOrUrl) {
@@ -303,7 +325,7 @@ function extractPageLinks() {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'rheow-download-link') {
     const targetUrl = info.linkUrl || info.srcUrl;
-    if (!targetUrl) return;
+    if (!targetUrl || !isFetchableUrl(targetUrl)) return;
 
     const cookie = await getCookiesForUrl(targetUrl);
     const referer = tab?.url || info.pageUrl || '';
@@ -357,22 +379,33 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.action === 'rheow_download_media') {
     (async () => {
+      const { mediaSnifferEnabled } = await chrome.storage.local.get(['mediaSnifferEnabled']);
+      if (mediaSnifferEnabled === false) {
+        sendResponse({ ok: false, error: 'Sniffer disabled' });
+        return;
+      }
+
       const targetUrl = message.url;
-      if (!targetUrl || !isFetchableUrl(targetUrl)) {
+      const senderUrl = sender.tab?.url || '';
+      if (!targetUrl || !isFetchableUrl(targetUrl) || !isFetchableUrl(senderUrl)) {
         sendResponse({ ok: false, error: 'Invalid URL' });
         return;
       }
 
-      const cookie = await getCookiesForUrl(targetUrl);
-      const referer = message.referer || sender.tab?.url || '';
-      const pageUrl = sender.tab?.url || message.pageUrl || referer;
+      // Only attach browser cookies when the media URL shares the same origin
+      // as the tab that requested it, preventing cross-origin cookie probes.
+      const cookie = isSameOrigin(targetUrl, senderUrl)
+        ? await getCookiesForUrl(targetUrl)
+        : '';
+      const referer = senderUrl;
+      const pageUrl = senderUrl;
 
       const sent = await sendToRheow({
         url: targetUrl,
         cookie: cookie || null,
         referer: referer || null,
         pageUrl: pageUrl || null,
-        filename: message.filename || baseName(targetUrl)
+        filename: baseName(message.filename) || baseName(targetUrl)
       });
 
       if (!sent) {

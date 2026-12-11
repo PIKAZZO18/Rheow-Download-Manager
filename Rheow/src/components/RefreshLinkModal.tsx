@@ -189,6 +189,7 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
     probeResult.total_size !== item.totalSize;
 
   const handleOpenSourcePage = () => {
+    if (!/^https?:\/\//i.test(sourcePageUrl.trim())) return;
     void nativeBridge.openBrowserUrl(sourcePageUrl).catch(() => {});
   };
 
@@ -232,11 +233,25 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
     if (!trimmed) return;
     setIsApplying(true);
     try {
+      let sameOrigin = false;
+      try {
+        sameOrigin = new URL(item.url).origin === new URL(trimmed).origin;
+      } catch {
+        sameOrigin = false;
+      }
+
+      const nextCookie = sameOrigin
+        ? (capturedCookie ?? item.cookie ?? null)
+        : (capturedCookie ?? null);
+      const nextReferer = sameOrigin
+        ? (capturedReferer ?? item.referer ?? null)
+        : (capturedReferer ?? null);
+
       await nativeBridge.refreshDownloadLink({
         id: item.id,
         url: trimmed,
-        cookie: capturedCookie ?? item.cookie ?? null,
-        referer: capturedReferer ?? item.referer ?? null,
+        cookie: nextCookie,
+        referer: nextReferer,
         etag: probeResult?.etag ?? item.eTag ?? null,
         lastModified: probeResult?.last_modified ?? item.lastModified ?? null,
         restartFromBeginning,
@@ -246,8 +261,9 @@ const RefreshLinkContent: React.FC<RefreshLinkContentProps> = ({
         ...item,
         url: trimmed,
         domain: extractDomainFromUrl(trimmed),
-        cookie: capturedCookie ?? item.cookie,
-        referer: capturedReferer ?? item.referer,
+        cookie: nextCookie ?? undefined,
+        referer: nextReferer ?? undefined,
+        authUsername: sameOrigin ? item.authUsername : undefined,
         eTag: probeResult?.etag ?? item.eTag,
         lastModified: probeResult?.last_modified ?? item.lastModified,
         totalSize:

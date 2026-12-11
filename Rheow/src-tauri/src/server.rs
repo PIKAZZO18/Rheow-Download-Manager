@@ -102,7 +102,7 @@ pub struct BrowserAddPayload {
     pub filename: Option<String>,
     pub cookie: Option<String>,
     pub referer: Option<String>,
-    #[serde(default, alias = "pageUrl")]
+    #[serde(default, rename = "pageUrl", alias = "page_url")]
     pub page_url: Option<String>,
 }
 
@@ -188,7 +188,10 @@ impl RequestHead {
         for line in block.lines().skip(1) {
             if let Some((name, value)) = line.split_once(':') {
                 let name = name.trim().to_ascii_lowercase();
-                let value = value.trim().to_string();
+                let value = value.trim().trim_matches('\r').to_string();
+                if value.chars().any(|c| c.is_control()) {
+                    continue;
+                }
                 match name.as_str() {
                     "origin" => head.origin = Some(value),
                     "host" => head.host = Some(value),
@@ -212,13 +215,22 @@ impl RequestHead {
 }
 
 fn is_trusted_origin(origin: &str) -> bool {
-    origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
+    !origin.chars().any(|c| c.is_control())
+        && (origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://"))
 }
 
 /// Returns `None` when the request must be rejected. `Some(None)` means the
 /// request carried no `Origin` header, so no CORS header is needed in the
 /// response. `Some(Some(origin))` is the origin to echo back.
 fn authorize(head: &RequestHead, method: &str) -> Option<Option<String>> {
+    authorize_with_token(head, method, bridge_token().as_deref())
+}
+
+fn authorize_with_token(
+    head: &RequestHead,
+    method: &str,
+    expected_token: Option<&str>,
+) -> Option<Option<String>> {
     let host_ok = head
         .host
         .as_deref()
@@ -234,12 +246,12 @@ fn authorize(head: &RequestHead, method: &str) -> Option<Option<String>> {
     }
 
     // CORS preflight (OPTIONS) cannot carry custom request headers. It only
-    // verifies that the host and origin are allowed.
+    // verifies that the host and origin are allowed. All non-OPTIONS requests
+    // fail closed if the bridge token is unconfigured or mismatched.
     if method != "OPTIONS" {
-        if let Some(expected) = bridge_token() {
-            if head.token.as_deref() != Some(expected.as_str()) {
-                return None;
-            }
+        let expected = expected_token.filter(|t| !t.is_empty())?;
+        if head.token.as_deref() != Some(expected) {
+            return None;
         }
     }
 
@@ -455,7 +467,21 @@ pub fn start_http_server(app_handle: AppHandle) {
                     let body_str = String::from_utf8_lossy(body_bytes);
 
                     match serde_json::from_str::<BrowserAddPayload>(body_str.trim()) {
-                        Ok(payload) => {
+                        Ok(mut payload) => {
+                            if !crate::engine::net::is_http_or_https(&payload.url) {
+                                let _ = socket
+                                    .write_all(empty_response("400 Bad Request").as_bytes())
+                                    .await;
+                                return;
+                            }
+                            payload.url = payload.url.trim().to_string();
+                            payload.filename = payload
+                                .filename
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(crate::engine::prealloc::sanitize_filename_component);
+
                             let _ = app_clone.emit("browser-add-download", payload);
                             if let Some(window) = app_clone.get_webview_window("main") {
                                 let _ = window.unminimize();
@@ -575,6 +601,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     fn head(origin: Option<&str>, host: &str, client: Option<&str>) -> RequestHead {
+        let _ = super::BRIDGE_TOKEN.set("test-token-123".to_string());
         RequestHead {
             origin: origin.map(|s| s.to_string()),
             host: Some(host.to_string()),
@@ -730,5 +757,17 @@ mod tests {
             authorize(&request, "OPTIONS"),
             Some(Some("chrome-extension://abcdef".to_string()))
         );
+    }
+
+    #[test]
+    fn authorize_fails_closed_when_token_uninitialized() {
+        let request = head_with_token(None, "127.0.0.1:41789", Some("rheow-extension"), None);
+        assert!(super::authorize_with_token(&request, "GET", None).is_none());
+        assert!(super::authorize_with_token(&request, "POST", Some("")).is_none());
+    }
+
+    #[test]
+    fn rejects_origin_with_control_characters() {
+        assert!(!is_trusted_origin("chrome-extension://abcdef\r\nX-Injected: 1"));
     }
 }

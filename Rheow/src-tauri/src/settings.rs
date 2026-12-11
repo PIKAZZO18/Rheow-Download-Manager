@@ -104,7 +104,10 @@ impl EngineSettings {
             } else {
                 "per_download".to_string()
             },
-            global_speed_limit_kb: self.global_speed_limit_kb.filter(|&k| k > 0),
+            global_speed_limit_kb: self
+                .global_speed_limit_kb
+                .filter(|&k| k > 0)
+                .map(|k| k.min(10_000_000)),
             enable_speed_limiter_on_startup: self.enable_speed_limiter_on_startup,
             notify_on_completion: self.notify_on_completion,
             segmentation_mode: if self.segmentation_mode.eq_ignore_ascii_case("fixed") {
@@ -136,7 +139,7 @@ impl EngineSettings {
 /// Keeps only known categories, trims values, and rejects relative paths that
 /// would escape the configured download root. Empty values are preserved on
 /// purpose: they mean "no category subfolder".
-fn sanitize_category_subfolders(raw: &HashMap<String, String>) -> HashMap<String, String> {
+pub fn sanitize_category_subfolders(raw: &HashMap<String, String>) -> HashMap<String, String> {
     raw.iter()
         .filter_map(|(category, value)| {
             let category = category.trim();
@@ -145,12 +148,26 @@ fn sanitize_category_subfolders(raw: &HashMap<String, String>) -> HashMap<String
             }
 
             let value = value.trim();
-            let path = Path::new(value);
-            if !value.is_empty()
-                && !path.is_absolute()
-                && path.components().any(|c| matches!(c, Component::ParentDir))
-            {
+            if value.chars().any(|c| c.is_control()) {
                 return None;
+            }
+            let path = Path::new(value);
+            if !value.is_empty() {
+                if path.is_absolute() {
+                    if path
+                        .components()
+                        .any(|c| matches!(c, Component::ParentDir))
+                    {
+                        return None;
+                    }
+                } else if path.components().any(|c| {
+                    matches!(
+                        c,
+                        Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                    )
+                }) {
+                    return None;
+                }
             }
 
             Some((
@@ -287,6 +304,8 @@ mod tests {
         raw.insert("Music".to_string(), "".to_string());
         raw.insert("Unknown".to_string(), "elsewhere".to_string());
         raw.insert("Documents".to_string(), "..\\escape".to_string());
+        raw.insert("Programs".to_string(), "\\root-escape".to_string());
+        raw.insert("Compressed".to_string(), "C:drive-relative".to_string());
 
         let settings = EngineSettings {
             category_subfolders: raw,
@@ -301,6 +320,9 @@ mod tests {
                 .map(String::as_str),
             Some("Media\\Video")
         );
+        assert!(!settings.category_subfolders.contains_key("Documents"));
+        assert!(!settings.category_subfolders.contains_key("Programs"));
+        assert!(!settings.category_subfolders.contains_key("Compressed"));
         assert_eq!(
             settings
                 .category_subfolders

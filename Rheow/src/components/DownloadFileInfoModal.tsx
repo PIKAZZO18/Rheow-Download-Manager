@@ -22,6 +22,7 @@ import type {
 } from '../types/download';
 import {
   resolveCategoryPathPreview,
+  sanitizeDownloadFilename,
   type QueueRecord,
 } from '../types/settings';
 import { formatBytes } from '../utils/format';
@@ -110,7 +111,7 @@ function deriveFilenameFromUrl(url: string): string {
   try {
     const u = new URL(url);
     const seg = u.pathname.split('/').filter(Boolean).pop();
-    if (seg) return decodeURIComponent(seg);
+    if (seg) return sanitizeDownloadFilename(decodeURIComponent(seg));
   } catch {
     // Ignore invalid URL
   }
@@ -157,7 +158,9 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
   onStartDownload,
 }) => {
   const url = initialData?.url ?? '';
-  const resolvedInitName = initialData?.filename || deriveFilenameFromUrl(url);
+  const resolvedInitName = initialData?.filename
+    ? sanitizeDownloadFilename(initialData.filename)
+    : deriveFilenameFromUrl(url);
   const guessedCat = guessCategoryFromFilename(resolvedInitName);
 
   const isDeterministicPreset =
@@ -168,14 +171,15 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
 
   const buildDestPath = useCallback(
     (cat: DownloadCategory, name: string, dirOverride: string | null): string => {
+      const safeName = sanitizeDownloadFilename(name);
       if (dirOverride) {
         const cleanDir = dirOverride.replace(/[\\/]+$/, '');
-        return `${cleanDir}\\${name}`;
+        return `${cleanDir}\\${safeName}`;
       }
       return resolveCategoryPathPreview(
         defaultDownloadPath || 'C:\\Users\\USER\\Downloads\\Rheow',
         cat,
-        name,
+        safeName,
         categorySubfolders
       );
     },
@@ -243,7 +247,7 @@ const DownloadFileInfoBody: React.FC<DownloadFileInfoBodyProps> = ({
         if (probeIdRef.current !== myId) return;
         const nextName = dirtyFilenameRef.current
           ? currentFilenameRef.current
-          : initialData?.filename || res.filename || resolvedInitName;
+          : sanitizeDownloadFilename(initialData?.filename || res.filename || resolvedInitName);
         const nextCat = dirtyCategoryRef.current
           ? currentCategoryRef.current
           : normalizeCategory(res.category);

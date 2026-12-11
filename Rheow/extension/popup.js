@@ -84,7 +84,7 @@ snifferToggle.addEventListener('change', () => {
 // Handle Quick Download
 sendBtn.addEventListener('click', async () => {
   const url = quickUrl.value.trim();
-  if (!url) return;
+  if (!url || !/^https?:\/\//i.test(url)) return;
 
   sendBtn.textContent = 'Sending...';
   sendBtn.disabled = true;

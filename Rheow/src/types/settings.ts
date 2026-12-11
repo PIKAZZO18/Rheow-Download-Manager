@@ -249,6 +249,39 @@ export function withSettingsDefaults(
   };
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+/**
+ * Sanitizes an untrusted filename into a safe single-component leaf filename:
+ * extracts the final path segment, strips control chars and NTFS illegal chars
+ * (including ADS colons), trims trailing dots/spaces, rejects '.'/'..', and
+ * prefixes Windows reserved device names.
+ */
+export function sanitizeDownloadFilename(raw: string): string {
+  const leaf = raw
+    .split(/[\\/]/)
+    .filter((part) => part.length > 0)
+    .pop() ?? '';
+
+  const cleaned = Array.from(leaf)
+    .map((ch) => {
+      const code = ch.charCodeAt(0);
+      if (code < 0x20 || code === 0x7f || /[\\/:*?"<>|]/.test(ch)) {
+        return '_';
+      }
+      return ch;
+    })
+    .join('')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .trim();
+
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return 'download.bin';
+  }
+  return WINDOWS_RESERVED_NAME_RE.test(cleaned) ? `_${cleaned}` : cleaned;
+}
+
 /** Mirrors the backend path resolution for the browser-only fallback preview. */
 export function resolveCategoryPathPreview(
   basePath: string,
@@ -256,6 +289,7 @@ export function resolveCategoryPathPreview(
   filename: string,
   subfolders?: Record<string, string>
 ): string {
+  const safeFilename = sanitizeDownloadFilename(filename);
   const base = basePath.trim();
   const raw =
     subfolders?.[category] ??
@@ -264,11 +298,16 @@ export function resolveCategoryPathPreview(
   const sub = raw.trim();
 
   if (!base) {
-    return sub ? `${sub}\\${filename}` : filename;
+    return sub ? `${sub}\\${safeFilename}` : safeFilename;
   }
-  if (!sub) return `${base}\\${filename}`;
+  if (!sub) return `${base}\\${safeFilename}`;
   if (/^[a-zA-Z]:[\\/]/.test(sub) || sub.startsWith('\\\\')) {
-    return `${sub.replace(/[\\/]+$/, '')}\\${filename}`;
+    return `${sub.replace(/[\\/]+$/, '')}\\${safeFilename}`;
   }
-  return `${base}\\${sub.replace(/^[\\/]+|[\\/]+$/g, '')}\\${filename}`;
+  const safeSub = sub
+    .split(/[\\/]/)
+    .filter((seg) => seg && seg !== '.' && seg !== '..')
+    .join('\\');
+  if (!safeSub) return `${base}\\${safeFilename}`;
+  return `${base}\\${safeSub}\\${safeFilename}`;
 }

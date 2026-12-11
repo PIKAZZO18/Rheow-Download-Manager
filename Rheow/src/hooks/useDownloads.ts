@@ -380,6 +380,9 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
       }),
 
       onNativeEvent('browser-add-download', (payload) => {
+        if (!payload?.url || !/^https?:\/\//i.test(payload.url.trim())) {
+          return;
+        }
         if (refreshModalItemRef.current) {
           setIncomingBrowserForRefresh(payload);
           return;

@@ -538,6 +538,7 @@ impl Database {
     /// the fresh validator tokens (etag, last_modified) for an expired or
     /// refreshed download link. Checkpoints and downloaded bytes are strictly
     /// preserved so the download can resume seamlessly.
+    #[allow(dead_code)]
     pub fn update_download_url(
         &self,
         id: &str,
@@ -547,18 +548,52 @@ impl Database {
         etag: Option<&str>,
         last_modified: Option<&str>,
     ) -> Result<()> {
+        self.update_download_url_scoped(id, url, cookie, referer, etag, last_modified, false)
+    }
+
+    /// Updates a download URL with explicit origin-change credential handling.
+    /// When `clear_prior_credentials` is true (cross-origin refresh), prior
+    /// cookies, referer, and HTTP Basic Auth credentials are replaced/cleared
+    /// rather than retained via COALESCE so secrets cannot leak to a new host.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_download_url_scoped(
+        &self,
+        id: &str,
+        url: &str,
+        cookie: Option<&str>,
+        referer: Option<&str>,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+        clear_prior_credentials: bool,
+    ) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
-            r#"UPDATE downloads SET
-                url = ?1,
-                cookie = COALESCE(?2, cookie),
-                referer = COALESCE(?3, referer),
-                etag = ?4,
-                last_modified = ?5,
-                status = 'paused'
-               WHERE id = ?6"#,
-            params![url, cookie, referer, etag, last_modified, id],
-        )?;
+        if clear_prior_credentials {
+            conn.execute(
+                r#"UPDATE downloads SET
+                    url = ?1,
+                    cookie = ?2,
+                    referer = ?3,
+                    auth_username = NULL,
+                    auth_password = NULL,
+                    etag = ?4,
+                    last_modified = ?5,
+                    status = 'paused'
+                   WHERE id = ?6"#,
+                params![url, cookie, referer, etag, last_modified, id],
+            )?;
+        } else {
+            conn.execute(
+                r#"UPDATE downloads SET
+                    url = ?1,
+                    cookie = COALESCE(?2, cookie),
+                    referer = COALESCE(?3, referer),
+                    etag = ?4,
+                    last_modified = ?5,
+                    status = 'paused'
+                   WHERE id = ?6"#,
+                params![url, cookie, referer, etag, last_modified, id],
+            )?;
+        }
         Ok(())
     }
 
@@ -772,7 +807,8 @@ impl Database {
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
                       speed_limit_kb, segment_count, supports_range, queue_id,
-                      auth_username, auth_password
+                      auth_username, auth_password, page_url, description,
+                      last_try_at, last_result
                FROM downloads WHERE status = 'queued' ORDER BY created_at ASC LIMIT ?1"#,
         )?;
 
@@ -798,7 +834,8 @@ impl Database {
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
                       speed_limit_kb, segment_count, supports_range, queue_id,
-                      auth_username, auth_password
+                      auth_username, auth_password, page_url, description,
+                      last_try_at, last_result
                FROM downloads
                WHERE status = 'queued' AND queue_id = ?1
                ORDER BY CASE WHEN total_size > 0 THEN total_size ELSE 9223372036854775807 END ASC, created_at ASC
@@ -808,7 +845,8 @@ impl Database {
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
                       speed_limit_kb, segment_count, supports_range, queue_id,
-                      auth_username, auth_password
+                      auth_username, auth_password, page_url, description,
+                      last_try_at, last_result
                FROM downloads
                WHERE status = 'queued' AND queue_id = ?1
                ORDER BY created_at ASC
@@ -832,7 +870,8 @@ impl Database {
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
                       speed_limit_kb, segment_count, supports_range, queue_id,
-                      auth_username, auth_password
+                      auth_username, auth_password, page_url, description,
+                      last_try_at, last_result
                FROM downloads WHERE status IN ('paused', 'cancelled') ORDER BY created_at ASC"#,
         )?;
 
@@ -1249,6 +1288,35 @@ mod tests {
         let segs = db.get_segments("dl-expired").unwrap();
         assert_eq!(segs.len(), 1);
         assert_eq!(segs[0].current_offset, 250);
+    }
+
+    #[test]
+    fn updates_download_url_clears_credentials_on_cross_origin_refresh() {
+        let db = Database::new(std::path::Path::new(":memory:")).unwrap();
+        let mut rec = record("dl-cross-origin", "error");
+        rec.cookie = Some("session=origin-a-secret".to_string());
+        rec.referer = Some("https://example.com/private".to_string());
+        rec.auth_username = Some("alice".to_string());
+        rec.auth_password = Some("s3cr3t".to_string());
+        db.insert_download(&rec).unwrap();
+
+        db.update_download_url_scoped(
+            "dl-cross-origin",
+            "https://other-host.example/file.zip",
+            None,
+            None,
+            None,
+            None,
+            true,
+        )
+        .unwrap();
+
+        let after = db.get_download_by_id("dl-cross-origin").unwrap().unwrap();
+        assert_eq!(after.url, "https://other-host.example/file.zip");
+        assert!(after.cookie.is_none());
+        assert!(after.referer.is_none());
+        assert!(after.auth_username.is_none());
+        assert!(after.auth_password.is_none());
     }
 
     #[test]

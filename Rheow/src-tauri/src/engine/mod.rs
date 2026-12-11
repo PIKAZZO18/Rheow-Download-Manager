@@ -1,10 +1,11 @@
 pub mod limiter;
+pub mod net;
 pub mod prealloc;
 pub mod probe;
 pub mod segment_worker;
 
 use futures_util::StreamExt;
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -155,7 +156,10 @@ impl EngineManager {
         let settings = db.get_engine_settings().unwrap_or_default().sanitized();
         let initial_global_rate =
             if settings.enable_speed_limiter_on_startup && settings.speed_limiter_mode == "global" {
-                settings.global_speed_limit_kb.unwrap_or(0) * 1024
+                settings
+                    .global_speed_limit_kb
+                    .unwrap_or(0)
+                    .saturating_mul(1024)
             } else {
                 0
             };
@@ -412,7 +416,10 @@ impl EngineManager {
     ) -> Result<(), String> {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(Notify::new());
-        let initial_rate = speed_limit_kb.filter(|&k| k > 0).unwrap_or(0) * 1024;
+        let initial_rate = speed_limit_kb
+            .filter(|&k| k > 0)
+            .unwrap_or(0)
+            .saturating_mul(1024);
         let limiter = Arc::new(TokenBucketLimiter::new(initial_rate));
         let queue_id = self
             .db
@@ -700,35 +707,53 @@ impl EngineManager {
         id: &str,
         delete_file: bool,
     ) -> Result<(), String> {
-        {
+        let stopping = {
             let map = self.active_downloads.lock().await;
             if let Some(active) = map.get(id) {
                 active.cancel_flag.store(true, Ordering::Relaxed);
+                Some(active.finished.clone())
+            } else {
+                None
             }
+        };
+        if let Some(finished) = stopping {
+            let _ = tokio::time::timeout(
+                tokio::time::Duration::from_millis(1500),
+                finished.notified(),
+            )
+            .await;
         }
         if delete_file {
             if let Ok(Some(record)) = self.db.get_download_by_id(id) {
                 let clean_path = record.destination_path.trim().replace('/', "\\");
-                let p = std::path::PathBuf::from(&clean_path);
-                if p.exists() {
-                    let mut removed = false;
-                    for _ in 0..10 {
-                        if let Ok(metadata) = std::fs::metadata(&p) {
-                            let mut perms = metadata.permissions();
-                            if perms.readonly() {
-                                perms.set_readonly(false);
-                                let _ = std::fs::set_permissions(&p, perms);
+                if let Ok(p) = prealloc::validate_destination_path(std::path::Path::new(&clean_path))
+                {
+                    if p.exists() {
+                        let mut removed = false;
+                        for _ in 0..10 {
+                            if let Ok(metadata) = std::fs::metadata(&p) {
+                                let mut perms = metadata.permissions();
+                                if perms.readonly() {
+                                    perms.set_readonly(false);
+                                    let _ = std::fs::set_permissions(&p, perms);
+                                }
                             }
+                            if std::fs::remove_file(&p).is_ok() || !p.exists() {
+                                removed = true;
+                                break;
+                            }
+                            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
                         }
-                        if std::fs::remove_file(&p).is_ok() || !p.exists() {
-                            removed = true;
-                            break;
+                        if !removed && p.exists() {
+                            log::warn!("Failed to delete physical destination file: {}", clean_path);
                         }
-                        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
                     }
-                    if !removed && p.exists() {
-                        log::warn!("Failed to delete physical destination file: {}", clean_path);
-                    }
+                } else {
+                    log::warn!(
+                        "Refused to delete invalid destination path for download {}: {}",
+                        id,
+                        clean_path
+                    );
                 }
             }
         }
@@ -751,11 +776,21 @@ impl EngineManager {
     }
 
     pub async fn redownload(self: &Arc<Self>, app: &AppHandle, id: &str) -> Result<(), String> {
-        {
+        let stopping = {
             let map = self.active_downloads.lock().await;
             if let Some(active) = map.get(id) {
                 active.cancel_flag.store(true, Ordering::Relaxed);
+                Some(active.finished.clone())
+            } else {
+                None
             }
+        };
+        if let Some(finished) = stopping {
+            let _ = tokio::time::timeout(
+                tokio::time::Duration::from_millis(1500),
+                finished.notified(),
+            )
+            .await;
         }
 
         let record = self
@@ -764,9 +799,12 @@ impl EngineManager {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "Download not found".to_string())?;
 
-        let p = std::path::Path::new(&record.destination_path);
-        if p.exists() {
-            let _ = std::fs::remove_file(p);
+        if let Ok(p) =
+            prealloc::validate_destination_path(std::path::Path::new(&record.destination_path))
+        {
+            if p.exists() {
+                let _ = std::fs::remove_file(p);
+            }
         }
 
         self.db
@@ -830,7 +868,7 @@ impl EngineManager {
         speed_limit_kb: Option<i64>,
     ) -> Result<(), String> {
         let rate_bytes = match speed_limit_kb {
-            Some(kb) if kb > 0 => kb * 1024,
+            Some(kb) if kb > 0 => kb.saturating_mul(1024),
             _ => 0,
         };
 
@@ -1021,9 +1059,12 @@ async fn execute_download(
     let max_retries = settings.retry_limit();
     let preallocate = settings.preallocate_disk_space;
 
+    let path = prealloc::validate_destination_path(&path)?;
+
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Rheow/1.0")
         .connect_timeout(connect_timeout)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -1053,6 +1094,10 @@ async fn execute_download(
     )
     .await
     .ok();
+
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Ok(());
+    }
 
     let mut total_size = total_size;
     let mut supports_range = stored_supports_range;
@@ -1159,9 +1204,9 @@ async fn execute_download(
         if let Err(e) = prealloc::ensure_destination(&path, total_size, preallocate) {
             if crate::disk::is_disk_full_error(&e) {
                 let free = crate::disk::get_free_disk_space_for_path(&path).unwrap_or(0);
-                let highest = existing_segments
+                let highest: i64 = existing_segments
                     .iter()
-                    .map(|s| s.current_offset.max(0) as i64)
+                    .map(|s| s.current_offset.saturating_sub(s.start_offset).max(0))
                     .sum();
                 let segs = existing_segments
                     .iter()
@@ -1615,27 +1660,28 @@ async fn run_single_stream_once(
     global_limiter: Option<&TokenBucketLimiter>,
     cancel_flag: &AtomicBool,
 ) -> Result<(), StreamFailure> {
-    let mut headers = HeaderMap::new();
-    if let Some(c) = cookie {
-        if let Ok(val) = HeaderValue::from_str(c) {
-            headers.insert("Cookie", val);
-        }
-    }
-    if let Some(r) = referer {
-        if let Ok(val) = HeaderValue::from_str(r) {
-            headers.insert("Referer", val);
-        }
-    }
+    let headers = HeaderMap::new();
+    let req_opts = net::SafeRequestOptions {
+        method: reqwest::Method::GET,
+        headers: &headers,
+        cookie,
+        referer,
+        auth_username,
+        auth_password,
+        max_redirects: 10,
+        enforce_same_host: None,
+        block_non_public_initial: false,
+    };
 
-    let mut req = client.get(url).headers(headers);
-    if let Some(u) = auth_username.map(str::trim).filter(|u| !u.is_empty()) {
-        req = req.basic_auth(u, auth_password);
-    }
-
-    let resp = req
-        .send()
+    let resp = net::send_with_safe_redirects(client, url, &req_opts)
         .await
-        .map_err(|e| StreamFailure::Retryable(format!("Request failed: {}", e)))?;
+        .map_err(|e| {
+            if e.is_policy() {
+                StreamFailure::Fatal(format!("Request blocked by redirect policy: {}", e))
+            } else {
+                StreamFailure::Retryable(format!("Request failed: {}", e))
+            }
+        })?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -1652,7 +1698,10 @@ async fn run_single_stream_once(
         );
     }
 
-    let declared_total = resp.content_length().unwrap_or(0) as i64;
+    let declared_total = resp
+        .content_length()
+        .and_then(|len| i64::try_from(len).ok())
+        .unwrap_or(0);
 
     let mut file = File::create(path).map_err(|e| {
         if crate::disk::is_disk_full_error(&e) {

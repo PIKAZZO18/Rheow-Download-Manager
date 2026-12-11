@@ -1,6 +1,115 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+const WINDOWS_RESERVED_STEMS: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim();
+    WINDOWS_RESERVED_STEMS
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+}
+
+/// Sanitizes an untrusted filename into a safe single-component Windows leaf
+/// name: extracts the final segment after `/` or `\`, replaces illegal NTFS
+/// characters (including ADS `:`) and control characters, trims trailing dots
+/// and spaces, rejects `.`/`..`, and prefixes reserved DOS device names.
+pub fn sanitize_filename_component(raw: &str) -> String {
+    let leaf = raw
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or("");
+
+    let cleaned: String = leaf
+        .chars()
+        .map(|c| {
+            if c.is_control()
+                || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']).trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return "download.bin".to_string();
+    }
+
+    if is_windows_reserved_name(trimmed) {
+        format!("_{}", trimmed)
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Validates a caller-supplied destination file path before creating,
+/// truncating, or deleting files on disk.
+/// Rejects empty paths, UNC shares, relative or traversal (`..`) paths,
+/// control characters, NTFS Alternate Data Stream colons (`:`) outside the
+/// drive prefix, Windows reserved device names, and existing symlinks.
+pub fn validate_destination_path(path: &Path) -> Result<PathBuf, String> {
+    let raw = path
+        .to_str()
+        .ok_or_else(|| "Destination path contains invalid UTF-8".to_string())?
+        .trim();
+
+    if raw.is_empty() {
+        return Err("Destination path cannot be empty".to_string());
+    }
+    if raw.chars().any(|c| c.is_control()) {
+        return Err("Destination path contains control characters".to_string());
+    }
+    if raw.starts_with("\\\\") || raw.starts_with("//") {
+        return Err("UNC network destination paths are not allowed".to_string());
+    }
+
+    let normalized = PathBuf::from(raw);
+    if !normalized.is_absolute() {
+        return Err("Destination path must be an absolute path".to_string());
+    }
+
+    let mut has_normal_component = false;
+    for comp in normalized.components() {
+        match comp {
+            Component::ParentDir => {
+                return Err("Destination path cannot contain parent directory traversal (..)".to_string());
+            }
+            Component::CurDir => {
+                return Err("Destination path cannot contain relative (.) components".to_string());
+            }
+            Component::Prefix(_) | Component::RootDir => {}
+            Component::Normal(os_part) => {
+                has_normal_component = true;
+                let part = os_part.to_string_lossy();
+                if part.contains(':') {
+                    return Err("Destination path cannot contain NTFS stream colons (:)".to_string());
+                }
+                if is_windows_reserved_name(&part) {
+                    return Err(format!("Destination path uses reserved Windows name: {}", part));
+                }
+            }
+        }
+    }
+
+    if !has_normal_component || normalized.file_name().is_none() {
+        return Err("Destination path must include a valid filename".to_string());
+    }
+
+    if let Ok(meta) = fs::symlink_metadata(&normalized) {
+        if meta.file_type().is_symlink() {
+            return Err("Refusing to write to or delete a symbolic link destination".to_string());
+        }
+    }
+
+    Ok(normalized)
+}
 
 /// Built-in subfolder for a category when the user has not overridden it.
 pub fn default_subfolder(category: &str) -> &'static str {
@@ -30,7 +139,21 @@ pub fn resolve_category_destination(
             } else {
                 let path = Path::new(value);
                 if path.is_absolute() {
-                    path.to_path_buf()
+                    if path
+                        .components()
+                        .any(|c| matches!(c, Component::ParentDir))
+                    {
+                        base_dir.join(default_subfolder(category))
+                    } else {
+                        path.to_path_buf()
+                    }
+                } else if path.components().any(|c| {
+                    matches!(
+                        c,
+                        Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                    )
+                }) {
+                    base_dir.join(default_subfolder(category))
                 } else {
                     base_dir.join(path)
                 }
@@ -51,21 +174,17 @@ pub fn resolve_category_destination(
 }
 
 fn resolve_collision(dir: &Path, filename: &str) -> PathBuf {
-    let safe_name = Path::new(filename)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("download.bin");
-    let mut candidate = dir.join(safe_name);
+    let safe_name = sanitize_filename_component(filename);
+    let mut candidate = dir.join(&safe_name);
     if !candidate.exists() {
         return candidate;
     }
 
-    let stem = Path::new(safe_name)
+    let stem = Path::new(&safe_name)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("file");
-    let ext = Path::new(safe_name)
+    let ext = Path::new(&safe_name)
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| format!(".{}", e))
@@ -219,6 +338,22 @@ mod tests {
         let path_empty = resolve_category_destination(&base, "General", "..", &overrides).unwrap();
         assert_eq!(path_empty, base.join("General").join("download.bin"));
 
+        let path_ads = resolve_category_destination(&base, "General", "safe.txt:evil.exe", &overrides).unwrap();
+        assert_eq!(path_ads, base.join("General").join("safe.txt_evil.exe"));
+
+        let path_reserved = resolve_category_destination(&base, "General", "CON.txt", &overrides).unwrap();
+        assert_eq!(path_reserved, base.join("General").join("_CON.txt"));
+
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn validates_destination_path_rejects_traversal_ads_and_unc() {
+        assert!(validate_destination_path(Path::new(r"C:\Downloads\..\evil.exe")).is_err());
+        assert!(validate_destination_path(Path::new(r"C:\Downloads\file.txt:stream")).is_err());
+        assert!(validate_destination_path(Path::new(r"\\evil-server\share\file.exe")).is_err());
+        assert!(validate_destination_path(Path::new(r"relative\file.bin")).is_err());
+        assert!(validate_destination_path(Path::new(r"C:\Downloads\CON.txt")).is_err());
+        assert!(validate_destination_path(Path::new(r"C:\Downloads\safe_file.zip")).is_ok());
     }
 }
