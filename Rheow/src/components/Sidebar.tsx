@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { LayoutGroup, motion } from 'motion/react';
+import React, { useState, useEffect, useRef } from 'react';
+import { LayoutGroup, motion, useAnimate } from 'motion/react';
 import {
   Download,
   ArrowDown,
@@ -22,10 +22,225 @@ import { RheowLogo } from './brand/RheowLogo';
 import {
   prefersReducedMotion,
   resolveMotionTransition,
-  springDefault,
   springSidebar,
   springSnappy,
 } from '../utils/motion';
+
+type SidebarIconKind =
+  | 'all'
+  | 'downloading'
+  | 'completed'
+  | 'paused'
+  | 'queued'
+  | 'queues'
+  | 'scheduler'
+  | 'grabber'
+  | 'settings'
+  | 'collapse'
+  | 'expand'
+  | 'folder'
+  | 'drive';
+
+const ICON_IMPULSE_EASE = [0.22, 1, 0.36, 1] as const;
+
+interface SidebarAnimatedIconProps {
+  kind: SidebarIconKind;
+  trigger: number;
+  animateOnMount?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}
+
+/**
+ * Interruptible Apple-style per-icon click micro-animation (`useAnimate`).
+ * Starts from the live presentation transform on rapid re-clicks and skips all
+ * transform motion under `prefers-reduced-motion: reduce`.
+ */
+const SidebarAnimatedIcon: React.FC<SidebarAnimatedIconProps> = ({
+  kind,
+  trigger,
+  animateOnMount = false,
+  className,
+  children,
+}) => {
+  const [scope, animate] = useAnimate<HTMLSpanElement>();
+  const prevTriggerRef = useRef(animateOnMount ? 0 : trigger);
+
+  useEffect(() => {
+    if (trigger <= prevTriggerRef.current) {
+      prevTriggerRef.current = trigger;
+      return;
+    }
+    prevTriggerRef.current = trigger;
+
+    if (prefersReducedMotion() || !scope.current) return;
+
+    const el = scope.current;
+    let cancelled = false;
+
+    const run = async () => {
+      try {
+        if (kind === 'settings') {
+          // Apple rotation spring (damping ~0.8, response ~0.4): continuous additive gear turn
+          await animate(
+            el,
+            { rotate: trigger * 90 },
+            { type: 'spring', bounce: 0.2, duration: 0.44 }
+          );
+          return;
+        }
+
+        if (kind === 'all') {
+          await animate(el, { y: 2.5, scale: 0.92 }, { duration: 0.1, ease: ICON_IMPULSE_EASE });
+          if (cancelled) return;
+          await animate(el, { y: 0, scale: 1 }, { type: 'spring', bounce: 0.35, duration: 0.42 });
+          return;
+        }
+
+        if (kind === 'downloading') {
+          await animate(el, { y: 3, scaleY: 1.08 }, { duration: 0.1, ease: ICON_IMPULSE_EASE });
+          if (cancelled) return;
+          await animate(el, { y: 0, scaleY: 1 }, { type: 'spring', bounce: 0.32, duration: 0.4 });
+          return;
+        }
+
+        if (kind === 'completed') {
+          await animate(el, { scale: 1.24, rotate: -8 }, { duration: 0.1, ease: ICON_IMPULSE_EASE });
+          if (cancelled) return;
+          await animate(
+            el,
+            { scale: 1, rotate: 0 },
+            { type: 'spring', bounce: 0.36, duration: 0.44 }
+          );
+          return;
+        }
+
+        if (kind === 'paused') {
+          await animate(
+            el,
+            { scaleX: 0.82, scaleY: 1.14 },
+            { duration: 0.09, ease: ICON_IMPULSE_EASE }
+          );
+          if (cancelled) return;
+          await animate(
+            el,
+            { scaleX: 1, scaleY: 1 },
+            { type: 'spring', bounce: 0.28, duration: 0.38 }
+          );
+          return;
+        }
+
+        if (kind === 'queued') {
+          await animate(
+            el,
+            { rotate: 28, scale: 1.12 },
+            { duration: 0.11, ease: ICON_IMPULSE_EASE }
+          );
+          if (cancelled) return;
+          await animate(
+            el,
+            { rotate: 0, scale: 1 },
+            { type: 'spring', bounce: 0.28, duration: 0.42 }
+          );
+          return;
+        }
+
+        if (kind === 'queues') {
+          await animate(el, { y: -2.5, scale: 1.14 }, { duration: 0.1, ease: ICON_IMPULSE_EASE });
+          if (cancelled) return;
+          await animate(el, { y: 0, scale: 1 }, { type: 'spring', bounce: 0.32, duration: 0.42 });
+          return;
+        }
+
+        if (kind === 'scheduler') {
+          await animate(
+            el,
+            { rotate: -15, y: -1.5, scale: 1.12 },
+            { duration: 0.08, ease: ICON_IMPULSE_EASE }
+          );
+          if (cancelled) return;
+          await animate(
+            el,
+            { rotate: 11, y: -0.5, scale: 1.06 },
+            { duration: 0.09, ease: ICON_IMPULSE_EASE }
+          );
+          if (cancelled) return;
+          await animate(
+            el,
+            { rotate: 0, y: 0, scale: 1 },
+            { type: 'spring', bounce: 0.32, duration: 0.42 }
+          );
+          return;
+        }
+
+        if (kind === 'grabber') {
+          await animate(
+            el,
+            { rotate: 32, scale: 1.12 },
+            { duration: 0.12, ease: ICON_IMPULSE_EASE }
+          );
+          if (cancelled) return;
+          await animate(
+            el,
+            { rotate: 0, scale: 1 },
+            { type: 'spring', bounce: 0.24, duration: 0.45 }
+          );
+          return;
+        }
+
+        if (kind === 'collapse') {
+          await animate(el, { x: -2.5, scale: 0.92 }, { duration: 0.09, ease: ICON_IMPULSE_EASE });
+          if (cancelled) return;
+          await animate(el, { x: 0, scale: 1 }, { type: 'spring', bounce: 0.25, duration: 0.36 });
+          return;
+        }
+
+        if (kind === 'expand') {
+          await animate(el, { x: 1.5, scale: 1.12 }, { duration: 0.1, ease: ICON_IMPULSE_EASE });
+          if (cancelled) return;
+          await animate(el, { x: 0, scale: 1 }, { type: 'spring', bounce: 0.28, duration: 0.38 });
+          return;
+        }
+
+        if (kind === 'folder') {
+          await animate(
+            el,
+            { y: -2, rotate: -10, scale: 1.14 },
+            { duration: 0.1, ease: ICON_IMPULSE_EASE }
+          );
+          if (cancelled) return;
+          await animate(
+            el,
+            { y: 0, rotate: 0, scale: 1 },
+            { type: 'spring', bounce: 0.32, duration: 0.4 }
+          );
+          return;
+        }
+
+        // drive
+        await animate(el, { y: -1, scale: 1.18 }, { duration: 0.1, ease: ICON_IMPULSE_EASE });
+        if (cancelled) return;
+        await animate(el, { y: 0, scale: 1 }, { type: 'spring', bounce: 0.3, duration: 0.38 });
+      } catch {
+        // Ignore cancelled animation promises on rapid unmount/re-trigger
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [animate, kind, scope, trigger]);
+
+  return (
+    <span
+      ref={scope}
+      className={className ?? 'inline-flex shrink-0 items-center justify-center relative z-10'}
+    >
+      {children}
+    </span>
+  );
+};
 
 export type { PartitionInfo, ActiveView, StatusViewFilter };
 
@@ -84,6 +299,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   partitions: externalPartitions,
 }) => {
   const [fetchedPartitions, setFetchedPartitions] = useState<PartitionInfo[]>([]);
+  const [iconPulses, setIconPulses] = useState<Record<string, number>>({});
+
+  const triggerIcon = (id: string) => {
+    setIconPulses((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
+  };
 
   useEffect(() => {
     if (externalPartitions !== undefined) return;
@@ -149,7 +369,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const reducedMotion = prefersReducedMotion();
   const pillTransition = resolveMotionTransition(springSnappy);
   const tapSpring = resolveMotionTransition(springSnappy);
-  const gearTransition = resolveMotionTransition(springDefault);
 
   const navItemClass = (isActive: boolean) =>
     `relative w-full h-8 rounded-md px-[10px] flex items-center justify-between text-[13px] transition-colors duration-100 select-none ${
@@ -180,12 +399,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               whileTap={reducedMotion ? undefined : { scale: 0.94 }}
               transition={tapSpring}
-              onClick={onToggleCollapse}
+              onClick={() => {
+                triggerIcon('toggle');
+                onToggleCollapse();
+              }}
               title="Expand Sidebar"
               aria-label="Expand Sidebar"
               className="w-[22px] h-[22px] rounded-sm flex items-center justify-center hover:opacity-85 transition-opacity shrink-0"
             >
-              <RheowLogo variant="flow" size="sm" />
+              <SidebarAnimatedIcon kind="expand" trigger={iconPulses.toggle ?? 0} animateOnMount>
+                <RheowLogo variant="flow" size="sm" />
+              </SidebarAnimatedIcon>
             </motion.button>
 
             <nav aria-label="Sections" className="flex flex-col items-center gap-3 w-full">
@@ -193,7 +417,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 whileTap={reducedMotion ? undefined : { scale: 0.94 }}
                 transition={tapSpring}
-                onClick={() => onSelectDownloadsStatus('all')}
+                onClick={() => {
+                  triggerIcon('all');
+                  onSelectDownloadsStatus('all');
+                }}
                 title="Downloads"
                 aria-label="Downloads"
                 aria-current={activeView === 'downloads' ? 'page' : undefined}
@@ -207,14 +434,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
                 )}
-                <Download size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+                <SidebarAnimatedIcon kind="all" trigger={iconPulses.all ?? 0}>
+                  <Download size={15} strokeWidth={1.75} aria-hidden="true" />
+                </SidebarAnimatedIcon>
               </motion.button>
 
               <motion.button
                 type="button"
                 whileTap={reducedMotion ? undefined : { scale: 0.94 }}
                 transition={tapSpring}
-                onClick={() => onSelectView('queues')}
+                onClick={() => {
+                  triggerIcon('queues');
+                  onSelectView('queues');
+                }}
                 title="Queues"
                 aria-label="Queues"
                 aria-current={activeView === 'queues' ? 'page' : undefined}
@@ -228,14 +460,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
                 )}
-                <Layers size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+                <SidebarAnimatedIcon kind="queues" trigger={iconPulses.queues ?? 0}>
+                  <Layers size={15} strokeWidth={1.75} aria-hidden="true" />
+                </SidebarAnimatedIcon>
               </motion.button>
 
               <motion.button
                 type="button"
                 whileTap={reducedMotion ? undefined : { scale: 0.94 }}
                 transition={tapSpring}
-                onClick={() => onSelectView('scheduler')}
+                onClick={() => {
+                  triggerIcon('scheduler');
+                  onSelectView('scheduler');
+                }}
                 title={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
                 aria-label={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
                 aria-current={activeView === 'scheduler' ? 'page' : undefined}
@@ -249,7 +486,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
                 )}
-                <Timer size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+                <SidebarAnimatedIcon kind="scheduler" trigger={iconPulses.scheduler ?? 0}>
+                  <Timer size={15} strokeWidth={1.75} aria-hidden="true" />
+                </SidebarAnimatedIcon>
                 {showSchedulerDot && (
                   <span
                     aria-hidden="true"
@@ -262,7 +501,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 whileTap={reducedMotion ? undefined : { scale: 0.94 }}
                 transition={tapSpring}
-                onClick={() => onSelectView('grabber')}
+                onClick={() => {
+                  triggerIcon('grabber');
+                  onSelectView('grabber');
+                }}
                 title="Site Grabber"
                 aria-label="Site Grabber"
                 aria-current={activeView === 'grabber' ? 'page' : undefined}
@@ -276,7 +518,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
                 )}
-                <Globe size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+                <SidebarAnimatedIcon kind="grabber" trigger={iconPulses.grabber ?? 0}>
+                  <Globe size={15} strokeWidth={1.75} aria-hidden="true" />
+                </SidebarAnimatedIcon>
               </motion.button>
             </nav>
           </div>
@@ -285,7 +529,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             whileTap={reducedMotion ? undefined : { scale: 0.94 }}
             transition={tapSpring}
-            onClick={() => onSelectView('settings')}
+            onClick={() => {
+              triggerIcon('settings');
+              onSelectView('settings');
+            }}
             title="Settings"
             aria-label="Settings"
             aria-current={activeView === 'settings' ? 'page' : undefined}
@@ -299,13 +546,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
               />
             )}
-            <motion.span
-              className="relative z-10 inline-flex items-center justify-center"
-              animate={{ rotate: activeView === 'settings' && !reducedMotion ? 45 : 0 }}
-              transition={gearTransition}
-            >
+            <SidebarAnimatedIcon kind="settings" trigger={iconPulses.settings ?? 0}>
               <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
-            </motion.span>
+            </SidebarAnimatedIcon>
           </motion.button>
         </motion.aside>
       </LayoutGroup>
@@ -331,15 +574,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
               Rheow
             </span>
           </div>
-          <button
+          <motion.button
             type="button"
-            onClick={onToggleCollapse}
+            whileTap={reducedMotion ? undefined : { scale: 0.92 }}
+            transition={tapSpring}
+            onClick={() => {
+              triggerIcon('toggle');
+              onToggleCollapse();
+            }}
             title="Collapse Sidebar"
             aria-label="Collapse Sidebar"
             className="w-[26px] h-[26px] rounded-sm flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-popover transition-colors shrink-0"
           >
-            <PanelLeft size={13} strokeWidth={1.7} aria-hidden="true" />
-          </button>
+            <SidebarAnimatedIcon kind="collapse" trigger={iconPulses.toggle ?? 0} animateOnMount>
+              <PanelLeft size={13} strokeWidth={1.7} aria-hidden="true" />
+            </SidebarAnimatedIcon>
+          </motion.button>
         </div>
 
         {/* VIEWS */}
@@ -357,7 +607,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 whileTap={reducedMotion ? undefined : { scale: 0.975 }}
                 transition={tapSpring}
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => onSelectDownloadsStatus(item.id)}
+                onClick={() => {
+                  triggerIcon(item.id);
+                  onSelectDownloadsStatus(item.id);
+                }}
                 className={navItemClass(isActive)}
               >
                 {isActive && (
@@ -369,11 +622,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   />
                 )}
                 <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-                  <motion.span
-                    className="inline-flex shrink-0"
-                    animate={{ scale: isActive && !reducedMotion ? 1.04 : 1 }}
-                    transition={tapSpring}
-                  >
+                  <SidebarAnimatedIcon kind={item.id} trigger={iconPulses[item.id] ?? 0}>
                     <Icon
                       size={14}
                       strokeWidth={1.75}
@@ -385,7 +634,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : 'text-text-muted shrink-0'
                       }
                     />
-                  </motion.span>
+                  </SidebarAnimatedIcon>
                   <span className="truncate">{item.label}</span>
                 </span>
                 <span
@@ -415,7 +664,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 whileTap={reducedMotion ? undefined : { scale: 0.975 }}
                 transition={tapSpring}
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => onSelectView(item.id)}
+                onClick={() => {
+                  triggerIcon(item.id);
+                  onSelectView(item.id);
+                }}
                 className={navItemClass(isActive)}
               >
                 {isActive && (
@@ -427,17 +679,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   />
                 )}
                 <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-                  <motion.span
-                    className="inline-flex shrink-0"
-                    animate={{ scale: isActive && !reducedMotion ? 1.04 : 1 }}
-                    transition={tapSpring}
-                  >
+                  <SidebarAnimatedIcon kind={item.id} trigger={iconPulses[item.id] ?? 0}>
                     <Icon
                       size={14}
                       strokeWidth={1.75}
                       className={isActive ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'}
                     />
-                  </motion.span>
+                  </SidebarAnimatedIcon>
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.count !== undefined ? (
@@ -469,19 +717,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-text-muted">
                 STORAGE
               </span>
-              <button
+              <motion.button
                 type="button"
-                onClick={() =>
-                  onOpenDownloadsFolder
-                    ? onOpenDownloadsFolder()
-                    : partitions[0] && handleOpenDrive(partitions[0].letter)
-                }
+                whileTap={reducedMotion ? undefined : { scale: 0.92 }}
+                transition={tapSpring}
+                onClick={() => {
+                  triggerIcon('folder');
+                  if (onOpenDownloadsFolder) {
+                    onOpenDownloadsFolder();
+                  } else if (partitions[0]) {
+                    handleOpenDrive(partitions[0].letter);
+                  }
+                }}
                 title="Open Downloads Folder"
                 aria-label="Open Downloads Folder"
                 className="w-[26px] h-[26px] rounded-sm flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-popover transition-colors"
               >
-                <FolderOpen size={13} strokeWidth={1.6} aria-hidden="true" />
-              </button>
+                <SidebarAnimatedIcon kind="folder" trigger={iconPulses.folder ?? 0}>
+                  <FolderOpen size={13} strokeWidth={1.6} aria-hidden="true" />
+                </SidebarAnimatedIcon>
+              </motion.button>
             </div>
 
             <div className="flex flex-col gap-2 max-h-[220px] overflow-y-auto custom-scrollbar">
@@ -491,12 +746,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 // Rust `disk.rs` already returns `"OS (C:)"` and `"29 GB free"` — render verbatim (`ENG-02`)
                 const label = drive.name?.trim() || `Local Disk (${drive.letter})`;
                 const freeText = drive.free_display?.trim() || '0 GB free';
+                const driveKey = `drive-${drive.letter}`;
 
                 return (
-                  <button
+                  <motion.button
                     key={drive.letter}
                     type="button"
-                    onClick={() => handleOpenDrive(drive.letter)}
+                    whileTap={reducedMotion ? undefined : { scale: 0.985 }}
+                    transition={tapSpring}
+                    onClick={() => {
+                      triggerIcon(driveKey);
+                      handleOpenDrive(drive.letter);
+                    }}
                     title={`Open ${label}`}
                     className="rheow-card w-full px-[9px] py-[10px] flex flex-col gap-[7px] text-left hover:border-border-hover transition-colors shrink-0"
                   >
@@ -510,7 +771,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               : 'bg-badge-blue-bg border-accent-primary/60 text-accent-primary'
                           }`}
                         >
-                          <HardDrive size={12} strokeWidth={1.8} />
+                          <SidebarAnimatedIcon kind="drive" trigger={iconPulses[driveKey] ?? 0}>
+                            <HardDrive size={12} strokeWidth={1.8} />
+                          </SidebarAnimatedIcon>
                         </span>
                         <span className="text-[12px] font-medium text-text-primary truncate">
                           {label}
@@ -542,7 +805,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         {formatUsedCompact(drive.used_bytes)} / {formatTotalGb(drive.total_bytes)}
                       </span>
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -554,7 +817,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           whileTap={reducedMotion ? undefined : { scale: 0.975 }}
           transition={tapSpring}
           aria-current={activeView === 'settings' ? 'page' : undefined}
-          onClick={() => onSelectView('settings')}
+          onClick={() => {
+            triggerIcon('settings');
+            onSelectView('settings');
+          }}
           className={navItemClass(activeView === 'settings')}
         >
           {activeView === 'settings' && (
@@ -566,11 +832,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           )}
           <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-            <motion.span
-              className="inline-flex shrink-0"
-              animate={{ rotate: activeView === 'settings' && !reducedMotion ? 45 : 0 }}
-              transition={gearTransition}
-            >
+            <SidebarAnimatedIcon kind="settings" trigger={iconPulses.settings ?? 0}>
               <Settings
                 size={14}
                 strokeWidth={1.75}
@@ -579,7 +841,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   activeView === 'settings' ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'
                 }
               />
-            </motion.span>
+            </SidebarAnimatedIcon>
             <span className="truncate">Settings</span>
           </span>
         </motion.button>
