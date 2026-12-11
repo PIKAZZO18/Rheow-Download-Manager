@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { LayoutGroup, motion, useAnimate } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useAnimate } from 'motion/react';
 import {
   Download,
   ArrowDown,
@@ -565,7 +565,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         className="h-full shrink-0 bg-bg-sidebar border-r border-border-default flex flex-col justify-between py-[14px] px-3 select-none z-20 overflow-hidden"
       >
       {/* Top Group: Brand + VIEWS + TOOLS */}
-      <div className="flex flex-col gap-4 min-h-0 overflow-y-auto custom-scrollbar">
+      <div className="flex flex-col gap-4 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         {/* Brand Row */}
         <div className="h-8 flex items-center justify-between pl-1 pr-0.5 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -594,7 +594,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* VIEWS */}
         <nav aria-label="Download views" className="flex flex-col gap-[3px]">
-          <div className="px-[10px] pt-0.5 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-text-muted">
+          <div className="px-[10px] pt-0.5 pb-1 text-[11px] leading-[14px] font-medium uppercase tracking-[0.06em] text-text-muted">
             VIEWS
           </div>
           {viewItems.map((item) => {
@@ -615,8 +615,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 {isActive && (
                   <motion.span
-                    layoutId="sidebar-active-pill"
+                    layoutId="sidebar-nav-pill"
                     aria-hidden="true"
+                    initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
                     transition={pillTransition}
                     className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
@@ -651,7 +653,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* TOOLS */}
         <nav aria-label="Tools" className="flex flex-col gap-[3px]">
-          <div className="px-[10px] pt-0.5 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-text-muted">
+          <div className="px-[10px] pt-0.5 pb-1 text-[11px] leading-[14px] font-medium uppercase tracking-[0.06em] text-text-muted">
             TOOLS
           </div>
           {toolItems.map((item) => {
@@ -672,8 +674,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 {isActive && (
                   <motion.span
-                    layoutId="sidebar-active-pill"
+                    layoutId="sidebar-nav-pill"
                     aria-hidden="true"
+                    initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
                     transition={pillTransition}
                     className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
@@ -823,14 +827,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }}
           className={navItemClass(activeView === 'settings')}
         >
-          {activeView === 'settings' && (
-            <motion.span
-              layoutId="sidebar-active-pill"
-              aria-hidden="true"
-              transition={pillTransition}
-              className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
-            />
-          )}
+          <AnimatePresence initial={false}>
+            {activeView === 'settings' && (
+              <motion.span
+                key="sidebar-settings-pill"
+                aria-hidden="true"
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
+                transition={pillTransition}
+                className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
+              />
+            )}
+          </AnimatePresence>
           <span className="relative z-10 flex items-center gap-2.5 min-w-0">
             <SidebarAnimatedIcon kind="settings" trigger={iconPulses.settings ?? 0}>
               <Settings
