@@ -234,6 +234,8 @@ export function addAndStartDownload(params: AddDownloadParams): Promise<string> 
     queueId: params.queueId ?? 'main',
     username: params.username ?? null,
     password: params.password ?? null,
+    pageUrl: params.pageUrl ?? null,
+    description: params.description ?? null,
   });
 }
 
@@ -454,6 +456,17 @@ export function updateDownloadUrl(params: UpdateDownloadUrlParams): Promise<void
     etag: params.etag ?? null,
     lastModified: params.lastModified ?? null,
     autoResume: params.autoResume ?? true,
+  });
+}
+
+/** #49 `update_download_description` */
+export function updateDownloadDescription(
+  id: string,
+  description: string | null
+): Promise<void> {
+  return callCommand<void>('update_download_description', {
+    id,
+    description,
   });
 }
 

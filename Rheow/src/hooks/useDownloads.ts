@@ -14,6 +14,7 @@ import {
   resumeDownload,
   resumeDownloads,
   setDownloadSpeedLimit,
+  updateDownloadDescription,
 } from '../lib/native-bridge';
 import type { MockScenario } from '../lib/mock-bridge';
 import type {
@@ -121,6 +122,7 @@ export interface UseDownloadsResult {
   toggleSelectAll: (visibleList: DownloadItem[]) => void;
   clearSelection: () => void;
   applyRefreshedLinkLocal: (id: string, patch: RefreshedLinkPatch) => void;
+  updateDescription: (id: string, description: string) => Promise<void>;
 }
 
 export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsResult {
@@ -267,6 +269,8 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
           progress,
           speed,
           eta,
+          last_try_at,
+          last_result,
         } = payload;
         if (status === 'deleted') {
           setDownloads((prev) => prev.filter((item) => item.id !== id));
@@ -300,6 +304,8 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
                 supportsRange:
                   supports_range !== undefined ? supports_range : item.supportsRange,
                 errorMessage: nextStatus === 'error' ? (error ?? item.errorMessage) : undefined,
+                lastTryAt: last_try_at !== undefined ? (last_try_at ?? undefined) : item.lastTryAt,
+                lastResult: last_result !== undefined ? (last_result ?? undefined) : item.lastResult,
                 downloadedSize:
                   downloaded_bytes !== undefined
                     ? downloaded_bytes
@@ -922,6 +928,23 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
     []
   );
 
+  const updateDescription = useCallback(async (id: string, description: string) => {
+    const cleaned = description.trim();
+    const nextVal = cleaned.length > 0 ? cleaned : undefined;
+    const prevItem = downloadsRef.current.find((d) => d.id === id);
+    setDownloads((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, description: nextVal } : d))
+    );
+    try {
+      await updateDownloadDescription(id, cleaned.length > 0 ? cleaned : null);
+    } catch (err) {
+      setDownloads((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, description: prevItem?.description } : d))
+      );
+      onToast?.(`Failed to save description: ${String(err)}`);
+    }
+  }, [onToast]);
+
   return {
     downloads,
     setDownloads,
@@ -966,5 +989,6 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
     toggleSelectAll,
     clearSelection,
     applyRefreshedLinkLocal,
+    updateDescription,
   };
 }

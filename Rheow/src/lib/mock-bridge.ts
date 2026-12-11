@@ -209,7 +209,6 @@ export type MockModalDescriptor =
   | {
       kind: 'properties';
       download: DownloadItem;
-      initialCookieRevealed?: boolean;
       scrollToBottom?: boolean;
     };
 
@@ -1660,9 +1659,11 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
         eTag: '"a7f3-9c10e42b-11"',
         lastModified: 'Tue, 08 Dec 2026 14:22:00 GMT',
         createdAt: '2026-12-10T21:14:03',
-        referer: 'https://mozilla.org/firefox/new',
-        cookie:
-          'session_id=9f8a2c4b71e0; cf_clearance=3e7d9a1c4b2f88e0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab',
+        lastTryAt: '2026-12-10T21:18:42',
+        pageUrl: 'https://www.mozilla.org/en-US/firefox/new/',
+        referer: 'https://www.mozilla.org/',
+        description: 'Official Windows x64 installer — workstation build',
+        lastResult: 'HTTP 206 Partial Content · 5 of 8 streams active',
         segments: lanePcts.map((pct, i) => {
           const start = i * laneBytes;
           const end = i === 7 ? totalBytes - 1 : start + laneBytes - 1;
@@ -1683,14 +1684,13 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
       return createBaseScenario(
         slug,
         isScrolled
-          ? 'Rheow — 06X Properties & Segments (Lanes & Cookie)'
+          ? 'Rheow — 06X Properties & Segments (Scrolled)'
           : 'Rheow — 06W Properties & Segments (Downloading)',
         {
           downloads: [propsDownloading, ...MODAL_BG_2_DOWNLOADS.slice(1)],
           openModal: {
             kind: 'properties',
             download: propsDownloading,
-            initialCookieRevealed: isScrolled,
             scrollToBottom: isScrolled,
           },
         }
@@ -1703,6 +1703,11 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
         eTag: '"bm-dr19-88c1a"',
         authUsername: 'studio_pro',
         speedLimitKb: 2048,
+        pageUrl: 'https://www.blackmagicdesign.com/products/davinciresolve',
+        referer: 'https://cdn-eu.blackmagic.com/',
+        description: 'Studio 19 archive — backup before workstation upgrade',
+        lastTryAt: '2026-12-10T21:05:19',
+        lastResult: 'HTTP 403 Forbidden · Token rejected on lanes #3–#4 (38% saved)',
         errorMessage: 'HTTP 403 Expired Link across 4 segments — refresh URL to resume.',
       };
       return createBaseScenario(slug, 'Rheow — 06Y Properties & Segments (Error)', {
@@ -1724,6 +1729,8 @@ function buildScenarioBySlug(slug: MockFrameSlug): MockScenario {
         eta: 'Done',
         createdAt: '2026-12-10T21:11:04',
         completedAt: '2026-12-10T21:11:19',
+        lastTryAt: '2026-12-10T21:11:04',
+        lastResult: 'Transfer complete · All 8 segments verified on disk',
         eTag: '"8b4c-go1232-win"',
         lastModified: 'Thu, 01 Oct 2026 18:05:00 GMT',
         segments: makeSegments(78.13 * MB, 100, 8),
@@ -2351,6 +2358,15 @@ export async function mockInvoke<T>(
         status: p.autoResume === false ? 'paused' : 'downloading',
         url: p.url,
       });
+      return undefined as T;
+    }
+
+    case 'update_download_description': {
+      const id = String(args.id ?? '');
+      const desc = typeof args.description === 'string' && args.description.trim() ? args.description.trim() : null;
+      state.downloads = state.downloads.map((d) =>
+        d.id === id ? { ...d, description: desc } : d
+      );
       return undefined as T;
     }
 

@@ -5,8 +5,6 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileText,
   FolderOpen,
   Gauge,
@@ -35,7 +33,6 @@ export interface PropertiesModalProps {
   globalSpeedLimitKb?: number | null;
   enableSpeedLimiterOnStartup?: boolean;
   isGlobalCapLive?: boolean;
-  initialCookieRevealed?: boolean;
   initialScrollToBottom?: boolean;
   onClose: () => void;
   onCopyText: (value: string, successToast: string) => Promise<void> | void;
@@ -46,6 +43,7 @@ export interface PropertiesModalProps {
   onRefreshLink: (item: DownloadItem) => void;
   onLimitSpeed: (item: DownloadItem) => void;
   onCheckResumeSupport: (id: string) => Promise<boolean>;
+  onUpdateDescription?: (id: string, description: string) => Promise<void> | void;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -101,31 +99,16 @@ function formatHttpDate(raw?: string): string {
   return `${day} ${mon} ${yr} ${hh}:${mm}`;
 }
 
-function formatRefererHost(referer?: string): string {
-  if (!referer || !referer.trim()) return '—';
-  try {
-    const parsed = new URL(referer);
-    const path = parsed.pathname === '/' ? '' : parsed.pathname;
-    return `${parsed.hostname}${path}`;
-  } catch {
-    return referer;
-  }
-}
-
-function maskCookieValue(cookie: string): string {
-  const dots = '•'.repeat(Math.min(28, Math.max(12, cookie.length)));
-  return `${dots} (${cookie.length} chars)`;
-}
-
-type CopyKey = 'url' | 'path' | 'cookie' | null;
+type CopyKey = 'url' | 'page' | 'path' | null;
 
 /**
- * Unified read-only inspector + quick-action modal matching FigCraft `06W`–`06Z`
- * (`Mintify Bites Design System`): Overview, Source/Save Path, HTTP/Auth Metadata,
- * masked Cookie Header, and live Connection Lanes (`#1..#N`).
+ * Unified inspector + quick-action modal matching FigCraft `06W`–`06Z`
+ * (`Mintify Bites Design System`): Overview, Source URL / Web Page / Save Path,
+ * inline-editable Description, HTTP/Auth Metadata with Last Try & persistent Result,
+ * and live Connection Lanes (`#1..#N`).
  */
 export const PropertiesModal: React.FC<PropertiesModalProps> = (props) => {
-  const { isOpen, item, onClose, initialCookieRevealed = false } = props;
+  const { isOpen, item, onClose } = props;
   const titleId = useId();
 
   if (!isOpen || !item) return null;
@@ -138,7 +121,7 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = (props) => {
       titleId={titleId}
     >
       <PropertiesModalContent
-        key={`${item.id}:${initialCookieRevealed ? '1' : '0'}`}
+        key={`${item.id}:${item.description ?? ''}`}
         {...props}
         item={item}
         titleId={titleId}
@@ -162,7 +145,6 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
   globalSpeedLimitKb,
   enableSpeedLimiterOnStartup = false,
   isGlobalCapLive = false,
-  initialCookieRevealed = false,
   initialScrollToBottom = false,
   onClose,
   onCopyText,
@@ -173,11 +155,20 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
   onRefreshLink,
   onLimitSpeed,
   onCheckResumeSupport,
+  onUpdateDescription,
 }) => {
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [cookieRevealed, setCookieRevealed] = useState(initialCookieRevealed);
+  const [descriptionDraft, setDescriptionDraft] = useState(item.description ?? '');
   const [copiedKey, setCopiedKey] = useState<CopyKey>(null);
   const [isCheckingResume, setIsCheckingResume] = useState(false);
+
+  const commitDescription = () => {
+    const trimmed = descriptionDraft.trim();
+    const persisted = (item.description ?? '').trim();
+    if (trimmed !== persisted) {
+      void onUpdateDescription?.(item.id, trimmed);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen || !initialScrollToBottom) return;
@@ -254,9 +245,10 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
   const laneGapClass =
     laneCount <= 8 ? 'gap-[5px]' : laneCount <= 16 ? 'gap-[3px]' : 'gap-[2px]';
 
-  const openPageTarget = [item.referer, item.url].find(
-    (candidate) => typeof candidate === 'string' && /^https?:\/\//i.test(candidate.trim())
-  );
+  const webPageTarget =
+    typeof item.pageUrl === 'string' && /^https?:\/\//i.test(item.pageUrl.trim())
+      ? item.pageUrl.trim()
+      : null;
 
   const handleCopy = async (key: Exclude<CopyKey, null>, value: string, toast: string) => {
     await onCopyText(value, toast);
@@ -267,9 +259,9 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
   };
 
   const chipBtnCls =
-    'h-[26px] px-[9px] rounded-sm border border-border-hover bg-bg-canvas text-[11px] font-medium text-text-secondary hover:text-text-primary hover:border-border-control inline-flex items-center gap-[5px] transition-colors shrink-0 disabled:opacity-45';
+    'h-[24px] px-2 rounded-sm border border-border-hover bg-bg-canvas text-[11px] font-medium text-text-secondary hover:text-text-primary hover:border-border-control inline-flex items-center gap-[5px] transition-colors shrink-0 disabled:opacity-45';
 
-  // Dynamic metadata grid matching FigCraft 06W–06Z (renders always-relevant + populated fields without empty bloat)
+  // Dynamic metadata grid matching FigCraft 06W–06Z
   const kvEntries: Array<{ label: string; value: string; colorClass?: string; mono?: boolean; title?: string }> = [
     {
       label: 'Connections',
@@ -286,34 +278,81 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
     kvEntries.push(
       { label: 'Created', value: formatTimestamp(item.createdAt), colorClass: 'text-text-secondary', mono: true },
       { label: 'Completed', value: formatTimestamp(item.completedAt), colorClass: 'text-ink-success-bright', mono: true },
+      { label: 'Last Try', value: formatTimestamp(item.lastTryAt || item.createdAt), colorClass: 'text-text-secondary', mono: true },
+      {
+        label: 'Referer',
+        value: item.referer?.trim() ? item.referer.trim() : 'None',
+        colorClass: item.referer?.trim() ? 'text-text-secondary' : 'text-text-muted',
+        mono: Boolean(item.referer?.trim()),
+        title: item.referer || undefined,
+      },
       { label: 'ETag', value: item.eTag || '—', colorClass: 'text-text-secondary', mono: true, title: item.eTag || undefined },
       { label: 'Last-Modified', value: formatHttpDate(item.lastModified), colorClass: 'text-text-secondary', mono: true },
     );
-    if (item.referer) {
-      kvEntries.push({ label: 'Referer', value: formatRefererHost(item.referer), colorClass: 'text-text-secondary', mono: true, title: item.referer });
-    }
-    if (item.authUsername) {
-      kvEntries.push({ label: 'Auth User', value: item.authUsername, colorClass: 'text-text-primary', mono: true });
-    }
+  } else if (isError) {
+    kvEntries.push(
+      { label: 'ETag', value: item.eTag || '—', colorClass: 'text-text-secondary', mono: true, title: item.eTag || undefined },
+      { label: 'Last Try', value: formatTimestamp(item.lastTryAt || item.createdAt), colorClass: 'text-ink-warning-bright', mono: true },
+      {
+        label: 'Referer',
+        value: item.referer?.trim() ? item.referer.trim() : 'None',
+        colorClass: item.referer?.trim() ? 'text-text-secondary' : 'text-text-muted',
+        mono: Boolean(item.referer?.trim()),
+        title: item.referer || undefined,
+      },
+      {
+        label: 'Auth User',
+        value: item.authUsername?.trim() ? item.authUsername.trim() : 'None',
+        colorClass: item.authUsername?.trim() ? 'text-text-primary' : 'text-text-muted',
+        mono: Boolean(item.authUsername?.trim()),
+      },
+    );
   } else {
-    kvEntries.push({ label: 'ETag', value: item.eTag || '—', colorClass: 'text-text-secondary', mono: true, title: item.eTag || undefined });
-    if (item.lastModified) {
-      kvEntries.push({ label: 'Last-Modified', value: formatHttpDate(item.lastModified), colorClass: 'text-text-secondary', mono: true });
-    }
-    if (item.authUsername) {
-      kvEntries.push({ label: 'Auth User', value: item.authUsername, colorClass: 'text-text-primary', mono: true });
-    }
-    if (!isError) {
-      kvEntries.push(
-        { label: 'Created', value: formatTimestamp(item.createdAt), colorClass: 'text-text-secondary', mono: true },
-        { label: 'Referer', value: formatRefererHost(item.referer), colorClass: 'text-text-secondary', mono: true, title: item.referer || undefined },
-      );
-    }
+    kvEntries.push(
+      { label: 'ETag', value: item.eTag || '—', colorClass: 'text-text-secondary', mono: true, title: item.eTag || undefined },
+      { label: 'Last-Modified', value: formatHttpDate(item.lastModified), colorClass: 'text-text-secondary', mono: true },
+      { label: 'Created', value: formatTimestamp(item.createdAt), colorClass: 'text-text-secondary', mono: true },
+      { label: 'Last Try', value: formatTimestamp(item.lastTryAt || item.createdAt), colorClass: 'text-text-primary', mono: true },
+      {
+        label: 'Referer',
+        value: item.referer?.trim() ? item.referer.trim() : 'None',
+        colorClass: item.referer?.trim() ? 'text-text-secondary' : 'text-text-muted',
+        mono: Boolean(item.referer?.trim()),
+        title: item.referer || undefined,
+      },
+      {
+        label: 'Auth User',
+        value: item.authUsername?.trim() ? item.authUsername.trim() : 'None',
+        colorClass: item.authUsername?.trim() ? 'text-text-primary' : 'text-text-muted',
+        mono: Boolean(item.authUsername?.trim()),
+      },
+    );
   }
   const kvRows: Array<typeof kvEntries> = [];
   for (let i = 0; i < kvEntries.length; i += 2) {
     kvRows.push(kvEntries.slice(i, i + 2));
   }
+
+  const persistedResultText =
+    item.lastResult?.trim() ||
+    (isError ? item.errorMessage?.trim() : '') ||
+    (isCompleted
+      ? `Transfer complete · ${laneCount > 1 ? `All ${laneCount} segments verified on disk` : 'File saved to disk'}`
+      : isPaused
+        ? 'Paused by user'
+        : isQueued
+          ? 'Queued'
+          : `HTTP 206 Partial Content · ${laneCount} parallel streams`);
+
+  const persistedResultColor = isCompleted
+    ? 'text-ink-success-bright'
+    : isError
+      ? 'text-ink-danger-bright'
+      : isPaused
+        ? 'text-ink-warning-bright'
+        : isDownloading
+          ? 'text-accent-text'
+          : 'text-text-secondary';
 
   return (
     <>
@@ -413,12 +452,12 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
           </div>
         )}
 
-        {/* Section B: Source URL & Save Path */}
+        {/* Section B: Source URL, Web Page & Save Path */}
         <div className="rheow-card overflow-hidden shrink-0">
-          <div className="px-[14px] py-2.5 border-b border-border-divider flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
+          <div className="px-[14px] py-2 border-b border-border-divider flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 h-6">
               <span className="text-[11px] font-medium text-text-muted">Source URL</span>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -433,33 +472,70 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
                   )}
                   <span>{copiedKey === 'url' ? 'Copied' : 'Copy URL'}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={!openPageTarget}
-                  onClick={() => {
-                    if (openPageTarget) {
-                      void openBrowserUrl(openPageTarget);
-                    }
-                  }}
-                  className={chipBtnCls}
-                >
-                  <ExternalLink size={11} aria-hidden="true" />
-                  <span>Open Page</span>
-                </button>
               </div>
             </div>
             <div
               title={item.url}
-              className="h-[30px] px-2.5 rounded-sm bg-bg-canvas border border-border-default flex items-center min-w-0"
+              className="h-[28px] px-2.5 rounded-sm bg-bg-canvas border border-border-default flex items-center min-w-0"
             >
               <span className="font-mono text-[12px] text-text-primary truncate">{item.url}</span>
             </div>
           </div>
 
-          <div className="px-[14px] py-2.5 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
+          <div className="px-[14px] py-2 border-b border-border-divider flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 h-6">
+              <span className="text-[11px] font-medium text-text-muted">Web Page</span>
+              {webPageTarget && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopy('page', webPageTarget, 'Web page URL copied to clipboard')
+                    }
+                    className={chipBtnCls}
+                  >
+                    {copiedKey === 'page' ? (
+                      <Check size={11} className="text-status-success" aria-hidden="true" />
+                    ) : (
+                      <Copy size={11} aria-hidden="true" />
+                    )}
+                    <span>{copiedKey === 'page' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void openBrowserUrl(webPageTarget);
+                    }}
+                    className={chipBtnCls}
+                  >
+                    <ExternalLink size={11} aria-hidden="true" />
+                    <span>Open Page</span>
+                  </button>
+                </div>
+              )}
+            </div>
+            <div
+              title={webPageTarget ?? undefined}
+              className="h-[28px] px-2.5 rounded-sm bg-bg-canvas border border-border-default flex items-center min-w-0"
+            >
+              {webPageTarget ? (
+                <button
+                  type="button"
+                  onClick={() => void openBrowserUrl(webPageTarget)}
+                  className="font-mono text-[12px] text-accent-text hover:underline truncate text-left w-full"
+                >
+                  {webPageTarget}
+                </button>
+              ) : (
+                <span className="text-[12px] text-text-muted">None</span>
+              )}
+            </div>
+          </div>
+
+          <div className="px-[14px] py-2 flex flex-col gap-1">
+            <div className="flex items-center justify-between gap-2 h-6">
               <span className="text-[11px] font-medium text-text-muted">Save Path</span>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -486,7 +562,7 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
             </div>
             <div
               title={item.destinationPath}
-              className="h-[30px] px-2.5 rounded-sm bg-bg-canvas border border-border-default flex items-center min-w-0"
+              className="h-[28px] px-2.5 rounded-sm bg-bg-canvas border border-border-default flex items-center min-w-0"
             >
               <span className="font-mono text-[12px] text-text-primary truncate">
                 {item.destinationPath}
@@ -495,8 +571,37 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
           </div>
         </div>
 
-        {/* Section C: Transfer, HTTP & Masked Cookie Metadata */}
+        {/* Section C: Description, HTTP Metadata & Persistent Result */}
         <div className="rheow-card overflow-hidden shrink-0">
+          <div className="px-[14px] py-[9px] border-b border-border-divider flex flex-col gap-[5px]">
+            <label
+              htmlFor={`desc-${item.id}`}
+              className="text-[11px] font-medium text-text-muted leading-[13px]"
+            >
+              Description
+            </label>
+            <input
+              id={`desc-${item.id}`}
+              type="text"
+              value={descriptionDraft}
+              onChange={(e) => setDescriptionDraft(e.target.value)}
+              onBlur={commitDescription}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setDescriptionDraft(item.description ?? '');
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Add a note…"
+              className={`h-[28px] w-full px-2.5 rounded-sm bg-bg-canvas border text-[12px] text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-primary transition-colors ${
+                descriptionDraft.trim() ? 'border-border-hover' : 'border-border-default'
+              }`}
+            />
+          </div>
+
           {kvRows.map((pair, rIdx) => (
             <div key={rIdx} className="grid grid-cols-2 border-b border-border-divider">
               {pair.map((cell) => (
@@ -515,61 +620,14 @@ const PropertiesModalContent: React.FC<PropertiesModalContentProps> = ({
             </div>
           ))}
 
-          <div className="px-3 py-[9px] flex items-center justify-between gap-2.5 min-w-0">
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-text-muted leading-[13px]">Cookie Header</p>
-              {item.cookie ? (
-                <p
-                  title={cookieRevealed ? item.cookie : undefined}
-                  className={`font-mono text-[12px] leading-[15px] mt-[2px] truncate ${
-                    cookieRevealed ? 'text-text-primary' : 'text-text-secondary'
-                  }`}
-                >
-                  {cookieRevealed ? item.cookie : maskCookieValue(item.cookie)}
-                </p>
-              ) : (
-                <p className="text-[12px] leading-[15px] text-text-muted mt-[2px]">None</p>
-              )}
-            </div>
-
-            {item.cookie && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setCookieRevealed((v) => !v)}
-                  className={`h-[26px] px-[9px] rounded-sm border text-[11px] font-medium inline-flex items-center gap-[5px] transition-colors shrink-0 ${
-                    cookieRevealed
-                      ? 'bg-surface-info-subtle border-accent-primary text-text-info-light'
-                      : 'bg-bg-canvas border-border-hover text-text-secondary hover:text-text-primary hover:border-border-control'
-                  }`}
-                >
-                  {cookieRevealed ? (
-                    <EyeOff size={11} aria-hidden="true" />
-                  ) : (
-                    <Eye size={11} aria-hidden="true" />
-                  )}
-                  <span>{cookieRevealed ? 'Hide' : 'Show'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleCopy(
-                      'cookie',
-                      item.cookie ?? '',
-                      'Cookie header copied to clipboard'
-                    )
-                  }
-                  className={chipBtnCls}
-                >
-                  {copiedKey === 'cookie' ? (
-                    <Check size={11} className="text-status-success" aria-hidden="true" />
-                  ) : (
-                    <Copy size={11} aria-hidden="true" />
-                  )}
-                  <span>{copiedKey === 'cookie' ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-            )}
+          <div className="px-3 py-[9px] flex flex-col gap-[3px] min-w-0">
+            <p className="text-[11px] font-medium text-text-muted leading-[13px]">Result</p>
+            <p
+              title={persistedResultText}
+              className={`font-mono text-[12px] font-medium leading-[15px] break-words ${persistedResultColor}`}
+            >
+              {persistedResultText}
+            </p>
           </div>
         </div>
 

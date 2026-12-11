@@ -909,6 +909,8 @@ async fn add_and_start_download(
     queue_id: Option<String>,
     username: Option<String>,
     password: Option<String>,
+    page_url: Option<String>,
+    description: Option<String>,
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
     let is_later = download_later.unwrap_or(false);
@@ -925,6 +927,13 @@ async fn add_and_start_download(
     } else {
         None
     };
+    let clean_page_url = page_url
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
+    let clean_description = description
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty());
+    let now = chrono::Utc::now().to_rfc3339();
 
     let record = DownloadRecord {
         id: id.clone(),
@@ -940,7 +949,7 @@ async fn add_and_start_download(
         etag: etag.clone(),
         last_modified: last_modified.clone(),
         open_folder_on_finish,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: now.clone(),
         completed_at: None,
         cookie: cookie.clone(),
         referer: referer.clone(),
@@ -950,6 +959,14 @@ async fn add_and_start_download(
         queue_id: target_queue.clone(),
         auth_username: auth_username.clone(),
         auth_password: auth_password.clone(),
+        page_url: clean_page_url,
+        description: clean_description,
+        last_try_at: if is_later { None } else { Some(now) },
+        last_result: Some(if is_later {
+            "Queued".to_string()
+        } else {
+            "Connecting…".to_string()
+        }),
         segments: Vec::new(),
     };
 
@@ -1619,6 +1636,18 @@ async fn update_download_url(
     Ok(())
 }
 
+#[tauri::command]
+async fn update_download_description(
+    state: State<'_, AppState>,
+    id: String,
+    description: Option<String>,
+) -> Result<(), String> {
+    state
+        .db
+        .update_download_description(&id, description.as_deref())
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(target_os = "windows")]
 fn get_clipboard_text_win() -> Option<String> {
     use std::ffi::c_void;
@@ -2210,6 +2239,7 @@ fn main() {
             execute_scheduled_action_now,
             open_browser_url,
             update_download_url,
+            update_download_description,
             read_clipboard_text,
             check_resume_support,
             updater::get_update_state,

@@ -61,6 +61,10 @@ export interface DownloadRecord {
   supports_range: boolean;
   queue_id: string;
   auth_username?: string | null;
+  page_url?: string | null;
+  description?: string | null;
+  last_try_at?: string | null;
+  last_result?: string | null;
   segments?: SegmentStateDto[];
 }
 
@@ -89,6 +93,10 @@ export interface DownloadItem {
   supportsRange?: boolean;
   queueId?: string;
   authUsername?: string;
+  pageUrl?: string;
+  description?: string;
+  lastTryAt?: string;
+  lastResult?: string;
   errorMessage?: string;
   segments: DownloadSegment[];
 }
@@ -135,6 +143,8 @@ export interface AddDownloadParams {
   queueId?: string | null;
   username?: string | null;
   password?: string | null;
+  pageUrl?: string | null;
+  description?: string | null;
 }
 
 /** Arguments for Rust `update_download_url` (camelCase per Tauri v2 command binding). */
@@ -156,6 +166,8 @@ export interface ProbeDownloadParams {
   timeoutSeconds?: number | null;
   username?: string | null;
   password?: string | null;
+  pageUrl?: string | null;
+  description?: string | null;
 }
 
 /** Payload emitted by Rust `download-progress` event (`engine::DownloadProgressPayload`). */
@@ -183,6 +195,8 @@ export interface DownloadStatusChangedPayload {
   progress?: number;
   speed?: number;
   eta?: string;
+  last_try_at?: string | null;
+  last_result?: string | null;
 }
 
 /** Payload emitted by Rust `download-speed-limit-changed` event. */
@@ -216,6 +230,7 @@ export interface BrowserAddDownloadPayload {
   destinationPath?: string;
   username?: string;
   password?: string;
+  pageUrl?: string | null;
 }
 
 /** Payload emitted by Rust `browser-add-batch` event (`server::BrowserBatchAddPayload`). */
@@ -380,6 +395,10 @@ export function mapDownloadRecordToItem(record: DownloadRecord): DownloadItem {
     supportsRange: record.supports_range,
     queueId: record.queue_id || 'main',
     authUsername: record.auth_username ?? undefined,
+    pageUrl: record.page_url ?? undefined,
+    description: record.description ?? undefined,
+    lastTryAt: record.last_try_at ?? undefined,
+    lastResult: record.last_result ?? undefined,
     segments: Array.isArray(record.segments)
       ? record.segments.map(mapSegmentDtoToSegment)
       : [],

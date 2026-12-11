@@ -22,7 +22,11 @@ CREATE TABLE IF NOT EXISTS downloads (
     supports_range INTEGER DEFAULT 1,
     queue_id TEXT NOT NULL DEFAULT 'main',
     auth_username TEXT,
-    auth_password TEXT
+    auth_password TEXT,
+    page_url TEXT,
+    description TEXT,
+    last_try_at TEXT,
+    last_result TEXT
 );
 "#;
 

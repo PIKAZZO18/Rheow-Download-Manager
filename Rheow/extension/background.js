@@ -307,11 +307,13 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
     const cookie = await getCookiesForUrl(targetUrl);
     const referer = tab?.url || info.pageUrl || '';
+    const pageUrl = info.pageUrl || tab?.url || '';
 
     const sent = await sendToRheow({
       url: targetUrl,
       cookie: cookie || null,
       referer: referer || null,
+      pageUrl: pageUrl || null,
       filename: baseName(targetUrl)
     });
 
@@ -363,11 +365,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const cookie = await getCookiesForUrl(targetUrl);
       const referer = message.referer || sender.tab?.url || '';
+      const pageUrl = sender.tab?.url || message.pageUrl || referer;
 
       const sent = await sendToRheow({
         url: targetUrl,
         cookie: cookie || null,
         referer: referer || null,
+        pageUrl: pageUrl || null,
         filename: message.filename || baseName(targetUrl)
       });
 
@@ -416,6 +420,7 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
         url: sourceUrl,
         cookie: cookie || null,
         referer: downloadItem.referrer || null,
+        pageUrl: downloadItem.referrer || null,
         filename: baseName(downloadItem.filename) || baseName(sourceUrl)
       });
 

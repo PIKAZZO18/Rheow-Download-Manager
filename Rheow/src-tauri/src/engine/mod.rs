@@ -458,14 +458,25 @@ impl EngineManager {
             }
         }
 
+        let now_try = chrono::Utc::now().to_rfc3339();
+        let try_result = if segment_count > 1 {
+            format!("Connecting across {} parallel streams…", segment_count)
+        } else {
+            "Connecting…".to_string()
+        };
         let _ = self
             .db
             .update_status_and_completion(&id, "downloading", None);
+        let _ = self
+            .db
+            .update_download_attempt(&id, &now_try, Some(&try_result));
         let _ = app.emit(
             "download-status-changed",
             serde_json::json!({
                 "id": &id,
-                "status": "downloading"
+                "status": "downloading",
+                "last_try_at": &now_try,
+                "last_result": &try_result,
             }),
         );
 
@@ -515,12 +526,14 @@ impl EngineManager {
                         && status != "completed"
                     {
                         let _ = db_clone.update_status(&download_id, "error");
+                        let _ = db_clone.update_download_result(&download_id, Some(&err));
                         let _ = app_clone.emit(
                             "download-status-changed",
                             serde_json::json!({
                                 "id": download_id.clone(),
                                 "status": "error",
                                 "error": err,
+                                "last_result": err,
                             }),
                         );
                     }
@@ -553,11 +566,13 @@ impl EngineManager {
         }
         let _ = self.db.update_status(id, "paused");
         let _ = self.db.update_progress(id, -1, 0.0, 0);
+        let _ = self.db.update_download_result(id, Some("Paused by user"));
         let _ = app.emit(
             "download-status-changed",
             serde_json::json!({
                 "id": id,
-                "status": "paused"
+                "status": "paused",
+                "last_result": "Paused by user",
             }),
         );
 
@@ -658,11 +673,15 @@ impl EngineManager {
         }
         let _ = self.db.update_status(id, "cancelled");
         let _ = self.db.update_progress(id, -1, 0.0, 0);
+        let _ = self
+            .db
+            .update_download_result(id, Some("Download cancelled by user"));
         let _ = app.emit(
             "download-status-changed",
             serde_json::json!({
                 "id": id,
-                "status": "cancelled"
+                "status": "cancelled",
+                "last_result": "Download cancelled by user",
             }),
         );
 
@@ -1802,10 +1821,17 @@ fn finish_download(
         FinishKind::Failed(message) => ("error", Some(message.clone())),
     };
 
-    if status == "completed" {
+    let seg_count = segments.len();
+    let persisted_result: String = if status == "completed" {
+        let msg = if seg_count > 1 {
+            format!("Transfer complete · All {} segments verified on disk", seg_count)
+        } else {
+            "Transfer complete · File saved to disk".to_string()
+        };
         let now = chrono::Utc::now().to_rfc3339();
         let _ = db.update_status_and_completion(id, "completed", Some(&now));
         let _ = db.update_progress(id, total_size.max(downloaded_size), 0.0, 0);
+        let _ = db.update_download_result(id, Some(&msg));
 
         if record.open_folder_on_finish {
             let _ = crate::system::open_folder_or_select(&record.destination_path);
@@ -1829,9 +1855,20 @@ fn finish_download(
                 .extra("download_id", serde_json::Value::String(id.to_string()))
                 .show();
         }
+        msg
     } else {
+        let msg = match &kind {
+            FinishKind::DiskFull { .. } => "Paused · Insufficient disk space".to_string(),
+            FinishKind::Failed(m) => m.clone(),
+            FinishKind::Paused if status == "cancelled" => {
+                "Download cancelled by user".to_string()
+            }
+            FinishKind::Paused => "Paused by user".to_string(),
+            FinishKind::Completed => "Transfer complete".to_string(),
+        };
         let _ = db.update_status(id, status);
         let _ = db.update_progress(id, downloaded_size.max(0), 0.0, 0);
+        let _ = db.update_download_result(id, Some(&msg));
 
         if let FinishKind::DiskFull {
             free_bytes,
@@ -1864,7 +1901,8 @@ fn finish_download(
                 .extra("download_id", serde_json::Value::String(id.to_string()))
                 .show();
         }
-    }
+        msg
+    };
 
     emit_progress(
         app,
@@ -1890,6 +1928,7 @@ fn finish_download(
             "status": status,
             "error": error,
             "supports_range": record.supports_range,
+            "last_result": persisted_result,
         }),
     );
 }

@@ -59,6 +59,14 @@ pub struct DownloadRecord {
     #[serde(default, skip_serializing)]
     pub auth_password: Option<String>,
     #[serde(default)]
+    pub page_url: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub last_try_at: Option<String>,
+    #[serde(default)]
+    pub last_result: Option<String>,
+    #[serde(default)]
     pub segments: Vec<SegmentState>,
 }
 
@@ -88,6 +96,10 @@ impl Default for DownloadRecord {
             queue_id: default_queue_id(),
             auth_username: None,
             auth_password: None,
+            page_url: None,
+            description: None,
+            last_try_at: None,
+            last_result: None,
             segments: Vec::new(),
         }
     }
@@ -147,6 +159,10 @@ fn map_download_row(row: &rusqlite::Row) -> rusqlite::Result<DownloadRecord> {
         queue_id,
         auth_username: row.get(21).ok(),
         auth_password: row.get(22).ok(),
+        page_url: row.get(23).ok(),
+        description: row.get(24).ok(),
+        last_try_at: row.get(25).ok(),
+        last_result: row.get(26).ok(),
         segments: Vec::new(),
     })
 }
@@ -202,6 +218,10 @@ impl Database {
         );
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN auth_username TEXT", []);
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN auth_password TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN page_url TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN description TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN last_try_at TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN last_result TEXT", []);
         let _ = conn.execute(
             "UPDATE downloads SET queue_id = 'main' WHERE queue_id IS NULL OR queue_id = ''",
             [],
@@ -308,8 +328,8 @@ impl Database {
                 downloaded_size, speed, eta_seconds, status, etag, last_modified,
                 open_folder_on_finish, created_at, completed_at, cookie, referer,
                 speed_limit_kb, segment_count, supports_range, queue_id,
-                auth_username, auth_password
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"#,
+                auth_username, auth_password, page_url, description, last_try_at, last_result
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"#,
             params![
                 record.id,
                 record.url,
@@ -334,6 +354,10 @@ impl Database {
                 queue_id,
                 record.auth_username,
                 record.auth_password,
+                record.page_url,
+                record.description,
+                record.last_try_at,
+                record.last_result,
             ],
         )?;
         Ok(())
@@ -346,7 +370,7 @@ impl Database {
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
                       speed_limit_kb, segment_count, supports_range, queue_id,
-                      auth_username, auth_password
+                      auth_username, auth_password, page_url, description, last_try_at, last_result
                FROM downloads ORDER BY created_at DESC"#,
         )?;
 
@@ -430,7 +454,7 @@ impl Database {
                       downloaded_size, speed, eta_seconds, status, etag, last_modified,
                       open_folder_on_finish, created_at, completed_at, cookie, referer,
                       speed_limit_kb, segment_count, supports_range, queue_id,
-                      auth_username, auth_password
+                      auth_username, auth_password, page_url, description, last_try_at, last_result
                FROM downloads WHERE id = ?1"#,
         )?;
 
@@ -470,6 +494,42 @@ impl Database {
         conn.execute(
             "UPDATE downloads SET status = ?1, completed_at = ?2 WHERE id = ?3",
             params![status, completed_at, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_download_description(&self, id: &str, description: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let cleaned = description
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        conn.execute(
+            "UPDATE downloads SET description = ?1 WHERE id = ?2",
+            params![cleaned, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_download_attempt(
+        &self,
+        id: &str,
+        last_try_at: &str,
+        last_result: Option<&str>,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE downloads SET last_try_at = ?1, last_result = COALESCE(?2, last_result) WHERE id = ?3",
+            params![last_try_at, last_result, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_download_result(&self, id: &str, last_result: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE downloads SET last_result = ?1 WHERE id = ?2",
+            params![last_result, id],
         )?;
         Ok(())
     }

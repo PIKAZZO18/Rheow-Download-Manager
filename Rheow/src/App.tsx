@@ -921,7 +921,10 @@ export function App() {
           setIsQueueAddMode(false);
         }}
         onStartDownload={async (params) => {
-          await dl.startDownload(params);
+          await dl.startDownload({
+            ...params,
+            pageUrl: activeFileInfoData?.pageUrl ?? null,
+          });
         }}
       />
 
@@ -1168,9 +1171,6 @@ export function App() {
             globalSpeedLimitKb={settingsHook.settings.globalSpeedLimitKb}
             enableSpeedLimiterOnStartup={settingsHook.settings.enableSpeedLimiterOnStartup}
             isGlobalCapLive={settingsHook.isGlobalCapLive}
-            initialCookieRevealed={
-              mockModal?.kind === 'properties' ? mockModal.initialCookieRevealed : false
-            }
             initialScrollToBottom={
               mockModal?.kind === 'properties' ? mockModal.scrollToBottom : false
             }
@@ -1186,6 +1186,7 @@ export function App() {
             }}
             onLimitSpeed={handleLimitSpeedClick}
             onCheckResumeSupport={(id) => dl.checkResume(id)}
+            onUpdateDescription={(id, desc) => dl.updateDescription(id, desc)}
           />
         );
       })()}

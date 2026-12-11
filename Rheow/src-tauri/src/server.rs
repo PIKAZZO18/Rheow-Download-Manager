@@ -102,6 +102,8 @@ pub struct BrowserAddPayload {
     pub filename: Option<String>,
     pub cookie: Option<String>,
     pub referer: Option<String>,
+    #[serde(default, alias = "pageUrl")]
+    pub page_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
