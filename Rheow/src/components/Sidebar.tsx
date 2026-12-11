@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
+import { LayoutGroup, motion } from 'motion/react';
 import {
   Download,
   ArrowDown,
@@ -19,7 +19,13 @@ import { getMockScenario } from '../lib/mock-bridge';
 import type { PartitionInfo } from '../types/download';
 import type { ActiveView, StatusViewFilter } from '../types/settings';
 import { RheowLogo } from './brand/RheowLogo';
-import { resolveMotionTransition, springSidebar } from '../utils/motion';
+import {
+  prefersReducedMotion,
+  resolveMotionTransition,
+  springDefault,
+  springSidebar,
+  springSnappy,
+} from '../utils/motion';
 
 export type { PartitionInfo, ActiveView, StatusViewFilter };
 
@@ -140,128 +146,181 @@ export const Sidebar: React.FC<SidebarProps> = ({
     void openFolder(`${letter}\\`).catch(() => {});
   };
 
+  const reducedMotion = prefersReducedMotion();
+  const pillTransition = resolveMotionTransition(springSnappy);
+  const tapSpring = resolveMotionTransition(springSnappy);
+  const gearTransition = resolveMotionTransition(springDefault);
+
   const navItemClass = (isActive: boolean) =>
-    `w-full h-8 rounded-md px-[10px] flex items-center justify-between border text-[13px] transition-colors duration-100 select-none ${
+    `relative w-full h-8 rounded-md px-[10px] flex items-center justify-between text-[13px] transition-colors duration-100 select-none ${
       isActive
-        ? 'bg-bg-popover border-border-hover text-text-primary font-medium'
-        : 'bg-transparent border-transparent text-text-secondary hover:bg-bg-card hover:text-text-primary font-normal'
+        ? 'text-text-primary font-medium'
+        : 'text-text-secondary hover:bg-bg-card hover:text-text-primary font-normal'
+    }`;
+
+  const collapsedBtnClass = (isActive: boolean) =>
+    `relative w-9 h-9 rounded-md flex items-center justify-center transition-colors duration-100 ${
+      isActive
+        ? 'text-text-primary'
+        : 'text-text-muted hover:text-text-primary hover:bg-bg-card'
     }`;
 
   if (collapsed) {
     return (
-      <motion.aside
-        aria-label="Primary navigation"
-        initial={false}
-        animate={{ width: 64 }}
-        transition={resolveMotionTransition(springSidebar)}
-        className="h-full shrink-0 bg-bg-sidebar border-r border-border-default flex flex-col items-center justify-between py-[14px] px-[10px] select-none z-20"
-      >
-        <div className="flex flex-col items-center gap-3 w-full">
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            title="Expand Sidebar"
-            aria-label="Expand Sidebar"
-            className="w-[22px] h-[22px] rounded-sm flex items-center justify-center hover:opacity-85 transition-opacity shrink-0"
-          >
-            <RheowLogo variant="flow" size="sm" />
-          </button>
-
-          <nav aria-label="Sections" className="flex flex-col items-center gap-3 w-full">
-            <button
-              type="button"
-              onClick={() => onSelectDownloadsStatus('all')}
-              title="Downloads"
-              aria-label="Downloads"
-              aria-current={activeView === 'downloads' ? 'page' : undefined}
-              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
-                activeView === 'downloads'
-                  ? 'bg-bg-popover border-border-hover text-text-primary'
-                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
-              }`}
-            >
-              <Download size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectView('queues')}
-              title="Queues"
-              aria-label="Queues"
-              aria-current={activeView === 'queues' ? 'page' : undefined}
-              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
-                activeView === 'queues'
-                  ? 'bg-bg-popover border-border-hover text-text-primary'
-                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
-              }`}
-            >
-              <Layers size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectView('scheduler')}
-              title={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
-              aria-label={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
-              aria-current={activeView === 'scheduler' ? 'page' : undefined}
-              className={`relative w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
-                activeView === 'scheduler'
-                  ? 'bg-bg-popover border-border-hover text-text-primary'
-                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
-              }`}
-            >
-              <Timer size={15} strokeWidth={1.75} aria-hidden="true" />
-              {showSchedulerDot && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-status-success"
-                />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectView('grabber')}
-              title="Site Grabber"
-              aria-label="Site Grabber"
-              aria-current={activeView === 'grabber' ? 'page' : undefined}
-              className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
-                activeView === 'grabber'
-                  ? 'bg-bg-popover border-border-hover text-text-primary'
-                  : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
-              }`}
-            >
-              <Globe size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </nav>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onSelectView('settings')}
-          title="Settings"
-          aria-label="Settings"
-          aria-current={activeView === 'settings' ? 'page' : undefined}
-          className={`w-9 h-9 rounded-md flex items-center justify-center border transition-colors ${
-            activeView === 'settings'
-              ? 'bg-bg-popover border-border-hover text-text-primary'
-              : 'border-transparent text-text-muted hover:text-text-primary hover:bg-bg-card'
-          }`}
+      <LayoutGroup id="sidebar-rail">
+        <motion.aside
+          aria-label="Primary navigation"
+          initial={false}
+          animate={{ width: 64 }}
+          transition={resolveMotionTransition(springSidebar)}
+          className="h-full shrink-0 bg-bg-sidebar border-r border-border-default flex flex-col items-center justify-between py-[14px] px-[10px] select-none z-20"
         >
-          <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
-        </button>
-      </motion.aside>
+          <div className="flex flex-col items-center gap-3 w-full">
+            <motion.button
+              type="button"
+              whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+              transition={tapSpring}
+              onClick={onToggleCollapse}
+              title="Expand Sidebar"
+              aria-label="Expand Sidebar"
+              className="w-[22px] h-[22px] rounded-sm flex items-center justify-center hover:opacity-85 transition-opacity shrink-0"
+            >
+              <RheowLogo variant="flow" size="sm" />
+            </motion.button>
+
+            <nav aria-label="Sections" className="flex flex-col items-center gap-3 w-full">
+              <motion.button
+                type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                transition={tapSpring}
+                onClick={() => onSelectDownloadsStatus('all')}
+                title="Downloads"
+                aria-label="Downloads"
+                aria-current={activeView === 'downloads' ? 'page' : undefined}
+                className={collapsedBtnClass(activeView === 'downloads')}
+              >
+                {activeView === 'downloads' && (
+                  <motion.span
+                    layoutId="sidebar-collapsed-pill"
+                    aria-hidden="true"
+                    transition={pillTransition}
+                    className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
+                  />
+                )}
+                <Download size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                transition={tapSpring}
+                onClick={() => onSelectView('queues')}
+                title="Queues"
+                aria-label="Queues"
+                aria-current={activeView === 'queues' ? 'page' : undefined}
+                className={collapsedBtnClass(activeView === 'queues')}
+              >
+                {activeView === 'queues' && (
+                  <motion.span
+                    layoutId="sidebar-collapsed-pill"
+                    aria-hidden="true"
+                    transition={pillTransition}
+                    className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
+                  />
+                )}
+                <Layers size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                transition={tapSpring}
+                onClick={() => onSelectView('scheduler')}
+                title={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
+                aria-label={showSchedulerDot ? 'Scheduler (Active)' : 'Scheduler'}
+                aria-current={activeView === 'scheduler' ? 'page' : undefined}
+                className={collapsedBtnClass(activeView === 'scheduler')}
+              >
+                {activeView === 'scheduler' && (
+                  <motion.span
+                    layoutId="sidebar-collapsed-pill"
+                    aria-hidden="true"
+                    transition={pillTransition}
+                    className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
+                  />
+                )}
+                <Timer size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+                {showSchedulerDot && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-status-success z-10"
+                  />
+                )}
+              </motion.button>
+
+              <motion.button
+                type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+                transition={tapSpring}
+                onClick={() => onSelectView('grabber')}
+                title="Site Grabber"
+                aria-label="Site Grabber"
+                aria-current={activeView === 'grabber' ? 'page' : undefined}
+                className={collapsedBtnClass(activeView === 'grabber')}
+              >
+                {activeView === 'grabber' && (
+                  <motion.span
+                    layoutId="sidebar-collapsed-pill"
+                    aria-hidden="true"
+                    transition={pillTransition}
+                    className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
+                  />
+                )}
+                <Globe size={15} strokeWidth={1.75} className="relative z-10" aria-hidden="true" />
+              </motion.button>
+            </nav>
+          </div>
+
+          <motion.button
+            type="button"
+            whileTap={reducedMotion ? undefined : { scale: 0.94 }}
+            transition={tapSpring}
+            onClick={() => onSelectView('settings')}
+            title="Settings"
+            aria-label="Settings"
+            aria-current={activeView === 'settings' ? 'page' : undefined}
+            className={collapsedBtnClass(activeView === 'settings')}
+          >
+            {activeView === 'settings' && (
+              <motion.span
+                layoutId="sidebar-collapsed-pill"
+                aria-hidden="true"
+                transition={pillTransition}
+                className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
+              />
+            )}
+            <motion.span
+              className="relative z-10 inline-flex items-center justify-center"
+              animate={{ rotate: activeView === 'settings' && !reducedMotion ? 45 : 0 }}
+              transition={gearTransition}
+            >
+              <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
+            </motion.span>
+          </motion.button>
+        </motion.aside>
+      </LayoutGroup>
     );
   }
 
   return (
-    <motion.aside
-      aria-label="Primary navigation"
-      initial={false}
-      animate={{ width: 220 }}
-      transition={resolveMotionTransition(springSidebar)}
-      className="h-full shrink-0 bg-bg-sidebar border-r border-border-default flex flex-col justify-between py-[14px] px-3 select-none z-20 overflow-hidden"
-    >
+    <LayoutGroup id="sidebar-full">
+      <motion.aside
+        aria-label="Primary navigation"
+        initial={false}
+        animate={{ width: 220 }}
+        transition={resolveMotionTransition(springSidebar)}
+        className="h-full shrink-0 bg-bg-sidebar border-r border-border-default flex flex-col justify-between py-[14px] px-3 select-none z-20 overflow-hidden"
+      >
       {/* Top Group: Brand + VIEWS + TOOLS */}
       <div className="flex flex-col gap-4 min-h-0 overflow-y-auto custom-scrollbar">
         {/* Brand Row */}
@@ -292,35 +351,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const Icon = item.icon;
             const isActive = activeView === 'downloads' && statusFilter === item.id;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.975 }}
+                transition={tapSpring}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectDownloadsStatus(item.id)}
                 className={navItemClass(isActive)}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon
-                    size={14}
-                    strokeWidth={1.75}
-                    className={
-                      item.accentIcon
-                        ? 'text-accent-primary shrink-0'
-                        : isActive
-                        ? 'text-text-primary shrink-0'
-                        : 'text-text-muted shrink-0'
-                    }
+                {isActive && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    aria-hidden="true"
+                    transition={pillTransition}
+                    className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
+                )}
+                <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <motion.span
+                    className="inline-flex shrink-0"
+                    animate={{ scale: isActive && !reducedMotion ? 1.04 : 1 }}
+                    transition={tapSpring}
+                  >
+                    <Icon
+                      size={14}
+                      strokeWidth={1.75}
+                      className={
+                        item.accentIcon
+                          ? 'text-accent-primary shrink-0'
+                          : isActive
+                            ? 'text-text-primary shrink-0'
+                            : 'text-text-muted shrink-0'
+                      }
+                    />
+                  </motion.span>
                   <span className="truncate">{item.label}</span>
                 </span>
                 <span
-                  className={`font-mono text-[12px] leading-none shrink-0 ${
+                  className={`relative z-10 font-mono text-[12px] leading-none shrink-0 transition-colors duration-100 ${
                     isActive ? 'text-text-primary' : 'text-text-muted'
                   }`}
                 >
                   {item.count}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
         </nav>
@@ -334,24 +409,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const Icon = item.icon;
             const isActive = activeView === item.id;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
+                whileTap={reducedMotion ? undefined : { scale: 0.975 }}
+                transition={tapSpring}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectView(item.id)}
                 className={navItemClass(isActive)}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon
-                    size={14}
-                    strokeWidth={1.75}
-                    className={isActive ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'}
+                {isActive && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    aria-hidden="true"
+                    transition={pillTransition}
+                    className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
                   />
+                )}
+                <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <motion.span
+                    className="inline-flex shrink-0"
+                    animate={{ scale: isActive && !reducedMotion ? 1.04 : 1 }}
+                    transition={tapSpring}
+                  >
+                    <Icon
+                      size={14}
+                      strokeWidth={1.75}
+                      className={isActive ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'}
+                    />
+                  </motion.span>
                   <span className="truncate">{item.label}</span>
                 </span>
                 {item.count !== undefined ? (
                   <span
-                    className={`font-mono text-[12px] leading-none shrink-0 ${
+                    className={`relative z-10 font-mono text-[12px] leading-none shrink-0 transition-colors duration-100 ${
                       isActive ? 'text-text-primary' : 'text-text-muted'
                     }`}
                   >
@@ -361,10 +452,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span
                     aria-label="Scheduler active"
                     title="Scheduler active"
-                    className="w-2 h-2 rounded-full bg-status-success shrink-0"
+                    className="relative z-10 w-2 h-2 rounded-full bg-status-success shrink-0"
                   />
                 ) : null}
-              </button>
+              </motion.button>
             );
           })}
         </nav>
@@ -458,25 +549,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        <button
+        <motion.button
           type="button"
+          whileTap={reducedMotion ? undefined : { scale: 0.975 }}
+          transition={tapSpring}
           aria-current={activeView === 'settings' ? 'page' : undefined}
           onClick={() => onSelectView('settings')}
           className={navItemClass(activeView === 'settings')}
         >
-          <span className="flex items-center gap-2.5 min-w-0">
-            <Settings
-              size={14}
-              strokeWidth={1.75}
+          {activeView === 'settings' && (
+            <motion.span
+              layoutId="sidebar-active-pill"
               aria-hidden="true"
-              className={
-                activeView === 'settings' ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'
-              }
+              transition={pillTransition}
+              className="absolute inset-0 rounded-md bg-bg-popover border border-border-hover pointer-events-none"
             />
+          )}
+          <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+            <motion.span
+              className="inline-flex shrink-0"
+              animate={{ rotate: activeView === 'settings' && !reducedMotion ? 45 : 0 }}
+              transition={gearTransition}
+            >
+              <Settings
+                size={14}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className={
+                  activeView === 'settings' ? 'text-text-primary shrink-0' : 'text-text-muted shrink-0'
+                }
+              />
+            </motion.span>
             <span className="truncate">Settings</span>
           </span>
-        </button>
+        </motion.button>
       </div>
     </motion.aside>
+    </LayoutGroup>
   );
 };
