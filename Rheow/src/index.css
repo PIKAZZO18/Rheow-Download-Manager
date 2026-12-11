@@ -300,6 +300,15 @@ html:has(dialog:modal) {
   background: #52525b;
 }
 
+/* Hide native horizontal scrollbar when paired with custom bottom-anchored scrollbar */
+.rheow-hide-hscroll {
+  scrollbar-width: none;
+}
+.rheow-hide-hscroll::-webkit-scrollbar {
+  display: none;
+  height: 0;
+}
+
 /* Tabular numeric enforcement */
 .tabular-nums,
 .font-mono {

@@ -14,6 +14,7 @@ import {
   Gauge,
   Clock,
   CircleDot,
+  Calendar,
   Link2,
   DownloadCloud,
   Search,
@@ -30,8 +31,22 @@ import { Checkbox } from './ui/Checkbox';
 import { Button } from './ui/Button';
 import { DownloadContextMenu, type ContextMenuPosition } from './DownloadContextMenu';
 
+const TABLE_MIN_WIDTH = 1048;
 const TABLE_GRID_COLS =
-  'grid-cols-[minmax(180px,1fr)_96px_178px_96px_72px_106px_76px] min-[1080px]:grid-cols-[minmax(272px,1fr)_100px_186px_96px_72px_106px_76px]';
+  'grid-cols-[minmax(272px,1fr)_100px_186px_96px_72px_106px_116px_76px]';
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatDateAdded(raw?: string): string {
+  if (!raw || !raw.trim()) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '—';
+  const day = String(d.getDate()).padStart(2, '0');
+  const mon = SHORT_MONTHS[d.getMonth()] ?? '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${day} ${mon}, ${hh}:${mm}`;
+}
 
 const parseEtaToSeconds = (eta: string): number => {
   if (!eta || eta === '--:--:--') return 99999999;
@@ -316,6 +331,15 @@ const DownloadTableRow = React.memo<DownloadTableRowProps>(
           <StatusBadge status={item.status} />
         </div>
 
+        {/* Date Added (116px) */}
+        <div
+          role="cell"
+          title={item.createdAt ? new Date(item.createdAt).toLocaleString() : undefined}
+          className="font-mono text-[12px] leading-[14px] text-text-muted tabular-nums truncate pr-3"
+        >
+          {formatDateAdded(item.createdAt)}
+        </div>
+
         {/* Actions (76px) */}
         <div
           role="cell"
@@ -462,6 +486,102 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
   });
   const moveTriggerRef = useRef<HTMLButtonElement>(null);
   const moveMenuRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const hScrollRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragStateRef = useRef<{ startX: number; startScrollLeft: number } | null>(null);
+
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [scrollLeft, setScrollLeft] = useState(0);
+  const [isDraggingScrollbar, setIsDraggingScrollbar] = useState(false);
+
+  const syncScrollMetrics = useCallback(() => {
+    const container = containerRef.current;
+    if (container) {
+      setViewportWidth(Math.round(container.clientWidth));
+    }
+    const scroller = hScrollRef.current;
+    if (scroller) {
+      setScrollLeft(scroller.scrollLeft);
+    }
+  }, []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver((entries) => {
+      const width = Math.round(entries[0]?.contentRect.width ?? container.clientWidth);
+      setViewportWidth(width);
+      const scroller = hScrollRef.current;
+      if (scroller) {
+        setScrollLeft(scroller.scrollLeft);
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [items.length]);
+
+  const effectiveViewportW = viewportWidth > 0 ? viewportWidth : TABLE_MIN_WIDTH;
+  const needsHorizontalScroll = viewportWidth > 0 && viewportWidth < TABLE_MIN_WIDTH;
+  const maxScrollLeft = Math.max(0, TABLE_MIN_WIDTH - effectiveViewportW);
+  const clampedScrollLeft = Math.min(maxScrollLeft, Math.max(0, scrollLeft));
+  const thumbWidthPct = Math.min(100, Math.max(12, (effectiveViewportW / TABLE_MIN_WIDTH) * 100));
+  const thumbLeftPct =
+    maxScrollLeft > 0 ? (clampedScrollLeft / maxScrollLeft) * (100 - thumbWidthPct) : 0;
+  const showRightFade = needsHorizontalScroll && clampedScrollLeft < maxScrollLeft - 2;
+
+  const handleTrackPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const scroller = hScrollRef.current;
+      const track = trackRef.current;
+      if (!scroller || !track || maxScrollLeft <= 0) return;
+      const rect = track.getBoundingClientRect();
+      const thumbPx = (thumbWidthPct / 100) * rect.width;
+      const usableTrack = Math.max(1, rect.width - thumbPx);
+      const clickX = e.clientX - rect.left - thumbPx / 2;
+      const ratio = Math.min(1, Math.max(0, clickX / usableTrack));
+      scroller.scrollLeft = ratio * maxScrollLeft;
+      setScrollLeft(scroller.scrollLeft);
+    },
+    [maxScrollLeft, thumbWidthPct]
+  );
+
+  const handleThumbPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      const scroller = hScrollRef.current;
+      if (!scroller || maxScrollLeft <= 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStateRef.current = { startX: e.clientX, startScrollLeft: scroller.scrollLeft };
+      setIsDraggingScrollbar(true);
+    },
+    [maxScrollLeft]
+  );
+
+  const handleThumbPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragStateRef.current;
+      const scroller = hScrollRef.current;
+      const track = trackRef.current;
+      if (!drag || !scroller || !track || maxScrollLeft <= 0) return;
+      const rect = track.getBoundingClientRect();
+      const thumbPx = (thumbWidthPct / 100) * rect.width;
+      const usableTrack = Math.max(1, rect.width - thumbPx);
+      const dx = e.clientX - drag.startX;
+      const nextScroll = drag.startScrollLeft + (dx / usableTrack) * maxScrollLeft;
+      scroller.scrollLeft = Math.min(maxScrollLeft, Math.max(0, nextScroll));
+      setScrollLeft(scroller.scrollLeft);
+    },
+    [maxScrollLeft, thumbWidthPct]
+  );
+
+  const handleThumbPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStateRef.current = null;
+    setIsDraggingScrollbar(false);
+  }, []);
 
   const updateMoveMenuPos = useCallback(() => {
     const trigger = moveTriggerRef.current;
@@ -602,54 +722,73 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
     setDismissedInitialMenu(true);
   }, []);
 
-  // Empty State (`01D` / `01E`)
+  // Empty State (`01D` / `01E`) — keeps bottom-anchored horizontal scrollbar on < 1048px viewports
   if (sortedItems.length === 0) {
     const isSearchEmpty = Boolean(searchQuery && searchQuery.trim().length > 0);
     return (
-      <div className="flex-1 min-h-[260px] rounded-lg bg-bg-card/60 border border-border-default flex flex-col items-center justify-center text-center px-6 py-12 select-none">
-        <div
-          aria-hidden="true"
-          className="w-10 h-10 rounded-[10px] bg-bg-popover border border-border-hover flex items-center justify-center text-text-muted mb-3.5"
-        >
-          {isSearchEmpty ? (
-            <Search size={18} strokeWidth={1.7} />
-          ) : (
-            <DownloadCloud size={18} strokeWidth={1.7} />
+      <div
+        ref={containerRef}
+        className="flex-1 min-h-[260px] rounded-lg bg-bg-card/60 border border-border-default flex flex-col overflow-hidden select-none"
+      >
+        <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12">
+          <div
+            aria-hidden="true"
+            className="w-10 h-10 rounded-[10px] bg-bg-popover border border-border-hover flex items-center justify-center text-text-muted mb-3.5"
+          >
+            {isSearchEmpty ? (
+              <Search size={18} strokeWidth={1.7} />
+            ) : (
+              <DownloadCloud size={18} strokeWidth={1.7} />
+            )}
+          </div>
+          <p className="text-[14px] font-semibold text-text-primary tracking-[-0.005em]">
+            {isSearchEmpty ? `No matching downloads for "${searchQuery?.trim()}"` : emptyTitle}
+          </p>
+          {!isSearchEmpty && emptySubtitle && (
+            <p className="text-[12.5px] text-text-muted mt-1 max-w-[340px]">{emptySubtitle}</p>
           )}
+          {isSearchEmpty && onClearSearch ? (
+            <Button
+              variant="ghost"
+              size="md"
+              onClick={onClearSearch}
+              leftIcon={<X size={13} aria-hidden="true" />}
+              className="mt-4"
+            >
+              Clear Search
+            </Button>
+          ) : emptyActionLabel && onEmptyAction ? (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={onEmptyAction}
+              leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
+              className="mt-4"
+            >
+              {emptyActionLabel}
+            </Button>
+          ) : null}
         </div>
-        <p className="text-[14px] font-semibold text-text-primary tracking-[-0.005em]">
-          {isSearchEmpty ? `No matching downloads for "${searchQuery?.trim()}"` : emptyTitle}
-        </p>
-        {!isSearchEmpty && emptySubtitle && (
-          <p className="text-[12.5px] text-text-muted mt-1 max-w-[340px]">{emptySubtitle}</p>
+        {needsHorizontalScroll && (
+          <div
+            aria-hidden="true"
+            className="h-[10px] px-3 bg-bg-card border-t border-border-divider flex items-center shrink-0"
+          >
+            <div className="relative w-full h-1">
+              <div
+                className="absolute top-0 bottom-0 left-0 rounded-full bg-[#3F3F46]"
+                style={{ width: `${thumbWidthPct}%` }}
+              />
+            </div>
+          </div>
         )}
-        {isSearchEmpty && onClearSearch ? (
-          <Button
-            variant="ghost"
-            size="md"
-            onClick={onClearSearch}
-            leftIcon={<X size={13} aria-hidden="true" />}
-            className="mt-4"
-          >
-            Clear Search
-          </Button>
-        ) : emptyActionLabel && onEmptyAction ? (
-          <Button
-            variant="primary"
-            size="md"
-            onClick={onEmptyAction}
-            leftIcon={<Plus size={13} strokeWidth={2} aria-hidden="true" />}
-            className="mt-4"
-          >
-            {emptyActionLabel}
-          </Button>
-        ) : null}
       </div>
     );
   }
 
   return (
     <div
+      ref={containerRef}
       role="table"
       aria-label="Downloads list"
       className="flex-1 min-h-0 flex flex-col overflow-hidden select-none"
@@ -764,117 +903,184 @@ export const DownloadTable: React.FC<DownloadTableProps> = ({
             </Button>
           </div>
         </div>
-      ) : (
+      ) : null}
+
+      {/* Horizontally Scrollable Table Viewport (`min-w-[1048px]`) + Right-Edge Scroll Fade */}
+      <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
         <div
-          role="row"
-          className={`h-[45px] px-3 bg-bg-canvas border-b border-border-divider grid ${TABLE_GRID_COLS} items-center gap-0 text-[12px] font-medium text-text-muted shrink-0`}
+          ref={hScrollRef}
+          onScroll={syncScrollMetrics}
+          className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden flex flex-col rheow-hide-hscroll"
         >
-          <div role="columnheader" className="flex items-center gap-2 min-w-0 pr-3">
-            {onToggleSelectAll && (
-              <Checkbox
-                checked={allChecked}
-                indeterminate={someChecked}
-                ariaLabel="Select all downloads"
-                onChange={() => onToggleSelectAll()}
-              />
+          <div className="min-w-[1048px] flex-1 min-h-0 flex flex-col">
+            {!(checkedCount > 0 && bulkActions) && (
+              <div
+                role="row"
+                className={`h-[45px] px-3 bg-bg-canvas border-b border-border-divider grid ${TABLE_GRID_COLS} items-center gap-0 text-[12px] font-medium text-text-muted shrink-0`}
+              >
+                <div role="columnheader" className="flex items-center gap-2 min-w-0 pr-3">
+                  {onToggleSelectAll && (
+                    <Checkbox
+                      checked={allChecked}
+                      indeterminate={someChecked}
+                      ariaLabel="Select all downloads"
+                      onChange={() => onToggleSelectAll()}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSortClick('name')}
+                    className="truncate hover:text-text-primary transition-colors text-left"
+                  >
+                    Name &amp; Origin
+                  </button>
+                </div>
+
+                <div role="columnheader" className="flex items-center gap-2 truncate pr-2">
+                  <Tag size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                  <span>Category</span>
+                </div>
+
+                <div role="columnheader" className="pr-5">
+                  <button
+                    type="button"
+                    onClick={() => handleSortClick('size')}
+                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+                  >
+                    <HardDrive size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                    <span>Size &amp; Progress</span>
+                  </button>
+                </div>
+
+                <div role="columnheader" className="flex justify-end pr-4">
+                  <button
+                    type="button"
+                    onClick={() => handleSortClick('speed')}
+                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
+                  >
+                    <Gauge size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                    <span>Speed</span>
+                  </button>
+                </div>
+
+                <div role="columnheader" className="flex justify-end pr-4">
+                  <button
+                    type="button"
+                    onClick={() => handleSortClick('timeLeft')}
+                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
+                  >
+                    <Clock size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                    <span>ETA</span>
+                  </button>
+                </div>
+
+                <div role="columnheader">
+                  <button
+                    type="button"
+                    onClick={() => handleSortClick('status')}
+                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+                  >
+                    <CircleDot size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                    <span>Status</span>
+                  </button>
+                </div>
+
+                <div role="columnheader" className="pr-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSortClick('createdAt')}
+                    className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
+                  >
+                    <Calendar size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
+                    <span>Date Added</span>
+                  </button>
+                </div>
+
+                <div role="columnheader" className="text-right">
+                  Actions
+                </div>
+              </div>
             )}
-            <button
-              type="button"
-              onClick={() => handleSortClick('name')}
-              className="truncate hover:text-text-primary transition-colors text-left"
+
+            {/* Table Rows */}
+            <div
+              role="rowgroup"
+              className="flex-1 min-h-0 overflow-y-auto custom-scrollbar"
+              onScroll={() => {
+                if (userContextMenu) handleCloseContextMenu();
+              }}
             >
-              Name &amp; Origin
-            </button>
-          </div>
+              {sortedItems.map((item) => {
+                const isChecked = selectedIds?.has(item.id) ?? false;
+                const isSelected = selectedId === item.id || isChecked;
+                const isContextTarget = activeContextMenu?.item.id === item.id;
 
-          <div role="columnheader" className="flex items-center gap-2 truncate pr-2">
-            <Tag size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-            <span>Category</span>
+                return (
+                  <DownloadTableRow
+                    key={item.id}
+                    item={item}
+                    queueIndex={queueIndexById.get(item.id) ?? 0}
+                    isChecked={isChecked}
+                    isSelected={isSelected}
+                    isContextTarget={isContextTarget}
+                    showCheckbox={Boolean(onToggleSelect)}
+                    onSelectItem={onSelectItem}
+                    onOpenFile={onOpenFile}
+                    onToggleSelect={onToggleSelect}
+                    onPauseToggle={onPauseToggle}
+                    onOpenFolder={onOpenFolder}
+                    onRefreshLink={onRefreshLink}
+                    onOpenContextMenu={handleOpenContextMenu}
+                  />
+                );
+              })}
+            </div>
           </div>
+        </div>
 
-          <div role="columnheader" className="pr-5">
-            <button
-              type="button"
-              onClick={() => handleSortClick('size')}
-              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
-            >
-              <HardDrive size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-              <span>Size &amp; Progress</span>
-            </button>
-          </div>
+        {/* Apple-style subtle right-edge scroll fade when horizontal overflow remains */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-0 right-0 bottom-0 w-8 transition-opacity duration-150 ${
+            showRightFade ? 'opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            background: 'linear-gradient(to right, rgba(20, 20, 22, 0), rgba(20, 20, 22, 0.9))',
+          }}
+        />
+      </div>
 
-          <div role="columnheader" className="flex justify-end pr-4">
-            <button
-              type="button"
-              onClick={() => handleSortClick('speed')}
-              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
-            >
-              <Gauge size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-              <span>Speed</span>
-            </button>
-          </div>
-
-          <div role="columnheader" className="flex justify-end pr-4">
-            <button
-              type="button"
-              onClick={() => handleSortClick('timeLeft')}
-              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-right"
-            >
-              <Clock size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-              <span>ETA</span>
-            </button>
-          </div>
-
-          <div role="columnheader">
-            <button
-              type="button"
-              onClick={() => handleSortClick('status')}
-              className="flex items-center gap-2 truncate hover:text-text-primary transition-colors text-left"
-            >
-              <CircleDot size={13} strokeWidth={1.7} className="shrink-0" aria-hidden="true" />
-              <span>Status</span>
-            </button>
-          </div>
-
-          <div role="columnheader" className="text-right">
-            Actions
+      {/* Bottom-Anchored Interactive Horizontal Scrollbar (`< 1048px`) */}
+      {needsHorizontalScroll && (
+        <div
+          role="scrollbar"
+          aria-label="Scroll download table horizontally"
+          aria-orientation="horizontal"
+          aria-valuemin={0}
+          aria-valuemax={maxScrollLeft}
+          aria-valuenow={Math.round(clampedScrollLeft)}
+          onPointerDown={handleTrackPointerDown}
+          className="h-[10px] px-3 bg-bg-card border-t border-border-divider flex items-center shrink-0 cursor-pointer"
+        >
+          <div ref={trackRef} className="relative w-full h-1">
+            <div
+              onPointerDown={handleThumbPointerDown}
+              onPointerMove={handleThumbPointerMove}
+              onPointerUp={handleThumbPointerUp}
+              onPointerCancel={handleThumbPointerUp}
+              className={`absolute top-0 bottom-0 rounded-full transition-colors duration-100 ${
+                isDraggingScrollbar
+                  ? 'bg-[#686873]'
+                  : 'bg-[#3F3F46] hover:bg-[#52525B]'
+              }`}
+              style={{
+                width: `${thumbWidthPct}%`,
+                left: `${thumbLeftPct}%`,
+              }}
+            />
           </div>
         </div>
       )}
-
-      {/* Table Rows */}
-      <div
-        role="rowgroup"
-        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar"
-        onScroll={() => {
-          if (userContextMenu) handleCloseContextMenu();
-        }}
-      >
-        {sortedItems.map((item) => {
-          const isChecked = selectedIds?.has(item.id) ?? false;
-          const isSelected = selectedId === item.id || isChecked;
-          const isContextTarget = activeContextMenu?.item.id === item.id;
-
-          return (
-            <DownloadTableRow
-              key={item.id}
-              item={item}
-              queueIndex={queueIndexById.get(item.id) ?? 0}
-              isChecked={isChecked}
-              isSelected={isSelected}
-              isContextTarget={isContextTarget}
-              showCheckbox={Boolean(onToggleSelect)}
-              onSelectItem={onSelectItem}
-              onOpenFile={onOpenFile}
-              onToggleSelect={onToggleSelect}
-              onPauseToggle={onPauseToggle}
-              onOpenFolder={onOpenFolder}
-              onRefreshLink={onRefreshLink}
-              onOpenContextMenu={handleOpenContextMenu}
-            />
-          );
-        })}
-      </div>
 
       <AnimatePresence>
         {activeContextMenu && (
