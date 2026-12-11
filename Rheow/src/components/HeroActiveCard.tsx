@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import {
   Pause,
   Play,
+  FileText,
   FolderOpen,
   RefreshCw,
   MoreHorizontal,
@@ -104,6 +105,7 @@ export interface HeroActiveCardProps {
   enableSpeedLimiterOnStartup?: boolean;
   isGlobalCapLive?: boolean;
   onPauseToggle: (id: string) => void;
+  onOpenFile?: (path: string) => void;
   onOpenFolder: (path: string) => void;
   onLimitSpeedClick: (item: DownloadItem) => void;
   onClose?: () => void;
@@ -127,6 +129,7 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
   enableSpeedLimiterOnStartup = false,
   isGlobalCapLive = false,
   onPauseToggle,
+  onOpenFile,
   onOpenFolder,
   onLimitSpeedClick,
   onClose,
@@ -497,6 +500,21 @@ export const HeroActiveCard: React.FC<HeroActiveCardProps> = ({
                     )}
 
                     {hasTransferGroup && <div role="separator" className={dividerCls} />}
+
+                    {isCompleted && onOpenFile && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenFile(item.destinationPath);
+                        }}
+                        className={itemCls}
+                      >
+                        <FileText size={13} strokeWidth={1.75} className="text-text-primary shrink-0" aria-hidden="true" />
+                        <span>Open File</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

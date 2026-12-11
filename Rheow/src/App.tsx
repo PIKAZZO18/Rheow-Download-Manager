@@ -682,6 +682,7 @@ export function App() {
                             }
                             isGlobalCapLive={settingsHook.isGlobalCapLive}
                             onPauseToggle={(id) => void dl.togglePause(id)}
+                            onOpenFile={(p) => void openFile(p)}
                             onOpenFolder={(p) => void openFolder(p)}
                             onLimitSpeedClick={() => {
                               if (dl.activeSelectedItem) {
@@ -773,6 +774,7 @@ export function App() {
                           }
                           isGlobalCapLive={settingsHook.isGlobalCapLive}
                           onPauseToggle={(id) => void dl.togglePause(id)}
+                          onOpenFile={(p) => void openFile(p)}
                           onOpenFolder={(p) => void openFolder(p)}
                           onLimitSpeedClick={() => {
                             if (dl.activeSelectedItem) {
