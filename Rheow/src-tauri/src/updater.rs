@@ -664,16 +664,12 @@ pub async fn acknowledge_update_notes(
 }
 
 const FALLBACK_RELEASE_NOTES: &str = "\
-This maintenance release introduces instant auto-saving for the Download Scheduler, polishes dialog interfaces by removing clutter and redundant text, and fixes clean text rendering for in-app release notes.\n\n\
-Changed\n\n\
-• Replaced the manual \"Save Settings\" button in the Download Scheduler view with automatic persistence: toggling the master switch immediately enables or disables the schedule, and all scheduling options save instantly with subtle inline feedback.\n\
-• Removed redundant schedule summary subtitle from the Download Scheduler header for a cleaner, high-focus layout.\n\
-• Removed redundant automatic save note from the Updates settings tab footer.\n\
-• Removed redundant URL extraction tip box from the Batch Add dialog.\n\n\
-Fixed\n\n\
-• Purged leftovers from the batch test suite and showcase fixtures on startup so pre-populated test rows never remain in the downloads list.\n\
-• The uninstaller now completely removes %APPDATA%\\Rheow when you choose to delete your database and application data.\n\
-• Release notes in Settings → Updates, the update notice, and the What's new dialog now render as clean text. Cached notes from earlier builds no longer show a JSON wrapper, literal \\n escapes, or garbled characters.";
+Rheow 2.0.0 is a ground-up redesign and major update to the entire application, introducing a refined dark interface, refreshed brand identity, new download management tools, and stronger end-to-end security.\n\n\
+Highlights\n\n\
+• Complete UI & Brand Redesign: Rebuilt every view, modal, and the browser extension popup in a dark Mintify Bites design system with fluid motion and a unified app emblem.\n\
+• New Download Workflows: Added Multi-Queue management, Site Grabber, Properties & Segments inspection, HTTP Basic Auth, live connection rescaling, and pre-flight / disk-full protection.\n\
+• Faster Multi-Thread Engine: Upgraded parallel chunk scheduling and strict byte-offset verification for reliable high-speed downloads across up to 32 connections.\n\
+• Security & Reliability Hardening: Hardened destination path validation, cross-origin credential isolation on redirects and link refresh, Site Grabber SSRF protection, and closed Shadow DOM extension isolation.";
 
 #[tauri::command]
 pub async fn get_latest_release_notes(

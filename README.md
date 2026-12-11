@@ -19,26 +19,26 @@ Rheow downloads files through a multi-segment HTTP engine and displays progress 
 Pre-built setup installers are available on the [Releases](https://github.com/PIKAZZO18/Rheow-Download-Manager/releases/latest) page. You can also build the application directly from source.
 
 
-![Rheow dashboard with the category sidebar, status filters, and per-drive storage meters](Rheow/docs/screenshots/rheow-showcase-01.png)
+![Rheow dark dashboard with the category sidebar, active transfer hero card, and per-drive storage meters](Rheow/docs/screenshots/rheow-showcase-01.png)
 
-*Dashboard overview: category sidebar, status filter pills, and live per-drive storage meters.*
+*Dashboard overview: dark single-window interface with category sidebar, status filters, active transfer card, and live per-drive storage meters.*
 
-![Rheow downloading five files at once with multi-segment progress bars and per-row controls](Rheow/docs/screenshots/rheow-showcase-02.png)
+![Rheow downloading with live multi-connection progress segments and Properties & Segments inspector](Rheow/docs/screenshots/rheow-showcase-02.png)
 
-*Active downloads: multi-segment progress, per-file speed and ETA, inline pause and delete, plus the Resume Supported badge.*
+*Multi-segment transfer and inspector: live per-connection progress lanes, speed and ETA readouts, and Properties & Segments metadata.*
 
 ---
 
 ## Features
 
-- **Multi-segment range engine**: Up to 32 parallel connections with disk pre-allocation, writing chunks straight to disk offsets.
-- **Single-window dashboard**: Real-time progress, speed, remaining time, and segment block visualizer in one interface without detached popup dialogs.
-- **Queue and speed control**: Global connection limits, FIFO task queue, download speed limiter, pause, resume, and retry actions.
-- **File categorization**: Routes downloads to `Compressed`, `Programs`, `Video`, `Documents`, `Music`, or `General` with customizable folders.
-- **Browser integration**: Manifest V3 extension for Chrome, Edge, and Brave with right-click context menu interception via local bridge on `http://127.0.0.1:41789`.
-- **First-run extension wizard**: Guided browser setup that opens your browser and verifies extension connectivity.
-- **Windows toast notifications**: Interactive action buttons to open files, reveal folders, or retry failed downloads.
-- **SQLite persistence**: Task states, chunk records, history, and user settings stored in `%APPDATA%\Rheow\rheow.db`.
+- **Multi-segment range engine**: Up to 32 parallel connections with live connection rescaling, disk pre-allocation, and strict `Content-Range` byte-offset verification.
+- **Redesigned dark single-window dashboard**: Real-time hero transfer card, segment progress visualizer, inline properties & segments inspector, and responsive layout down to 1000×600.
+- **Multi-Queue, Scheduler & Site Grabber**: Custom queues with independent concurrency limits, recurring schedule with cancellable post-finish power actions, and a same-host Site Grabber with selective batch queuing.
+- **Auth, Disk Safety & Link Refresh**: HTTP Basic Auth support, pre-flight and runtime disk-full protection, and expired link refresh with checkpoint preservation.
+- **File categorization**: Routes downloads to `Compressed`, `Programs`, `Video`, `Documents`, `Music`, or `General` with customizable subfolders.
+- **Hardened browser integration**: Manifest V3 extension for Chrome, Edge, and Brave using a token-authenticated local bridge on `http://127.0.0.1:41789` and closed Shadow DOM media sniffer.
+- **Windows toast notifications & signed updates**: Interactive notifications to open files, reveal folders, or refresh links, plus Minisign-verified automatic updates with pre-install SQLite backups.
+- **SQLite persistence**: Task states, segment checkpoints, queues, and user settings stored in `%APPDATA%\Rheow\rheow.db`.
 
 ---
 
@@ -109,7 +109,7 @@ npx tauri build
 The installer will be generated at:
 
 ```text
-Rheow\src-tauri\target\release\bundle\nsis\Rheow_1.1.1_x64-setup.exe
+Rheow\src-tauri\target\release\bundle\nsis\Rheow_2.0.0_x64-setup.exe
 ```
 
 To build only the standalone binary without packaging:
@@ -185,7 +185,7 @@ Rheow checks GitHub Releases shortly after startup and every 24 hours. Updates a
 The installer is not Authenticode-signed, so Windows may show **Windows protected your PC** with **Unknown publisher**. This is separate from Tauri's update signature, which verifies update packages inside Rheow. Before running the installer, compare its SHA-256 with the value published in the release notes:
 
 ```powershell
-Get-FileHash .\Rheow_1.1.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Rheow_2.0.0_x64-setup.exe -Algorithm SHA256
 ```
 
 If the hash matches, choose **More info -> Run anyway**.
