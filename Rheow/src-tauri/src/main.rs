@@ -283,6 +283,12 @@ async fn save_settings(
         }
     }
 
+    let prev_max_connections = state
+        .db
+        .get_engine_settings()
+        .map(|s| s.sanitized().max_connections)
+        .unwrap_or(settings.max_connections);
+
     state
         .db
         .save_engine_settings(&settings)
@@ -300,6 +306,14 @@ async fn save_settings(
         0
     };
     state.engine.global_limiter.set_rate(global_rate);
+
+    if settings.max_connections != prev_max_connections {
+        let engine = state.engine.clone();
+        let app_clone = app.clone();
+        tokio::spawn(async move {
+            engine.rescale_active_downloads(app_clone).await;
+        });
+    }
 
     Ok(())
 }

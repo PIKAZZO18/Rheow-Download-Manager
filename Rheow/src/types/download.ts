@@ -181,6 +181,7 @@ export interface DownloadProgressPayload {
   status: string;
   segments: SegmentStateDto[];
   supports_range?: boolean;
+  segment_count?: number;
   error?: string;
 }
 
@@ -191,6 +192,7 @@ export interface DownloadStatusChangedPayload {
   error?: string | null;
   url?: string;
   supports_range?: boolean;
+  segment_count?: number;
   downloaded_bytes?: number;
   progress?: number;
   speed?: number;

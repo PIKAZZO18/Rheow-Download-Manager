@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::{mpsc, Mutex, Notify};
 
-use crate::db::Database;
+use crate::db::{Database, SegmentRecord};
 use crate::settings::SchedulerSettings;
 use limiter::TokenBucketLimiter;
 use segment_worker::{run_segment_worker, SegmentConfig, SegmentProgressUpdate, WorkerError};
@@ -121,11 +121,15 @@ pub struct DownloadProgressPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supports_range: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub segment_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
 pub struct ActiveDownload {
     pub cancel_flag: Arc<AtomicBool>,
+    /// True while stopping momentarily to checkpoint and re-scale connections.
+    pub rescaling: Arc<AtomicBool>,
     /// Signalled once the background task has fully stopped writing to disk.
     pub finished: Arc<Notify>,
     pub limiter: Arc<TokenBucketLimiter>,
@@ -139,6 +143,7 @@ pub struct EngineManager {
     pub running_queues: Arc<Mutex<HashSet<String>>>,
     pub max_concurrent_downloads: Arc<AtomicUsize>,
     pub global_limiter: Arc<TokenBucketLimiter>,
+    rescale_lock: Arc<Mutex<()>>,
 }
 
 enum FinishKind {
@@ -173,6 +178,7 @@ impl EngineManager {
             running_queues: Arc::new(Mutex::new(HashSet::new())),
             max_concurrent_downloads: Arc::new(AtomicUsize::new(concurrent)),
             global_limiter: Arc::new(TokenBucketLimiter::new(initial_global_rate)),
+            rescale_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -388,6 +394,139 @@ impl EngineManager {
         self.active_downloads.lock().await.len()
     }
 
+    /// Seamlessly checkpoints every active range-capable download, splits
+    /// remaining unfinished byte ranges if needed so `target_connections`
+    /// workers can download in parallel, persists the new `segment_count`, and
+    /// immediately resumes the worker pool without flipping the download to
+    /// `paused` in the UI or losing a single downloaded byte.
+    pub async fn rescale_active_downloads(self: &Arc<Self>, app: AppHandle) {
+        let _guard = self.rescale_lock.lock().await;
+        let target_connections = self
+            .db
+            .get_engine_settings()
+            .unwrap_or_default()
+            .sanitized()
+            .max_connections
+            .clamp(1, 32) as usize;
+
+        let active_ids: Vec<String> = {
+            let map = self.active_downloads.lock().await;
+            map.iter()
+                .filter(|(_, active)| !active.cancel_flag.load(Ordering::Relaxed))
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+
+        for id in active_ids {
+            let record = match self.db.get_download_by_id(&id).ok().flatten() {
+                Some(r) => r,
+                None => continue,
+            };
+
+            if !record.supports_range
+                || record.total_size <= 0
+                || record.status != "downloading"
+                || record.segment_count == Some(target_connections as i64)
+            {
+                continue;
+            }
+
+            let handle_opt = {
+                let map = self.active_downloads.lock().await;
+                if let Some(active) = map.get(&id) {
+                    if active.cancel_flag.load(Ordering::Relaxed) {
+                        None
+                    } else {
+                        active.rescaling.store(true, Ordering::SeqCst);
+                        active.cancel_flag.store(true, Ordering::SeqCst);
+                        Some((
+                            active.finished.clone(),
+                            active.cancel_flag.clone(),
+                            active.rescaling.clone(),
+                        ))
+                    }
+                } else {
+                    None
+                }
+            };
+
+            let Some((finished, old_cancel, old_rescaling)) = handle_opt else {
+                continue;
+            };
+
+            // Wait until the old worker pool has closed file handles and
+            // flushed final byte checkpoints into SQLite.
+            loop {
+                let fut = finished.notified();
+                tokio::pin!(fut);
+                fut.as_mut().enable();
+                {
+                    let map = self.active_downloads.lock().await;
+                    match map.get(&id) {
+                        Some(active) if Arc::ptr_eq(&active.cancel_flag, &old_cancel) => {}
+                        _ => break,
+                    }
+                }
+                fut.await;
+            }
+
+            // Abort rescale if the user paused/cancelled or the file finished
+            // during the millisecond wind-down.
+            if !old_rescaling.load(Ordering::SeqCst) {
+                continue;
+            }
+            let fresh_record = match self.db.get_download_by_id(&id).ok().flatten() {
+                Some(r) if r.status == "downloading" && r.supports_range && r.total_size > 0 => r,
+                _ => continue,
+            };
+
+            // Re-read the latest setting in case the user changed connections
+            // again while we waited for checkpoints to flush.
+            let latest_connections = self
+                .db
+                .get_engine_settings()
+                .unwrap_or_default()
+                .sanitized()
+                .max_connections
+                .clamp(1, 32) as usize;
+
+            if let Ok(existing) = self.db.get_segments(&id) {
+                if !existing.is_empty() {
+                    let rebalanced = rebalance_segments_for_connections(
+                        &existing,
+                        latest_connections,
+                        128 * 1024,
+                    );
+                    if !rebalanced.is_empty() {
+                        let _ = self.db.save_segments(&id, &rebalanced);
+                    }
+                }
+            }
+
+            let _ = self
+                .db
+                .update_segment_count(&id, latest_connections as i64);
+
+            let _ = self
+                .start_download(
+                    app.clone(),
+                    fresh_record.id,
+                    fresh_record.url,
+                    fresh_record.destination_path,
+                    fresh_record.total_size,
+                    latest_connections,
+                    fresh_record.cookie,
+                    fresh_record.referer,
+                    fresh_record.etag,
+                    fresh_record.last_modified,
+                    fresh_record.speed_limit_kb,
+                    fresh_record.auth_username,
+                    fresh_record.auth_password,
+                )
+                .await;
+        }
+    }
+
     #[allow(dead_code)]
     pub async fn is_active(&self, id: &str) -> bool {
         let map = self.active_downloads.lock().await;
@@ -415,6 +554,7 @@ impl EngineManager {
         auth_password: Option<String>,
     ) -> Result<(), String> {
         let cancel_flag = Arc::new(AtomicBool::new(false));
+        let rescaling = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(Notify::new());
         let initial_rate = speed_limit_kb
             .filter(|&k| k > 0)
@@ -455,6 +595,7 @@ impl EngineManager {
                         id.clone(),
                         ActiveDownload {
                             cancel_flag: cancel_flag.clone(),
+                            rescaling: rescaling.clone(),
                             finished: finished.clone(),
                             limiter: limiter.clone(),
                             queue_id: queue_id.clone(),
@@ -482,6 +623,7 @@ impl EngineManager {
             serde_json::json!({
                 "id": &id,
                 "status": "downloading",
+                "segment_count": segment_count,
                 "last_try_at": &now_try,
                 "last_result": &try_result,
             }),
@@ -493,6 +635,7 @@ impl EngineManager {
         let self_clone = self.clone();
         let task_limiter = limiter.clone();
         let global_limiter = self.global_limiter.clone();
+        let task_rescaling = rescaling.clone();
 
         tokio::spawn(async move {
             let result = execute_download(
@@ -512,6 +655,7 @@ impl EngineManager {
                 task_limiter,
                 global_limiter,
                 cancel_flag,
+                task_rescaling.clone(),
             )
             .await;
 
@@ -519,30 +663,32 @@ impl EngineManager {
                 eprintln!("[Rheow] download {} aborted: {}", download_id, err);
 
                 // Only surface the failure if the task did not already settle
-                // into a terminal state, and the row still exists.
-                let current = db_clone
-                    .get_download_by_id(&download_id)
-                    .ok()
-                    .flatten()
-                    .map(|r| r.status);
+                // into a terminal state, is not rescaling, and the row still exists.
+                if !task_rescaling.load(Ordering::SeqCst) {
+                    let current = db_clone
+                        .get_download_by_id(&download_id)
+                        .ok()
+                        .flatten()
+                        .map(|r| r.status);
 
-                if let Some(status) = current {
-                    if status != "error"
-                        && status != "paused"
-                        && status != "cancelled"
-                        && status != "completed"
-                    {
-                        let _ = db_clone.update_status(&download_id, "error");
-                        let _ = db_clone.update_download_result(&download_id, Some(&err));
-                        let _ = app_clone.emit(
-                            "download-status-changed",
-                            serde_json::json!({
-                                "id": download_id.clone(),
-                                "status": "error",
-                                "error": err,
-                                "last_result": err,
-                            }),
-                        );
+                    if let Some(status) = current {
+                        if status != "error"
+                            && status != "paused"
+                            && status != "cancelled"
+                            && status != "completed"
+                        {
+                            let _ = db_clone.update_status(&download_id, "error");
+                            let _ = db_clone.update_download_result(&download_id, Some(&err));
+                            let _ = app_clone.emit(
+                                "download-status-changed",
+                                serde_json::json!({
+                                    "id": download_id.clone(),
+                                    "status": "error",
+                                    "error": err,
+                                    "last_result": err,
+                                }),
+                            );
+                        }
                     }
                 }
             }
@@ -551,14 +697,18 @@ impl EngineManager {
                 let mut map = self_clone.active_downloads.lock().await;
                 map.remove(&download_id);
             }
+            finished.notify_waiters();
             finished.notify_one();
 
-            // Pick up the next queued item now that a slot is free.
-            let q_engine = self_clone.clone();
-            let q_app = app_clone.clone();
-            tokio::spawn(async move {
-                q_engine.process_next_queued(q_app).await;
-            });
+            // Pick up the next queued item now that a slot is free (skip while
+            // rescaling because the same download immediately reclaims its slot).
+            if !task_rescaling.load(Ordering::SeqCst) {
+                let q_engine = self_clone.clone();
+                let q_app = app_clone.clone();
+                tokio::spawn(async move {
+                    q_engine.process_next_queued(q_app).await;
+                });
+            }
         });
 
         Ok(())
@@ -568,6 +718,7 @@ impl EngineManager {
         {
             let map = self.active_downloads.lock().await;
             if let Some(active) = map.get(id) {
+                active.rescaling.store(false, Ordering::SeqCst);
                 active.cancel_flag.store(true, Ordering::Relaxed);
             }
         }
@@ -675,6 +826,7 @@ impl EngineManager {
         {
             let map = self.active_downloads.lock().await;
             if let Some(active) = map.get(id) {
+                active.rescaling.store(false, Ordering::SeqCst);
                 active.cancel_flag.store(true, Ordering::Relaxed);
             }
         }
@@ -710,6 +862,7 @@ impl EngineManager {
         let stopping = {
             let map = self.active_downloads.lock().await;
             if let Some(active) = map.get(id) {
+                active.rescaling.store(false, Ordering::SeqCst);
                 active.cancel_flag.store(true, Ordering::Relaxed);
                 Some(active.finished.clone())
             } else {
@@ -779,6 +932,7 @@ impl EngineManager {
         let stopping = {
             let map = self.active_downloads.lock().await;
             if let Some(active) = map.get(id) {
+                active.rescaling.store(false, Ordering::SeqCst);
                 active.cancel_flag.store(true, Ordering::Relaxed);
                 Some(active.finished.clone())
             } else {
@@ -836,6 +990,7 @@ impl EngineManager {
         let active_ids: Vec<String> = {
             let map = self.active_downloads.lock().await;
             for active in map.values() {
+                active.rescaling.store(false, Ordering::SeqCst);
                 active.cancel_flag.store(true, Ordering::Relaxed);
             }
             map.keys().cloned().collect()
@@ -1053,6 +1208,7 @@ async fn execute_download(
     limiter: Arc<TokenBucketLimiter>,
     global_limiter: Arc<TokenBucketLimiter>,
     cancel_flag: Arc<AtomicBool>,
+    rescaling: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let settings = db.get_engine_settings().unwrap_or_default().sanitized();
     let connect_timeout = settings.connect_timeout();
@@ -1363,6 +1519,7 @@ async fn execute_download(
         build_segment_states(&configs_snapshot, &atoms_snapshot),
         None,
         Some(supports_range),
+        Some(connections),
     );
 
     let mut worker_handles = Vec::new();
@@ -1465,6 +1622,7 @@ async fn execute_download(
             build_segment_states(&configs_snapshot, &atoms_snapshot),
             None,
             Some(supports_range),
+            Some(connections),
         );
 
         // Periodic checkpoint save every 2 seconds.
@@ -1517,7 +1675,13 @@ async fn execute_download(
     save_segment_checkpoints(&db, id, &configs_snapshot, &atoms_snapshot);
 
     let cancelled = cancel_flag.load(Ordering::Relaxed);
+    let is_rescaling = rescaling.load(Ordering::SeqCst);
     let segments = build_segment_states(&configs_snapshot, &atoms_snapshot);
+
+    if is_rescaling && !errors.is_empty() && !has_disk_full {
+        let _ = db.update_progress(id, actual_downloaded.max(0), smoothed_speed, 0);
+        return Ok(());
+    }
 
     let kind = if errors.is_empty() {
         FinishKind::Completed
@@ -1778,6 +1942,7 @@ async fn run_single_stream_once(
                 Vec::new(),
                 None,
                 Some(false),
+                Some(1),
             );
         }
 
@@ -1968,6 +2133,7 @@ fn finish_download(
         segments,
         error.clone(),
         Some(record.supports_range),
+        record.segment_count.map(|c| c.clamp(1, 32) as usize),
     );
 
     let _ = app.emit(
@@ -2081,6 +2247,79 @@ fn plan_chunks_for_mode(
     }
 }
 
+/// Rebalances saved byte-range checkpoints when a user changes parallel
+/// connections mid-download. Completed segments and already-downloaded byte
+/// prefixes stay untouched; when fewer than `target_connections` incomplete
+/// ranges remain, the largest unfinished byte spans are split in half until
+/// `target_connections` parallel workers have independent ranges to download
+/// (or remaining spans fall below `min_split_remaining`).
+pub fn rebalance_segments_for_connections(
+    existing: &[SegmentRecord],
+    target_connections: usize,
+    min_split_remaining: u64,
+) -> Vec<(usize, u64, u64, u64, bool)> {
+    if existing.is_empty() {
+        return Vec::new();
+    }
+    let target = target_connections.clamp(1, 32);
+    let min_rem = min_split_remaining.max(2);
+
+    // Working tuple: (start, end, cur, completed)
+    let mut work: Vec<(u64, u64, u64, bool)> = existing
+        .iter()
+        .map(|s| {
+            let start = s.start_offset.max(0) as u64;
+            let end = s.end_offset.max(s.start_offset) as u64;
+            let cur = (s.current_offset.max(s.start_offset) as u64).min(end + 1);
+            let done = s.is_completed || cur > end;
+            (start, end, if done { end + 1 } else { cur }, done)
+        })
+        .collect();
+
+    loop {
+        let incomplete_count = work.iter().filter(|(_, _, _, done)| !*done).count();
+        if incomplete_count >= target && work.len() >= target {
+            break;
+        }
+
+        // Find the incomplete segment with the largest remaining byte span.
+        let best = work
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, end, cur, done))| !*done && *cur <= *end)
+            .map(|(idx, (_, end, cur, _))| (idx, end - cur + 1))
+            .max_by_key(|&(_, rem)| rem);
+
+        let Some((idx, rem)) = best else {
+            break;
+        };
+        if rem < min_rem {
+            break;
+        }
+
+        let (start, end, cur, _) = work[idx];
+        let half = rem / 2;
+        if half == 0 {
+            break;
+        }
+        let mid = cur + half - 1;
+        if mid >= end {
+            break;
+        }
+
+        // First half retains the already-downloaded prefix [start..cur-1] plus
+        // remaining [cur..mid]; second half starts fresh at [mid+1..end].
+        work[idx] = (start, mid, cur, false);
+        work.push((mid + 1, end, mid + 1, false));
+    }
+
+    work.sort_by_key(|&(start, _, _, _)| start);
+    work.into_iter()
+        .enumerate()
+        .map(|(idx, (start, end, cur, done))| (idx, start, end, cur, done))
+        .collect()
+}
+
 /// Splits `total_size` bytes into contiguous, non-empty ranges.
 /// Uses ceil division so the final range absorbs any remainder.
 fn plan_segments(total_size: u64, connections: usize) -> Vec<(usize, u64, u64)> {
@@ -2166,6 +2405,7 @@ fn emit_progress(
     segments: Vec<SegmentState>,
     error: Option<String>,
     supports_range: Option<bool>,
+    segment_count: Option<usize>,
 ) {
     let progress_percentage = if total_size > 0 {
         ((downloaded_size as f64 / total_size as f64) * 100.0).min(100.0)
@@ -2185,6 +2425,7 @@ fn emit_progress(
         status: status.to_string(),
         segments,
         supports_range,
+        segment_count,
         error,
     };
 
@@ -2457,5 +2698,114 @@ mod tests {
             assert!(resumed_seen.insert(idx));
         }
         assert_eq!(resumed_seen, HashSet::from([1, 3, 4, 6, 7]));
+    }
+
+    #[test]
+    fn rebalance_segments_scales_up_without_losing_bytes_or_gaps() {
+        use super::rebalance_segments_for_connections;
+        use crate::db::SegmentRecord;
+
+        let total: i64 = 64 * 1024 * 1024;
+        let part = total / 8;
+        let existing: Vec<SegmentRecord> = (0..8)
+            .map(|i| {
+                let start = i * part;
+                let end = if i == 7 { total - 1 } else { (i + 1) * part - 1 };
+                // Segment 0 is 100% done; segment 1 is 25% done; others at 0%.
+                let (cur, done) = match i {
+                    0 => (end + 1, true),
+                    1 => (start + part / 4, false),
+                    _ => (start, false),
+                };
+                SegmentRecord {
+                    id: i + 1,
+                    download_id: "dl-1".to_string(),
+                    segment_index: i as i32,
+                    start_offset: start,
+                    end_offset: end,
+                    current_offset: cur,
+                    is_completed: done,
+                }
+            })
+            .collect();
+
+        let prev_downloaded: u64 = existing
+            .iter()
+            .map(|s| (s.current_offset - s.start_offset) as u64)
+            .sum();
+
+        let rebalanced = rebalance_segments_for_connections(&existing, 16, 128 * 1024);
+
+        let incomplete = rebalanced.iter().filter(|s| !s.4).count();
+        assert_eq!(incomplete, 16, "must produce 16 incomplete segments for 16 workers");
+        assert_eq!(rebalanced.len(), 17, "1 completed + 16 incomplete segments");
+
+        // Verify exact contiguous byte coverage 0..total-1 and zero lost progress.
+        let mut cursor = 0u64;
+        let mut new_downloaded = 0u64;
+        for (idx, &(seg_idx, start, end, cur, done)) in rebalanced.iter().enumerate() {
+            assert_eq!(seg_idx, idx);
+            assert_eq!(start, cursor, "segments must stay contiguous with no gap/overlap");
+            assert!(end >= start);
+            assert!(cur >= start && cur <= end + 1);
+            assert_eq!(done, cur > end);
+            new_downloaded += cur - start;
+            cursor = end + 1;
+        }
+        assert_eq!(cursor, total as u64);
+        assert_eq!(new_downloaded, prev_downloaded);
+    }
+
+    #[test]
+    fn rebalance_segments_scales_down_preserving_all_checkpoints() {
+        use super::rebalance_segments_for_connections;
+        use crate::db::SegmentRecord;
+
+        let total: i64 = 16 * 1024 * 1024;
+        let part = total / 16;
+        let existing: Vec<SegmentRecord> = (0..16)
+            .map(|i| {
+                let start = i * part;
+                let end = (i + 1) * part - 1;
+                SegmentRecord {
+                    id: i + 1,
+                    download_id: "dl-2".to_string(),
+                    segment_index: i as i32,
+                    start_offset: start,
+                    end_offset: end,
+                    current_offset: start + 4096,
+                    is_completed: false,
+                }
+            })
+            .collect();
+
+        let rebalanced = rebalance_segments_for_connections(&existing, 4, 128 * 1024);
+        assert_eq!(rebalanced.len(), 16, "scaling down keeps all saved segments intact");
+        for (i, seg) in rebalanced.iter().enumerate() {
+            assert_eq!(seg.1, existing[i].start_offset as u64);
+            assert_eq!(seg.2, existing[i].end_offset as u64);
+            assert_eq!(seg.3, existing[i].current_offset as u64);
+        }
+    }
+
+    #[test]
+    fn rebalance_segments_stops_splitting_below_minimum_threshold() {
+        use super::rebalance_segments_for_connections;
+        use crate::db::SegmentRecord;
+
+        // Only 64 KB remaining — below 128 KB min split threshold.
+        let existing = vec![SegmentRecord {
+            id: 1,
+            download_id: "dl-3".to_string(),
+            segment_index: 0,
+            start_offset: 0,
+            end_offset: 128 * 1024 - 1,
+            current_offset: 64 * 1024,
+            is_completed: false,
+        }];
+
+        let rebalanced = rebalance_segments_for_connections(&existing, 16, 128 * 1024);
+        assert_eq!(rebalanced.len(), 1);
+        assert_eq!(rebalanced[0], (0, 0, 128 * 1024 - 1, 64 * 1024, false));
     }
 }

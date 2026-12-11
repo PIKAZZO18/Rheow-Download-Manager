@@ -475,6 +475,15 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_segment_count(&self, id: &str, segment_count: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE downloads SET segment_count = ?1 WHERE id = ?2",
+            params![segment_count.clamp(1, 32), id],
+        )?;
+        Ok(())
+    }
+
     pub fn update_status(&self, id: &str, status: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

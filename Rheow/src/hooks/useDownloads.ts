@@ -251,6 +251,10 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
                 payload.supports_range !== undefined
                   ? payload.supports_range
                   : item.supportsRange,
+              segmentCount:
+                payload.segment_count !== undefined
+                  ? payload.segment_count
+                  : item.segmentCount,
               errorMessage: payload.error ?? item.errorMessage,
               segments: mappedSegments,
             };
@@ -265,6 +269,7 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
           error,
           url,
           supports_range,
+          segment_count,
           downloaded_bytes,
           progress,
           speed,
@@ -303,6 +308,8 @@ export function useDownloads(options: UseDownloadsOptions = {}): UseDownloadsRes
                 status: nextStatus,
                 supportsRange:
                   supports_range !== undefined ? supports_range : item.supportsRange,
+                segmentCount:
+                  segment_count !== undefined ? segment_count : item.segmentCount,
                 errorMessage: nextStatus === 'error' ? (error ?? item.errorMessage) : undefined,
                 lastTryAt: last_try_at !== undefined ? (last_try_at ?? undefined) : item.lastTryAt,
                 lastResult: last_result !== undefined ? (last_result ?? undefined) : item.lastResult,

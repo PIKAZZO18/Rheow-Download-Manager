@@ -1991,8 +1991,50 @@ export async function mockInvoke<T>(
     }
 
     case 'save_settings': {
-      const next = args.settings as RheowSettings;
-      state.settings = withSettingsDefaults(next);
+      const prevMax = state.settings.maxConnections;
+      const next = withSettingsDefaults(args.settings as RheowSettings);
+      state.settings = next;
+      if (next.maxConnections !== prevMax) {
+        const target = Math.min(32, Math.max(1, next.maxConnections));
+        state.downloads = state.downloads.map((d) => {
+          if (d.status !== 'downloading' || !d.supports_range || d.total_size <= 0) {
+            return d;
+          }
+          const pct = d.total_size > 0 ? Math.round((d.downloaded_size / d.total_size) * 100) : 0;
+          const rescaledSegments = makeSegments(d.total_size, pct, target).map((s) => ({
+            id: s.id,
+            segment_index: s.segmentIndex,
+            start_offset: s.startOffset,
+            end_offset: s.endOffset,
+            current_offset: s.currentOffset,
+            is_completed: s.isCompleted,
+            progress_percentage: s.progressPercentage,
+          }));
+          const updated: DownloadRecord = {
+            ...d,
+            segment_count: target,
+            segments: rescaledSegments,
+          };
+          emitMockEvent('download-status-changed', {
+            id: d.id,
+            status: 'downloading',
+            segment_count: target,
+          });
+          emitMockEvent('download-progress', {
+            id: d.id,
+            total_size: d.total_size,
+            downloaded_size: d.downloaded_size,
+            progress_percentage: pct,
+            speed_bytes_per_second: d.speed,
+            eta: '01:44',
+            status: 'downloading',
+            segments: rescaledSegments,
+            supports_range: d.supports_range,
+            segment_count: target,
+          });
+          return updated;
+        });
+      }
       return undefined as T;
     }
 
